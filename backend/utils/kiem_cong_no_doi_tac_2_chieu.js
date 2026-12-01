@@ -135,10 +135,16 @@ const F = new Function('so', 'lam2', 'soChiTietKH', 'soChiTietNCC', 'sql',
     bo(sCongNo).indexOf('async function soDoiTac2Chieu') + 2500)),
     'trong ham 2 chieu KHONG co cau SQL nao doc thang bang chung tu');
   /* Hai so goc phai GIU NGUYEN — khong bi sua de phuc vu ban 2 chieu. */
-  kiem(/return \{ khach: ten, rows: rows\.slice\(\)\.reverse\(\), conNo:/.test(sCongNo),
-    'so cong no KHACH giu nguyen hop dong tra ve');
-  kiem(/return \{ nccId: id, tenNCC: ten\.TenNCC \|\| '', rows: rows\.slice\(\)\.reverse\(\), conNo:/.test(sCongNo),
-    'so cong no NCC giu nguyen hop dong tra ve');
+  /* SỬA 24/11: v8.87 (sổ khách) + v8.89 (sổ NCC) thêm CẮT THEO KỲ — hai hàm nay trả
+     Object.assign({ khach|nccId, conNo }, catTheoKy(rows, conNo, tuNgay, denNgay)). Hợp đồng mà bản
+     2 chiều dựa vào (rows MỚI NHẤT TRƯỚC + conNo) KHÔNG đổi, chỉ đổi chỗ bọc; catTheoKy không truyền
+     kỳ vẫn trả rows.slice().reverse(). Phép cũ ghim nguyên văn câu return v7.81 nên đỏ oan. */
+  kiem(/return Object\.assign\(\{ khach: ten, conNo \}, catTheoKy\(rows, conNo, tuNgay, denNgay\)\);/.test(sCongNo),
+    'so cong no KHACH giu nguyen hop dong tra ve (khach + conNo + rows qua catTheoKy)');
+  kiem(/return Object\.assign\(\{ nccId: id, tenNCC: ten\.TenNCC \|\| '', conNo \},\s*catTheoKy\(rows, conNo, tuNgay, denNgay\)\);/.test(sCongNo),
+    'so cong no NCC giu nguyen hop dong tra ve (nccId + tenNCC + conNo + rows qua catTheoKy)');
+  kiem(/if \(!tu && !den\) \{\s*return \{ rows: rows\.slice\(\)\.reverse\(\), tuNgay: null, denNgay: null, duDauKy: 0, duCuoiKy: conNo \};/.test(sCongNo),
+    'catTheoKy khong truyen ky -> rows MOI NHAT TRUOC (ban 2 chieu goi khong co ky, nhan dung dang cu)');
 
   console.log('\n=== 3. Route + quyen ===');
   kiem(/router\.get\('\/doitac',[^\n]*requireChucNang\('CONGNO', 'congnokh'\)/.test(sCongNo),

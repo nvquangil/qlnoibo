@@ -110,12 +110,16 @@ const GOI = [
   ['module.congno.js', 1], ['module.baocao.js', 2], ['module.dms.js', 7], ['module.nhaplai.js', 1],
   ['module.hoadon.js', 1], ['module.dashboard.js', 1]
 ];
+/* 🔴 SỬA 24/11 — GHIM SỐ ĐẾM LÀ ĐỎ OAN HÀNG LOẠT (đúng cái bẫy đã ghi thành luật trong bộ nhớ dự án).
+   `c === n` nghĩa là: thêm BẤT KỲ tab/bảng mới nào có ô tìm là bộ kiểm đỏ, dù việc thêm đó hoàn toàn
+   đúng. v10.01 thêm tab "Ngày nghỉ theo năm" ⇒ payroll 8→10, qlsx 4→5 và cả hai bị báo sai.
+   Con số dưới đây nay là SÀN: thiếu đi mới là lỗi (có màn quên gắn ô tìm), thừa ra là bình thường. */
 let tongGoi = 0;
 GOI.forEach(([f, n]) => {
   const s = boComment(doc(JS(f)));
   const c = (s.match(/themOTimTuDong\(/g) || []).length;
   tongGoi += c;
-  kiem(c === n, `${f}: ${n} cho goi themOTimTuDong  [dem duoc: ${c}]`);
+  kiem(c >= n, `${f}: >= ${n} cho goi themOTimTuDong  [dem duoc: ${c}]`);
 });
 kiem(tongGoi >= 38, `tong so cho goi >= 38  [dem duoc: ${tongGoi}]`);
 

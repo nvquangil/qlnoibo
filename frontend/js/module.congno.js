@@ -1971,8 +1971,15 @@ window.ModuleCongNo = (function () {
     const res = await apiGet('/api/congno/soquy');
     const quy = res.data || [];
     if (res.canhBao) toast(res.canhBao, 'info');
-    const tongDu = quy.reduce((s, q) => s + (Number(q.soDu) || 0), 0);
-    const bieuTuong = q => q.loai === 'TienMat' ? '💵' : (q.loai === 'ChuaGan' ? '❓' : '🏦');
+    /* 🔴 v10.13 (Nguyen 25/11: "chuyển khoản thẳng không qua quỹ, nhưng hiện tại đang vào quỹ tiền
+       mặt"): dòng "Chuyển thẳng (không qua quỹ)" mang cờ `khongVaoTong` — tiền đó khách trả THẲNG
+       cho nhà cung cấp, chưa bao giờ vào két hay tài khoản nào của mình, nên KHÔNG được cộng vào
+       "Tổng tiền đang có". Vẫn hiện thành một dòng riêng để còn bấm xem và đối chiếu. */
+    const tongDu = quy.reduce((s, q) => s + (q.khongVaoTong ? 0 : (Number(q.soDu) || 0)), 0);
+    const bieuTuong = q => q.loai === 'TienMat' ? '💵'
+      : (q.loai === 'ChuaGan' ? '❓' : (q.loai === 'ChuyenThang' ? '↪️' : '🏦'));
+    const nenQuy = q => q.loai === 'TienMat' ? '#fff8e1'
+      : (q.loai === 'ChuaGan' ? '#fdecea' : (q.loai === 'ChuyenThang' ? '#f1f3f4' : '#e8f0fe'));
     body.innerHTML = `
       <div class="toolbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <b style="font-size:14px;">Tổng tiền đang có: <span style="color:#1a73e8;">${fmtNumber(tongDu)}</span> đ</b>
@@ -1980,11 +1987,15 @@ window.ModuleCongNo = (function () {
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
         ${quy.map(q => `<div class="act-quy" data-loai="${q.loai}" data-id="${q.taiKhoanNHID || ''}"
-            style="flex:1;min-width:230px;cursor:pointer;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:${q.loai === 'TienMat' ? '#fff8e1' : (q.loai === 'ChuaGan' ? '#fdecea' : '#e8f0fe')};">
+            style="flex:1;min-width:230px;cursor:pointer;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:${nenQuy(q)};">
           <div style="font-size:13px;">${bieuTuong(q)} <b>${escapeHtml(q.ten)}</b></div>
           ${q.soTaiKhoan ? `<div style="font-size:12px;color:#5f6368;">STK: ${escapeHtml(q.soTaiKhoan)}${q.chuTaiKhoan ? ' · ' + escapeHtml(q.chuTaiKhoan) : ''}</div>` : ''}
-          <div style="font-size:20px;font-weight:bold;margin:4px 0;color:${Number(q.soDu) < 0 ? '#c0392b' : '#137333'};">${fmtNumber(q.soDu)} đ</div>
-          <div style="font-size:12px;color:#5f6368;">Đầu kỳ ${fmtNumber(q.dauKy)} + thu ${fmtNumber(q.thu)} − chi ${fmtNumber(q.chi)}</div>
+          ${q.khongVaoTong
+            ? `<div style="font-size:20px;font-weight:bold;margin:4px 0;color:#5f6368;">${fmtNumber(q.thu)} đ</div>
+               <div style="font-size:12px;color:#5f6368;">Khách trả thẳng cho nhà cung cấp — <b>không vào két, không vào tài khoản</b>, nên KHÔNG cộng vào tổng.</div>
+               ${Number(q.soDu) ? `<div style="font-size:12px;color:#c0392b;">⚠️ Lệch ${fmtNumber(q.soDu)} đ giữa vế thu và vế chi — có phiếu thu chưa có phiếu chi đi kèm, cần rà lại.</div>` : ''}`
+            : `<div style="font-size:20px;font-weight:bold;margin:4px 0;color:${Number(q.soDu) < 0 ? '#c0392b' : '#137333'};">${fmtNumber(q.soDu)} đ</div>
+               <div style="font-size:12px;color:#5f6368;">Đầu kỳ ${fmtNumber(q.dauKy)} + thu ${fmtNumber(q.thu)} − chi ${fmtNumber(q.chi)}</div>`}
           <div style="font-size:11px;color:#5f6368;">${q.soPhieuThu} phiếu thu · ${q.soPhieuChi} phiếu chi — bấm để xem sổ</div>
         </div>`).join('') || '<div class="empty-hint">Chưa có quỹ nào.</div>'}
       </div>
@@ -1995,12 +2006,15 @@ window.ModuleCongNo = (function () {
            (body.querySelectorAll('.act-quy')) tự nhận, không phải viết thêm đường xử lý thứ hai. */''}
       <tbody>${quy.map(q => `<tr class="act-quy dong-bam-duoc" data-loai="${q.loai}" data-id="${q.taiKhoanNHID || ''}" title="Bấm để xem sổ quỹ chi tiết">
         <td>${bieuTuong(q)} ${escapeHtml(q.ten)}</td><td>${escapeHtml(q.soTaiKhoan || '')}</td>
-        <td style="text-align:right;">${fmtNumber(q.dauKy)}</td>
+        <td style="text-align:right;">${q.khongVaoTong ? '' : fmtNumber(q.dauKy)}</td>
         <td style="text-align:right;color:#137333;">${fmtNumber(q.thu)}</td>
         <td style="text-align:right;color:#c0392b;">${fmtNumber(q.chi)}</td>
-        <td style="text-align:right;"><b>${fmtNumber(q.soDu)}</b></td></tr>`).join('')}
+        <td style="text-align:right;">${q.khongVaoTong
+          ? `<span style="color:#5f6368;" title="Tiền không qua quỹ nên không có số dư; con số này chỉ là phần lệch giữa vế thu và vế chi">${Number(q.soDu) ? '⚠️ lệch ' + fmtNumber(q.soDu) : 'không vào tổng'}</span>`
+          : `<b>${fmtNumber(q.soDu)}</b>`}</td></tr>`).join('')}
         ${quy.length ? `<tr data-tong style="font-weight:bold;background:#f1f3f4;"><td colspan="5" style="text-align:right;">TỔNG TIỀN ĐANG CÓ</td>
-          <td style="text-align:right;">${fmtNumber(tongDu)}</td></tr>` : ''}</tbody></table>`;
+          <td style="text-align:right;">${fmtNumber(tongDu)}</td></tr>` : ''}</tbody></table>
+      ${quy.some(q => q.khongVaoTong) ? `<p style="color:#5f6368;font-size:12px;margin-top:8px;">↪️ <b>Chuyển thẳng (không qua quỹ)</b>: khách trả thẳng cho nhà cung cấp hoặc trả hộ chi phí — tiền <b>không</b> vào két và <b>không</b> vào tài khoản ngân hàng nào của công ty, nên dòng này <b>không cộng</b> vào "Tổng tiền đang có" (trước v10.13 khoản này bị cộng nhầm vào Quỹ tiền mặt). Bấm vào dòng để xem từng phiếu.</p>` : ''}`;
     themOTimTuDong(body);   // v9.05: ô tìm Quỹ / Số tài khoản
     body.querySelectorAll('.act-quy').forEach(el => el.addEventListener('click', () =>
       soChiTietQuy(el.dataset.loai, el.dataset.id).catch(err => toast(err.message, 'error'))));

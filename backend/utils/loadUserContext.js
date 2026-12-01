@@ -167,7 +167,8 @@ async function loadUserContext(userId) {
        công đoạn ⇒ mất lương khoán, im lặng — đúng loại thiệt hại mà luật v9.59 sinh ra để chặn.
        ⛔ KHÔNG thêm 'sanluongcuatoi' / 'congdoanmaytatca' vào đây: đó là NĂNG LỰC MacDinhCho = 0
           (phải tick mới có), tự mở là phá đúng ý nghĩa opt-in của chúng. */
-    ['MYPAY:luongcuatoi', 'MYPAY:chamcongcuatoi', 'MYPAY:congdoanmaycuatoi'].forEach(kTab => {
+    /* v10.42: + 'nghiphepcuatoi' (migration_v916, MacDinhCho = 1) — xin nghỉ / xem quỹ phép của chính mình. */
+    ['MYPAY:luongcuatoi', 'MYPAY:chamcongcuatoi', 'MYPAY:congdoanmaycuatoi', 'MYPAY:nghiphepcuatoi'].forEach(kTab => {
       if (chucNangPerm[kTab] && chucNangPerm[kTab].canView === false && !ghiDeRiengChucNang.has(kTab)) {
         chucNangPerm[kTab] = Object.assign({}, chucNangPerm[kTab], { canView: true });
         myPayTuDong = true;

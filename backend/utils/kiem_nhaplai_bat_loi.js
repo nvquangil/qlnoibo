@@ -88,8 +88,8 @@ kiem(/try \{ r = await fetch\(url/.test(mNL), 'taiFile: fetch duoc boc try — m
 
 console.log('\n=== 4. Khong con await apiXXX nao TRON ngoai try ===');
 /* Hai apiGet dau openForm (danh sach khach + so phieu) nam TRUOC openModal va duoc do o NOI GOI
-   bang openForm().catch(...) — kiem rieng. Phan than form (tu `const $ =` tro di) thi moi
-   `await api...` phai co try { dang mo trong 600 ky tu truoc no. */
+   bang openForm().catch(...) — kiem rieng. Phan than form (tu "const $ =" tro di) thi moi
+   "await api..." phai nam trong mot khoi try { dang mo (do ngoac — xem namTrongTry, SUA 24/11). */
 kiem(/openForm\(\)\.catch\(err => toast\(err\.message, 'error'\)\)/.test(mNL),
   'noi goi openForm co .catch — API loi thi "+ Lap phieu" khong con cam');
 const iThan = mNL.indexOf("const $ = (id) => document.getElementById(id);");
@@ -98,11 +98,27 @@ const iThan = mNL.indexOf("const $ = (id) => document.getElementById(id);");
 const iHet = mNL.indexOf('function dauPhieuHtml');
 const vungForm = iThan >= 0 && iHet > iThan ? mNL.slice(iThan, iHet) : '';
 kiem(iThan >= 0 && iHet > iThan, 'cat duoc dung pham vi than form (moc cuoi: dauPhieuHtml)');
+/* SỬA 24/11: v9.21 tách payload "const than = {...}" ra NGOÀI lời gọi (dùng chung cho PUT sửa / POST mới) nên
+   giữa "try {" và "await apiPut/apiPost" có dấu "}" của object literal — phép cũ ("không có } nào giữa
+   try { và await trong 600 ký tự") đỏ oan đúng 2 chỗ đó dù cả hai await vẫn nằm trong try/catch/finally.
+   Nay DÒ NGOẶC: đi ngược từ await, nhặt các dấu "{" CHƯA ĐÓNG bao quanh nó; một trong số đó đứng
+   ngay sau chữ try là đạt. Không còn cửa sổ ký tự cứng. */
+function namTrongTry(s, vt) {
+  let sau = 0;
+  for (let i = vt - 1; i >= 0; i--) {
+    const c = s[i];
+    if (c === '}') sau++;
+    else if (c === '{') {
+      if (sau > 0) { sau--; continue; }
+      if (/try\s*$/.test(s.slice(Math.max(0, i - 12), i))) return true;   // "{" chưa đóng, đứng sau try
+    }
+  }
+  return false;
+}
 let tron = 0;
 let vt = -1;
 while ((vt = vungForm.indexOf('await api', vt + 1)) >= 0) {
-  const truocDo = vungForm.slice(Math.max(0, vt - 600), vt);
-  if (!/try\s*\{[^}]*$/.test(truocDo)) tron++;
+  if (!namTrongTry(vungForm, vt)) tron++;
 }
 kiem(iThan >= 0 && tron === 0, `moi await api... trong than form deu nam trong try  [tron: ${tron}]`);
 kiem(/\.nl-huy'\)[\s\S]{0,250}?try \{/.test(mNL), 'nut Huy phieu da boc try/catch (cung lop loi)');

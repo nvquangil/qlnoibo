@@ -108,7 +108,9 @@ console.log('\n=== 1. BIEN DICH (vm.Script) ===');
      --------------------------------------------------------------------------------------------- */
   console.log('\n=== 4. ROUTE users.js + GIAO DIEN ===');
   const us = boComment(fUsers);
-  kiem('POST /users: co nhanVienId thi goi moBangLuongCuaToi, tra daMoMyPay', /const daMoMyPay = nhanVienId \? await moBangLuongCuaToi\(pool, userId\) : false;/.test(us) && /data: \{ userId, daMoMyPay \}/.test(us));
+  /* SỬA 24/11: v9.71 (mật khẩu tạm, bắt đổi lần đầu) trả thêm matKhauTam trong cùng data ⇒ chuỗi "data: { userId, daMoMyPay }"
+     không còn khớp nguyên văn. Vẫn bắt buộc có userId + daMoMyPay ở đầu data, cho phép thêm trường sau đó. */
+  kiem('POST /users: co nhanVienId thi goi moBangLuongCuaToi, tra daMoMyPay', /const daMoMyPay = nhanVienId \? await moBangLuongCuaToi\(pool, userId\) : false;/.test(us) && /data: \{ userId, daMoMyPay(,| \})/.test(us));
   kiem('PUT /users/:id: doc NhanVienID TRUOC khi sua, chi mo khi LIEN KET MOI (null -> co, hoac doi nguoi)', /SELECT NhanVienID FROM Users WHERE UserID=@id/.test(us)
     && /const lienKetMoi = !!nhanVienId && String\(nhanVienId\) !== String\(truoc\.NhanVienID \|\| ''\);/.test(us) && /const daMoMyPay = lienKetMoi \? await moBangLuongCuaToi\(pool, id\) : false;/.test(us));
   kiem('PUT: go lien ket (nhanVienId null) KHONG goi mo (khong tu thu hoi, khong cap them)', /lienKetMoi = !!nhanVienId/.test(us));

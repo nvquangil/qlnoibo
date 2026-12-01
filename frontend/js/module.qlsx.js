@@ -1099,9 +1099,12 @@ window.ModuleQLSX = (function () {
         ${/* v5.99: đơn nhiều sơ đồ chưa cắt đủ -> nhắc ngay cạnh công đoạn (tổ Cắt vẫn thấy đơn này) */''}
         <td>${escapeHtml(o.TenCongDoan || '')}${noiGiuHang(o)}${o.ConPhaiCat ? `<div><span class="badge warn" title="Đơn có ${o.SoSoDo} sơ đồ, đã ghi sổ cắt ${o.SoSoDoDaCat} sơ đồ">✂️ Còn cắt ${o.SoSoDoConLai}/${o.SoSoDo} sơ đồ</span></div>` : ''}</td>
         <td>${o.PhanTramHoanThanh}%</td><td>${statusWithStage(o.TrangThai, o.TenCongDoan, o.TenNhaGiaCong, o.MaCongDoan)}${ghiChuKhoNhap(o)}</td>
-        ${/* Chưa nhập kho thì để TRỐNG, không ghi "—": cột này trống ở phần lớn lệnh đang chạy. */''}
+        ${/* Chưa nhập kho thì để TRỐNG, không ghi "—": cột này trống ở phần lớn lệnh đang chạy.
+             v10.09 (Nguyen 24/11: "click vào phiếu nhập kho xem chi tiết"): số phiếu thành link mở
+             popup chi tiết — đọc qua route của CHÍNH QLSX, không mượn /api/nhapkho (người ghi tiến độ
+             không được cấp phân hệ Kho hàng hoá, xem bài học v9.11). */''}
         <td>${o.SoPhieuNhapKho
-          ? `<b>${escapeHtml(o.SoPhieuNhapKho)}</b><div style="font-size:11px;color:#5f6368;">Nhập ${fmtDate(o.NgayNhapKho)}</div>`
+          ? `<a href="javascript:void(0)" class="act-xem-pnk" data-madh="${escapeHtml(o.MaDH)}" title="Bấm để xem chi tiết các phiếu nhập kho của lệnh này"><b>${escapeHtml(o.SoPhieuNhapKho)}</b></a><div style="font-size:11px;color:#5f6368;">Nhập ${fmtDate(o.NgayNhapKho)}</div>`
           : ''}</td>
         <td>
           ${permTiendo.canEdit ? `<button class="btn small secondary act-progress" data-madh="${o.MaDH}">Ghi tiến độ</button>` : ''}
@@ -1167,6 +1170,60 @@ window.ModuleQLSX = (function () {
     body.querySelectorAll('.act-printtlkt').forEach(b => b.addEventListener('click', () => openPrintTaiLieuKyThuatChooser(b.dataset.madh)));
     body.querySelectorAll('.act-edit').forEach(b => b.addEventListener('click', () => openEditOrderForm(b.dataset.madh)));
     body.querySelectorAll('.act-delete').forEach(b => b.addEventListener('click', () => doDeleteOrder(b.dataset.madh)));
+    body.querySelectorAll('.act-xem-pnk').forEach(a => a.addEventListener('click', () => moPhieuNhapKhoCuaLenh(a.dataset.madh)));   // v10.09
+  }
+
+  /* ================================================================================================
+     v10.09 — XEM CHI TIẾT PHIẾU NHẬP KHO CỦA MỘT LỆNH (bấm số phiếu ở cột "Phiếu nhập kho").
+     Nguyen 24/11: *"Danh sách lệnh sản xuất cột phiếu nhập kho, click vào phiếu nhập kho xem chi tiết."*
+
+     CHỈ ĐỌC. Lấy từ route của chính QLSX (`/orders/:maDH/phieunhapkho`) — không mượn /api/nhapkho,
+     vì người ghi tiến độ thường KHÔNG được cấp phân hệ Kho hàng hoá (bài học v9.11).
+     ⚠️ Máy chủ CỐ Ý không trả đơn giá / thành tiền: màn này để biết "đã nhập kho bao nhiêu", không
+     phải để xem giá vốn. Muốn xem giá thì vào phân hệ Nhập kho (quyền riêng) — đừng "tiện tay" thêm
+     cột giá vào đây.
+     ================================================================================================ */
+  async function moPhieuNhapKhoCuaLenh(maDH) {
+    let d;
+    try { d = (await apiGet(`/api/qlsx/orders/${encodeURIComponent(maDH)}/phieunhapkho`)).data; }
+    catch (err) { toast('Không đọc được phiếu nhập kho: ' + err.message, 'error'); return; }
+    const phieu = d.phieu || [], chiTiet = d.chiTiet || [];
+    /* Phiếu đã hủy KHÔNG cộng vào tổng (view tồn kho cũng loại nó) nhưng VẪN hiện, gạch ngang — ẩn đi
+       thì người dùng thấy "đã lập phiếu" mà mở ra không có gì, không hiểu vì sao. */
+    const conHieuLuc = phieu.filter(p => String(p.TrangThai || '') !== 'Đã hủy');
+    const tongSL = conHieuLuc.reduce((s, p) => s + (Number(p.TongSL) || 0), 0);
+    const can = Number(d.tongSoLuongLenh) || 0;
+    const modal = openModal(`
+      <div class="toolbar" style="display:block;">
+        <h3 style="margin:0 0 4px;">Phiếu nhập kho — ${escapeHtml(d.maDH || maDH)}${d.tenSanPham ? ' · ' + escapeHtml(d.tenSanPham) : ''}</h3>
+        <div class="empty-hint" style="padding:0;">
+          ${fmtNumber(conHieuLuc.length)} phiếu còn hiệu lực · tổng đã nhập <b>${fmtNumber(tongSL)}</b>${can > 0 ? ` / SL lệnh ${fmtNumber(can)}` : ''}
+          ${can > 0 && tongSL < can ? ` · <span style="color:#c0392b;">còn thiếu ${fmtNumber(can - tongSL)}</span>` : ''}
+          ${phieu.length > conHieuLuc.length ? ` · ${phieu.length - conHieuLuc.length} phiếu đã hủy (không tính)` : ''}
+        </div>
+      </div>
+      ${phieu.length ? phieu.map(p => {
+        const huy = String(p.TrangThai || '') === 'Đã hủy';
+        const ds = chiTiet.filter(c => Number(c.PhieuNKID) === Number(p.PhieuNKID));
+        return `<div style="border:1px solid #dadce0;border-radius:6px;padding:8px 10px;margin:8px 0;${huy ? 'background:#fafafa;' : ''}">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <b style="${huy ? 'text-decoration:line-through;color:#9aa0a6;' : ''}">${escapeHtml(p.SoPhieu || '')}</b>
+            <span>${fmtDate(p.NgayNhap)}</span>
+            ${huy ? '<span class="badge danger">Đã hủy</span>' : ''}
+            <span class="empty-hint" style="padding:0;">${escapeHtml(p.NguoiTao || '')}</span>
+            <span style="flex:1;"></span>
+            <span>SL: <b>${fmtNumber(p.TongSL)}</b> · ${fmtNumber(p.SoDong)} dòng</span>
+          </div>
+          ${p.GhiChu ? `<div class="empty-hint" style="padding:2px 0 0;">Ghi chú: ${escapeHtml(p.GhiChu)}</div>` : ''}
+          ${ds.length ? `<table style="margin-top:6px;"><thead><tr><th>Mã hàng</th><th>Tên hàng</th><th>Màu</th><th style="text-align:right;">SL</th><th>ĐVT</th><th>Ghi chú</th></tr></thead>
+            <tbody>${ds.map(c => `<tr><td>${escapeHtml(c.MaHang || '')}</td><td>${escapeHtml(c.TenHang || '')}</td><td>${escapeHtml(c.TenMau || '')}</td>
+              <td style="text-align:right;">${fmtNumber(c.SoLuong)}</td><td>${escapeHtml(c.DonVi || '')}</td><td>${escapeHtml(c.GhiChu || '')}</td></tr>`).join('')}</tbody></table>`
+            : '<div class="empty-hint" style="padding:4px 0;">Phiếu không có dòng hàng nào.</div>'}
+        </div>`;
+      }).join('') : '<div class="empty-hint">Lệnh này chưa có phiếu nhập kho hàng hoá nào.</div>'}
+      <div class="modal-actions"><button class="btn secondary" id="pnkDong">Đóng</button></div>`);
+    modal.querySelector('.modal').style.maxWidth = 'min(1000px, 96vw)';
+    modal.querySelector('#pnkDong').addEventListener('click', closeModal);
   }
 
   // v5.15: yeu cau "Danh sách lệnh sản xuất thêm chức năng in Tài liệu kỹ thuật, lựa chọn in tất cả
@@ -2158,6 +2215,15 @@ window.ModuleQLSX = (function () {
           <input type="text" id="slfMaCu" placeholder="Mã hàng cũ (vd MH-2305-01)" maxlength="100" value="${r && r.MaHangCu ? escapeHtml(r.MaHangCu) : ''}" autocomplete="off">
           <div style="font-size:12px;color:#5f6368;margin-top:2px;">Gõ đúng mã hàng để sau còn tra lại — dòng này không gắn lệnh sản xuất nào.</div>
         </div></div>
+      ${/* v10.44 (Nguyen 1/12: "trường cập nhật ảnh thêm dấu +, thêm màu và tải ảnh theo từng màu lên, thêm được nhiều
+           màu, tự tính số màu tải lên"): ẢNH SẢN PHẨM THEO MÀU của LỆNH (bảng DonHangAnhMau, v918). Hiện khi đã chọn lệnh;
+           màu của lệnh (dòng vải Chính) liệt kê sẵn, "+ Thêm màu" gõ tên màu (danh mục, gõ mới cũng được). Ảnh tải lên
+           NGAY khi chọn (uploadFile), bấm Lưu mới ghi vào lệnh. Số màu = số dòng có ảnh. Nhập kho / thẻ kho lấy ảnh từ đây. */''}
+      <div class="form-row" id="slfKhoiAnh" style="display:none;"><label>🖼️ Ảnh sản phẩm theo màu của lệnh <span id="slfSoMau" style="font-weight:400;color:#5f6368;"></span></label>
+        <table style="font-size:13px;"><tbody id="slfAnhMau"></tbody></table>
+        <button type="button" class="btn small secondary" id="slfThemMau" style="margin-top:4px;">＋ Thêm màu</button>
+        <datalist id="slfMauDS">${(dm.mauSac || []).map(x => `<option value="${escapeHtml(x.TenMau)}"></option>`).join('')}</datalist>
+        <div id="slfAnhGhiChu" style="font-size:12px;color:#5f6368;margin-top:2px;"></div></div>
       <div class="form-row"><label>Nhân viên</label><select id="slfNV" style="width:100%;"><option value="">-- Chọn --</option>
         ${nvAll.map(nv => `<option value="${nv.NhanVienID}" ${r && String(r.NhanVienID) === String(nv.NhanVienID) ? 'selected' : ''}>${escapeHtml(nv.HoTen)}${nv.MaNhanVien ? ' (' + escapeHtml(nv.MaNhanVien) + ')' : ''}${nv.TenBoPhan ? ' — ' + escapeHtml(nv.TenBoPhan) : ''}</option>`).join('')}</select></div>
       ${/* v9.67c: NHIỀU dòng sản phẩm cho một lệnh (Nguyen 16/11) — mỗi dòng = SP chọn từ list hợp đồng + SL + ghi chú. Sửa (r) = 1 dòng. */''}
@@ -2192,9 +2258,83 @@ window.ModuleQLSX = (function () {
       if (hit) { lenhChon = hit; oChon.textContent = `${hit.MaDH} — ${hit.TenSanPham || ''}${hit.MaRap ? ' — rập ' + hit.MaRap : ''} (${fmtDate(hit.NgayDat)})`; }
       else if (q !== (lenhChon && lenhChon.MaDH)) { lenhChon = null; oChon.textContent = 'Chưa chọn lệnh'; }
     };
-    oTim.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(timLenh, 250); });
-    oTim.addEventListener('change', timLenh);
-    timLenh();
+    /* ---- v10.44: ảnh theo màu của lệnh đang chọn ---- */
+    const oKhoiAnh = m.querySelector('#slfKhoiAnh'), oAnhMau = m.querySelector('#slfAnhMau'), oSoMau = m.querySelector('#slfSoMau'), oAnhGc = m.querySelector('#slfAnhGhiChu');
+    let anhMau = [];              // [{ mauSacId, tenMau, linkAnh, nguon }] — trạng thái đang sửa trên form
+    let anhMauLenhId = null;      // lệnh mà anhMau đang thuộc về
+    let anhMauDaDoi = false;      // có đụng vào (tải ảnh / thêm / bỏ) thì Lưu mới gọi PUT
+    let anhMauCoBang = true;
+    const demMauCoAnh = () => anhMau.filter(x => x.linkAnh).length;
+    const veAnhMau = () => {
+      oSoMau.textContent = anhMau.length ? `— ${demMauCoAnh()} màu có ảnh / ${anhMau.length} màu` : '— chưa có màu nào';
+      oAnhMau.innerHTML = anhMau.map((x, i) => `<tr data-i="${i}">
+          <td style="min-width:150px;">${x.mauSacId ? `<b>${escapeHtml(x.tenMau)}</b><input type="hidden" class="slf-am-id" value="${x.mauSacId}">` : `<input type="text" class="slf-am-ten" list="slfMauDS" value="${escapeHtml(x.tenMau || '')}" placeholder="Tên màu (gõ hoặc chọn)" style="width:100%;">`}${x.nguon === 'vai' && !anhMauDaDoi ? '<div style="font-size:11px;color:#5f6368;">ảnh ở dòng vải của lệnh</div>' : ''}</td>
+          <td style="width:64px;">${x.linkAnh ? `<a href="${escapeHtml(x.linkAnh)}" target="_blank"><img class="thumb" src="${escapeHtml(anhNho(x.linkAnh, 160))}" style="width:44px;height:44px;object-fit:cover;border-radius:4px;border:1px solid var(--border);"></a>` : '<span style="color:#bbb;">—</span>'}</td>
+          <td><input type="file" class="slf-am-file" accept="image/*" style="max-width:220px;"></td>
+          <td><button type="button" class="btn small secondary slf-am-bo" title="Bỏ ảnh / bỏ dòng">✕</button></td></tr>`).join('')
+        || '<tr><td colspan="4" style="color:#5f6368;font-size:12px;">Lệnh chưa có màu nào — bấm "+ Thêm màu".</td></tr>';
+      oAnhMau.querySelectorAll('tr[data-i]').forEach(tr => {
+        const i = Number(tr.dataset.i);
+        const oTen = tr.querySelector('.slf-am-ten');
+        if (oTen) oTen.addEventListener('input', () => { anhMau[i].tenMau = oTen.value; anhMauDaDoi = true; });
+        tr.querySelector('.slf-am-file').addEventListener('change', async (e) => {
+          const f = e.target.files && e.target.files[0]; if (!f) return;
+          const nut = m.querySelector('#slfLuu'); nut.disabled = true; nut.textContent = '⏳ Đang tải ảnh…';
+          try {
+            anhMau[i].linkAnh = await uploadFile(f, 'lenh' + (lenhChon ? lenhChon.DonHangID : '') + '_mau' + (anhMau[i].mauSacId || ''));
+            anhMau[i].nguon = 'moi'; anhMauDaDoi = true; veAnhMau();
+          } catch (err) { toast('Không tải được ảnh: ' + err.message, 'error'); }
+          finally { nut.disabled = false; nut.textContent = '💾 Lưu'; }
+        });
+        tr.querySelector('.slf-am-bo').addEventListener('click', () => {
+          /* màu của dòng vải thì chỉ BỎ ẢNH (màu vẫn là màu của lệnh); màu thêm tay thì bỏ cả dòng. */
+          if (anhMau[i].nguon === 'vai' || anhMau[i].nguon === 'lenh' || anhMau[i].mauSacId) { anhMau[i].linkAnh = null; anhMau[i].nguon = null; }
+          else anhMau.splice(i, 1);
+          anhMauDaDoi = true; veAnhMau();
+        });
+      });
+    };
+    let lenhCuaAnh = null;        // đối tượng lệnh mà anhMau đang thuộc về (để quay lại khi người dùng huỷ đổi lệnh)
+    const napAnhMau = async () => {
+      const idLenh = (!oLamLai.checked && lenhChon) ? lenhChon.DonHangID : null;
+      if (!idLenh) { oKhoiAnh.style.display = 'none'; return; }
+      if (idLenh === anhMauLenhId) { oKhoiAnh.style.display = ''; return; }
+      if (anhMauDaDoi && anhMau.length && !confirm('Đổi lệnh thì ảnh màu đang sửa dở (chưa Lưu) sẽ bỏ — tiếp tục?')) {
+        /* Huỷ ⇒ QUAY LẠI lệnh cũ (timLenh đã đổi lenhChon rồi) — không thì Lưu sẽ ghi ảnh của lệnh A vào lệnh B (rà chéo 1/12). */
+        if (lenhCuaAnh) { lenhChon = lenhCuaAnh; oTim.value = lenhCuaAnh.MaDH; oChon.textContent = `${lenhCuaAnh.MaDH} — ${lenhCuaAnh.TenSanPham || ''}`; }
+        return;
+      }
+      anhMauLenhId = idLenh; lenhCuaAnh = lenhChon; anhMauDaDoi = false; anhMau = [];
+      oKhoiAnh.style.display = '';
+      oAnhGc.textContent = 'Đang tải màu của lệnh…';
+      try {
+        const kq = await apiGet(`/api/qlsx/donhang/${idLenh}/anhmau`);
+        if (lenhChon && lenhChon.DonHangID !== idLenh) return;   // người dùng đã đổi lệnh khác trong lúc chờ
+        anhMauCoBang = kq.coBang !== false;
+        anhMau = (kq.data || []).map(x => ({ mauSacId: x.MauSacID, tenMau: x.TenMau, linkAnh: x.LinkAnh || null, nguon: x.Nguon }));
+        oAnhGc.innerHTML = anhMauCoBang ? 'Ảnh tải lên ngay khi chọn; bấm <b>Lưu</b> mới ghi vào lệnh. Phiếu nhập kho gắn lệnh này sẽ tự lấy ảnh theo màu.' : '<span style="color:#c0392b;">Chưa chạy database\\migration_v918.sql — ảnh theo màu chưa lưu được (vẫn ghi sản lượng bình thường).</span>';
+      } catch (e) { oAnhGc.innerHTML = `<span style="color:#c0392b;">Không tải được màu của lệnh: ${escapeHtml(e.message)}</span>`; }
+      veAnhMau();
+    };
+    m.querySelector('#slfThemMau').addEventListener('click', () => {
+      anhMau.push({ mauSacId: null, tenMau: '', linkAnh: null, nguon: null }); anhMauDaDoi = true; veAnhMau();
+      const l = oAnhMau.querySelector('tr:last-child .slf-am-ten'); if (l) l.focus();
+    });
+    const luuAnhMauNeuCan = async () => {
+      if (oLamLai.checked || !lenhChon || !anhMauDaDoi || !anhMauCoBang) return null;
+      if (anhMauLenhId !== lenhChon.DonHangID) throw new Error('Ảnh màu đang sửa thuộc lệnh khác với lệnh đang chọn — chọn lại lệnh (hoặc bấm Hủy rồi mở lại) trước khi Lưu.');   // lưới cuối, không ghi chéo lệnh
+      const rows = anhMau.filter(x => x.linkAnh).map(x => ({ mauSacId: x.mauSacId, tenMau: x.tenMau, linkAnh: x.linkAnh }));
+      const thieuTen = anhMau.some(x => x.linkAnh && !x.mauSacId && !String(x.tenMau || '').trim());
+      if (thieuTen) throw new Error('Có ảnh chưa ghi tên màu — gõ tên màu rồi Lưu.');
+      const kq = await apiPut(`/api/qlsx/donhang/${lenhChon.DonHangID}/anhmau`, { rows });
+      anhMauDaDoi = false;
+      return kq.data;
+    };
+    const timLenhVaAnh = async () => { await timLenh(); await napAnhMau(); };
+    oTim.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(timLenhVaAnh, 250); });
+    oTim.addEventListener('change', timLenhVaAnh);
+    oLamLai.addEventListener('change', () => { napAnhMau(); });
+    timLenhVaAnh();
     const oNV = m.querySelector('#slfNV'), oSPgc = m.querySelector('#slfSPGhiChu'), oNgay = m.querySelector('#slfNgay'), oDong = m.querySelector('#slfDong');
     let dsSP = [];
     const napSP = async () => {
@@ -2216,7 +2356,7 @@ window.ModuleQLSX = (function () {
       oDong.insertAdjacentHTML('beforeend', dongSanLuongHtml(null));
       const tr = oDong.lastElementChild; tr.querySelector('.slf-sp').innerHTML = optSanLuongSP(dsSP, ''); noiDong(tr); tr.querySelector('.slf-sp').focus();
     });
-    oNV.addEventListener('change', () => { napSP(); timLenh(); });   // v9.70: đổi người ⇒ danh sách lệnh chưa ghi của người đó
+    oNV.addEventListener('change', () => { napSP(); timLenhVaAnh(); });   // v9.70: đổi người ⇒ danh sách lệnh chưa ghi của người đó
     oNgay.addEventListener('change', napSP);
     if (oNV.value) napSP();
     m.querySelector('#slfHuy').addEventListener('click', closeModal);
@@ -2229,9 +2369,11 @@ window.ModuleQLSX = (function () {
       const payload = { donHangId: lamLai ? null : lenhChon.DonHangID, lamLaiMaCu: lamLai, maHangCu: lamLai ? oMaCu.value.trim() : null,
         nhanVienId: oNV.value, ngay: oNgay.value, rows, tenSanPham: rows[0].tenSanPham, soLuong: rows[0].soLuong, ghiChu: rows[0].ghiChu };
       try {
+        /* v10.44: ảnh theo màu ghi vào LỆNH trước (độc lập với dòng sản lượng) — lỗi ảnh thì dừng, chưa ghi sản lượng. */
+        const kqAnh = await luuAnhMauNeuCan();
         const kq = r ? await apiPut(`/api/qlsx/sanluong/${r.ID}`, payload) : await apiPost('/api/qlsx/sanluong', payload);
         closeModal();
-        toast(r ? 'Đã sửa.' : `Đã ghi ${(kq.data && kq.data.soDong) || rows.length} dòng sản lượng.`, 'success');
+        toast((r ? 'Đã sửa.' : `Đã ghi ${(kq.data && kq.data.soDong) || rows.length} dòng sản lượng.`) + (kqAnh ? ` Ảnh theo màu: ${kqAnh.soMau} màu.` : ''), 'success');
         if (kq.data && kq.data.canhBao) toast(kq.data.canhBao, 'error');
         sauKhiLuu();
       } catch (e) { toast(e.message, 'error'); }
@@ -4367,11 +4509,19 @@ window.ModuleQLSX = (function () {
         </div>
         <div id="dotDaGhi" data-ten="${escapeHtml(ten)}"></div>`;
     }
-    /* v8.74 — CẢNH BÁO (KHÔNG CHẶN) khi đợt này làm tổng vượt sổ cắt. Nguyen chốt Q3: cảnh báo.
-       Không chặn vì ghi bù / hàng làm thêm là có thật; nhưng im lặng thì gõ thừa một số 0 là số sai
-       mà không ai biết. Trả về false = người dùng bấm Hủy, nơi gọi phải `return` ngay.
-       ⚠️ So theo TỪNG DÒNG (màu × dải): lệnh đã tách dải mà so tổng cả màu là cảnh báo sai chỗ. */
-    function canhBaoVuotSoCat(chiTietMau, ma) {
+    /* ============================================================================================
+       🔴 v10.08 — CHẶN HẲN (Nguyen 24/11: *"Thêm điều kiện các công đoạn sau công đoạn cắt không
+       được nhập quá số lượng tổng sổ cắt của bàn đó"*).
+
+       Trước đây là CẢNH BÁO: v8.74 chốt Q3 "cảnh báo thôi, vì ghi bù / hàng làm thêm là có thật" —
+       `confirm('… Vẫn ghi?')`, bấm OK là số vượt vào thẳng CSDL. Nguyen nay chốt lại thành ĐIỀU
+       KIỆN. Giữ nguyên CÁCH TÍNH (từng dòng màu × dải, gộp theo màu khi tách MẪU), chỉ đổi từ hỏi
+       sang chặn — và áp cho MỌI công đoạn sau Cắt, không riêng QC/Đóng gói/Kho nhập.
+       ⚠️ Đây mới là lớp màn hình. Chặn THẬT nằm ở máy chủ (kiemTranSauCat trong routes/qlsx.js) vì
+       bản JS cũ trong cache trình duyệt vẫn gửi lên được.
+       Trả về false = KHÔNG được ghi, nơi gọi phải `return` ngay.
+       ============================================================================================ */
+    function chanVuotSoCat(chiTietMau, ma) {
       /* v9.23: kiểu MẪU thì các mẫu ăn CHUNG một bàn cắt ⇒ phải GOM THEO MÀU rồi mới so. So từng
          mẫu với trần chung (108) thì ghi 108 cho mẫu 1 và 108 cho mẫu 2 vẫn im lặng, dù tổng 216
          gấp đôi số thật đã cắt. */
@@ -4392,9 +4542,20 @@ window.ModuleQLSX = (function () {
       });
       const vuot = Array.from(theoKhoa.values()).filter(d => d.them > d.con);
       if (!vuot.length) return true;
-      return confirm('Các dòng sau ghi VƯỢT phần còn lại so với sổ cắt:\n\n'
-        + vuot.map(v => `• ${v.ten}: ghi ${fmtNumber(v.them)} / còn lại ${fmtNumber(v.con)}`).join('\n')
-        + '\n\nTổng của công đoạn này sẽ lớn hơn số đã cắt. Vẫn ghi?');
+      /* Nói ĐỦ ba số (ghi / còn lại / sổ cắt của dòng) để người nhập tự sửa được ngay, không phải đi
+         hỏi ai. alert chứ không toast: đây là chặn, phải bấm xác nhận mới đi tiếp được. */
+      alert('KHÔNG ghi được — vượt sổ cắt của bàn đó:\n\n'
+        + vuot.map(v => `• ${v.ten}: nhập ${fmtNumber(v.them)} / chỉ còn ${fmtNumber(v.con)}`).join('\n')
+        + '\n\nCông đoạn sau Cắt không được ghi quá số đã cắt của bàn đó.\n'
+        + 'Sửa lại số, hoặc ghi thêm sổ cắt cho bàn đó trước nếu sổ cắt chưa ghi đủ.');
+      return false;
+    }
+    /* Công đoạn ĐỨNG SAU Cắt theo ThuTu — cùng một luật với backend (kiemTranSauCat). Không tìm thấy
+       Cắt trong danh sách thì KHÔNG chặn gì (fail-open ở màn hình; máy chủ vẫn là chốt chặn thật). */
+    function laCongDoanSauCat(ma) {
+      const cat = stages.find(s => s.MaCongDoan === 'CAT');
+      const cur = stages.find(s => s.MaCongDoan === ma);
+      return !!(cat && cur && Number(cur.ThuTu) > Number(cat.ThuTu));
     }
     function ganKhoiKetThucDot(box, ma, maDH, perm) {
       /* Dòng gợi ý nói đúng tình trạng HIỆN TẠI của lệnh — người dùng quyết định có tích hay không
@@ -6991,36 +7152,10 @@ window.ModuleQLSX = (function () {
         }).filter(Boolean);
         // v7.57: gửi lựa chọn kết thúc lệnh (chưa đủ + không tích -> backend giữ lại ở Kho nhập).
         payload.ketThucKhoNhap = !!(modal.querySelector('#knKetThuc') || {}).checked;
-        /* v7.56: CẢNH BÁO (không chặn) khi đợt này làm tổng vượt SL cắt. Không chặn vì nhập bù /
-           hàng làm thêm là có thật; nhưng im lặng thì gõ thừa một số 0 là tồn kho sai mà không ai biết.
-           v8.49: không còn phải tự nhân hệ số ở đây nữa — `payload.chiTietMau` vừa dựng ở trên ĐÃ là
-           số CÁI thật, so thẳng với "còn lại" (cũng tính theo cái) là đúng. Trước đây khối này tự
-           nhân LoaiRi theo ô "Đơn vị"; ô đó đã bỏ, giữ lại phép nhân cũ là cảnh báo sai. */
-        /* 🔴 v9.23: PHẢI GOM THEO MÀU khi lệnh tách MẪU. Hai mẫu ăn chung một bàn cắt nên `data-conlai`
-           của cả hai dòng là cùng MỘT con số chung (108). So từng dòng với nó thì gõ 108 cho mẫu 1 và
-           108 cho mẫu 2 đều "không vượt" ⇒ im lặng nhập 216 cái cho một bàn 108 cái, và đây là Kho
-           nhập nên tồn kho phồng thật. Khối cảnh báo của QC/Đóng gói (canhBaoVuotSoCat) đã gom; khối
-           này là bản RIÊNG của Kho nhập từ v7.56 nên phải gom lại một lần nữa ở đây. */
-        const gomKN = laTachMau;
-        const theoKhoaKN = new Map();
-        payload.chiTietMau.forEach(m => {
-          const oTong = modal.querySelector(`.kn-tong[data-mausac="${m.mauSacId}"][data-dai="${m.daiSizeId || ''}"]`);
-          // v8.59: khoá theo cả màu LẪN dải, không thì lệnh tách dải so nhầm "còn lại" của dải khác.
-          const khoa = gomKN ? String(m.mauSacId) : `${m.mauSacId}|${m.daiSizeId || ''}`;
-          const d = theoKhoaKN.get(khoa) || {
-            ten: gomKN
-              ? String((oTong && oTong.dataset.tenmau) || '').split(' · ')[0] + ` (cả ${daiList.length} mẫu)`
-              : ((oTong && oTong.dataset.tenmau) || ''),
-            conLai: Number(oTong && oTong.dataset.conlai) || 0,
-            themCai: 0
-          };
-          d.themCai += Number(m.soLuong) || 0;
-          theoKhoaKN.set(khoa, d);
-        });
-        const vuot = Array.from(theoKhoaKN.values()).filter(v => v.themCai > v.conLai);
-        if (vuot.length && !confirm('Các màu sau nhập VƯỢT phần còn lại so với sổ cắt:\n\n'
-          + vuot.map(v => `• ${v.ten}: nhập ${fmtNumber(v.themCai)} / còn lại ${fmtNumber(v.conLai)}`).join('\n')
-          + '\n\nSố nhập kho sẽ lớn hơn số đã cắt. Vẫn ghi?')) return;
+        /* 🔴 v10.08: khối kiểm "vượt sổ cắt" RIÊNG của Kho nhập (v7.56, đọc `data-conlai` trên ô Tổng)
+           ĐÃ GỠ — nay dùng CHUNG chanVuotSoCat() với mọi công đoạn sau Cắt, gọi một lần ở cuối handler.
+           Hai bản chép tay chính là thứ bắt v9.23 phải đi gộp theo màu HAI LẦN ở hai chỗ. Số liệu
+           không đổi: cả hai bản đều tính từ conLaiCuaDong(). */
       } else if (stageCode === 'GIT' || stageCode === 'NIT') {
         // v5.32: in theu (giao/nhan) da luu ngay qua nut instant-save - "Gửi" chi ghi nhan + chuyen cong doan.
       } else if (stageCode === 'NGC') {
@@ -7041,15 +7176,14 @@ window.ModuleQLSX = (function () {
           const soLuong = soLuongRiLe(modal, 'dg', ct, dai);
           return soLuong == null ? null : { mauSacId: ct.MauSacID, soLuong, daiSizeId: dai ? dai.ID : null };
         }).filter(Boolean);
-        // v8.74: Đóng gói nay ghi nhiều đợt — gửi lựa chọn kết thúc + cảnh báo vượt, giống Kho nhập.
+        // v8.74: Đóng gói nay ghi nhiều đợt — gửi lựa chọn kết thúc. v10.08: phép kiểm vượt sổ cắt
+        // chuyển xuống khối dùng chung ở cuối handler (mọi công đoạn sau Cắt, không riêng DG/QC/KN).
         payload.ketThucKhoNhap = !!(modal.querySelector('#knKetThuc') || {}).checked;
-        if (!canhBaoVuotSoCat(payload.chiTietMau, 'DG')) return;
       } else if (stageCode === 'QC') {
         // v8.74: QC nay ghi nhiều đợt, cộng dồn — ô nhập là SỐ CỦA ĐỢT NÀY.
         payload.chiTietMau = Array.from(modal.querySelectorAll('.mau-qty')).filter(i => i.value !== '')
           .map(i => ({ mauSacId: i.dataset.mausac, soLuong: i.value, daiSizeId: i.dataset.dai || null }));
         payload.ketThucKhoNhap = !!(modal.querySelector('#knKetThuc') || {}).checked;
-        if (!canhBaoVuotSoCat(payload.chiTietMau, 'QC')) return;
       } else {
         // v8.29: 'LA' không còn nhánh riêng (xem comment trong renderStageFields) — gửi chiTietMau
         // giống mọi công đoạn dùng nhập số lượng theo màu, KHÔNG còn payload.giaoViecLaDG.
@@ -7058,6 +7192,13 @@ window.ModuleQLSX = (function () {
         payload.chiTietMau = Array.from(modal.querySelectorAll('.mau-qty')).filter(i => i.value !== '')
           .map(i => ({ mauSacId: i.dataset.mausac, soLuong: i.value, daiSizeId: i.dataset.dai || null }));
       }
+
+      /* 🔴 v10.08 — MỘT phép kiểm cho MỌI công đoạn sau Cắt (Nguyen 24/11). Trước đây chỉ QC/Đóng gói
+         (v8.74) và Kho nhập (v7.56, bản chép riêng) mới hỏi "Vẫn ghi?"; May / Là / Nhận gia công thì
+         không kiểm gì. Đặt SAU cả chuỗi if/else nên công đoạn nào gửi `chiTietMau` cũng đi qua, kể cả
+         công đoạn thêm mới sau này — không phải nhớ thêm một dòng ở nhánh của nó. */
+      if (Array.isArray(payload.chiTietMau) && payload.chiTietMau.length
+          && laCongDoanSauCat(stageCode) && !chanVuotSoCat(payload.chiTietMau, stageCode)) return;
 
       try {
         const kq = await apiPost(`/api/qlsx/orders/${maDH}/tiendo`, payload);

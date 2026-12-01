@@ -207,10 +207,18 @@ kiem(!!mEff && !!mCoCot && !!mKn && !!mCat, 'cat duoc 4 ham tu routes/qlsx.js');
   kiem(/KHÔNG<\/b> được cộng vào tổng/.test(sFe),
     'danh dau ro dot CU khong duoc tinh (khong thi nguoi dung cong tay lai khong khop)');
 
-  console.log('\n=== 6. Canh bao vuot "con lai" — va NHAN HE SO dung don vi ===');
-  kiem(/nhập VƯỢT phần còn lại so với sổ cắt/.test(sFe), 'co canh bao khi vuot');
-  kiem(/!confirm\(/.test(sFe.slice(sFe.indexOf('nhập VƯỢT phần còn lại') - 400, sFe.indexOf('nhập VƯỢT phần còn lại') + 400)),
-    'la CANH BAO (confirm) chu khong chan cung — nhap bu la co that');
+  console.log('\n=== 6. CHAN khi vuot "con lai" — va NHAN HE SO dung don vi ===');
+  /* SUA 24/11 (v10.08): Nguyen chot lai *"cac cong doan sau cong doan cat khong duoc nhap qua so luong
+     tong so cat cua ban do"* ⇒ KHONG con la canh bao confirm("Van ghi?") nua, va khoi RIENG cua Kho
+     nhap da go, dung chung chanVuotSoCat() voi moi cong doan sau Cat. Hai phep cu ("co canh bao khi
+     vuot" + "la CANH BAO chu khong chan cung") da LOI THOI theo dung nghia: chot nghiep vu doi.
+     Kiem luat MOI; chi tiet o bo kiem rieng kiem_tran_sau_cat.js. */
+  /* ⚠️ Phep "KHONG con X" PHAI loc comment truoc (da vap 3 lan, xem feedback_qlnoibo_bo_tu_kiem_phai_loc_comment):
+     ghi chu cua v10.08 co nhac lai nguyen van `confirm('… Vẫn ghi?')` de giai thich bo cai gi. */
+  const feSachKN = sFe.replace(/image\/\*/g, 'image/').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  kiem(/function chanVuotSoCat\(/.test(feSachKN), 'v10.08: co ham CHAN dung chung cho moi cong doan sau Cat');
+  kiem(!/Vẫn ghi\?/.test(feSachKN), 'v10.08: KHONG con cau hoi "Van ghi?" (vuot la khong ghi duoc)');
+  kiem(!/theoKhoaKN/.test(feSachKN), 'v10.08: khoi canh bao RIENG cua Kho nhap da go (het hai ban chep tay)');
   /* ⚠️ HAI ASSERTION CU DA BO (khong phai do v8.74 — chung muc tu truoc):
        · `const nhanHeSo = dvQuyDoi && dv === dvQuyDoi ? heSo : 1`
          v8.49 BO han o "Don vi" o form Kho nhap: nay nhap Ri + SL le va payload da la so CAI that
@@ -222,9 +230,13 @@ kiem(!!mEff && !!mCoCot && !!mKn && !!mCat, 'cat duoc 4 ham tu routes/qlsx.js');
     'moi o mang theo "con lai" cua chinh DONG do (mau × dai), khong phai tong ca mau');
   kiem(/soLuongRiLe\(modal, 'kn', ct, dai\)/.test(sFe),
     'payload Kho nhap la so CAI that tu soLuongRiLe() — so thang voi "con lai", khong nhan them he so');
-  // v8.74: canh bao vuot dung chung cho QC/DG qua canhBaoVuotSoCat().
-  kiem(/function canhBaoVuotSoCat\(/.test(sFe), 'co ham canh bao vuot dung chung cho QC/DG');
-  kiem(/ghi VƯỢT phần còn lại so với sổ cắt/.test(sFe), 'QC/DG cung canh bao khi vuot so cat');
+  /* SUA 24/11 (v10.08): hai phep cu doi chuoi "ghi VƯỢT phần còn lại so với sổ cắt" cua ban CANH BAO.
+     Nay cau do thanh "KHÔNG ghi được — vượt sổ cắt của bàn đó". Kiem CHINH no + viec goi MOT lan cho
+     moi cong doan sau Cat (truoc day QC/DG goi rieng, Kho nhap co ban chep rieng). */
+  kiem(/KHÔNG ghi được — vượt sổ cắt của bàn đó/.test(feSachKN), 'v10.08: cau chan noi ro "vuot so cat cua ban do"');
+  kiem((feSachKN.match(/chanVuotSoCat\(/g) || []).length === 2,
+    'v10.08: dung MOT cho goi (khai bao + 1 lan goi chung o cuoi handler)',
+    (feSachKN.match(/chanVuotSoCat\(/g) || []).length + ' lan xuat hien');
 
   console.log('\n=== 7. CLI soi lenh cu nhieu dot ===');
   kiem(/CHI DOC, khong sua gi/.test(sSoi), 'CLI chi doc');

@@ -47,7 +47,7 @@ const DUONG_UTIL = require.resolve('./dongDaBanChoKhach');
 function napMoi() { delete require.cache[DUONG_UTIL]; return require('./dongDaBanChoKhach'); }
 
 const sqlGia = { NVarChar: 'NVarChar', Int: 'Int' };
-function poolGia(rows, { coCot = true } = {}) {
+function poolGia(rows, { coCot = true, coChot = true } = {}) {
   const ghi = { cauSQL: '', thamSo: {} };
   const pool = {
     request() {
@@ -56,6 +56,11 @@ function poolGia(rows, { coCot = true } = {}) {
         async query(q) {
           const s = String(q);
           if (/COL_LENGTH\('PhieuBanHang','LaHangMau'\)/.test(s)) return { recordset: [{ c: coCot ? 1 : null }] };
+          /* SỬA 24/11: v9.08 (migration_v884) util dò thêm cột PhieuBanHangChiTiet.MauDaChotCai TRƯỚC khi
+             quyết định đọc bảng. Dò cột là đọc metadata, không phải đọc bảng — stub cũ không biết câu này
+             nên ghi nhầm nó vào ghi.cauSQL, làm cảnh e ("chưa chạy migration -> không chạy câu SQL nào")
+             đỏ oan dù util vẫn return [] đúng. */
+          if (/COL_LENGTH\('PhieuBanHangChiTiet','MauDaChotCai'\)/.test(s)) return { recordset: [{ c: coChot ? 1 : null }] };
           ghi.cauSQL = s;
           return { recordset: rows.slice() };
         }
@@ -73,7 +78,8 @@ const dong = (o) => ({
   TenKhach: o.khach || 'Shop A', LaHangMau: o.mau == null ? 1 : o.mau,
   MaHangID: o.mh || 11, MauSacID: o.ms || 1, SoLuong: o.gui, DonVi: 'Cái', SoLuongCai: o.gui,
   MaHang: o.ma || 'AAA', TenHang: 'Áo', LoaiRi: 1, DonViCoBan: 'Cái', TenMau: o.tenMau || 'Đen',
-  DaTraCai: o.tra || 0
+  DaTraCai: o.tra || 0,
+  MauDaChotCai: o.chot || 0   // v9.08: khach MUA LUON (stub cap san ket qua ISNULL(ct.MauDaChotCai, 0))
 });
 
 (async () => {
@@ -125,6 +131,17 @@ const dong = (o) => ({
   bang(gom.map(x => x.ConOKhachCai), [3], 'gom theo khach+ma+mau -> chi con 3 (bo dong da tra het)');
   bang(gom.map(x => x.SoPhieu), [['PBH9']], 'va CHI ke phieu con dang giu, khong ke phieu da tra xong');
   bang(gom.map(x => x.SoNgayMuon), [10], 'so ngay muon lay theo dong con dang giu');
+
+  /* --- canh g (SỬA 24/11, v9.08): khach MUA LUON mot phan -> tru them MauDaChotCai --- */
+  m = napMoi();
+  g = poolGia([dong({ ct: 1, p: 5, gui: 10, tra: 4, chot: 3 })]);
+  ra = await m.hangMauDangOKhach(g.pool, sqlGia, { tenKhach: 'Shop A' });
+  bang(ra.map(r => r.ConOKhachCai), [3], 'v9.08: gui 10, tra 4, khach mua luon 3 -> con o khach 3');
+  kiem(/ISNULL\(ct\.MauDaChotCai, 0\) AS MauDaChotCai/.test(g.ghi.cauSQL), 'v9.08: co cot MauDaChotCai thi cau SQL doc no (ISNULL ve 0)');
+  m = napMoi();
+  g = poolGia([dong({ ct: 1, p: 5, gui: 10, tra: 4, chot: 3 })], { coChot: false });
+  ra = await m.hangMauDangOKhach(g.pool, sqlGia, { tenKhach: 'Shop A' });
+  kiem(/CAST\(0 AS INT\) AS MauDaChotCai/.test(g.ghi.cauSQL), 'v9.08: CHUA chay migration_v884 -> MauDaChotCai = 0 trong SQL, van chay nhu cu');
 
   /* ============================================================================================
      2. Cau SQL: cac dieu kien BAT BUOC
@@ -184,6 +201,10 @@ const dong = (o) => ({
   const demSQL = (s) => (gon(s).match(/SUM\(nl\.SoLuongCai\) FROM PhieuNhapLaiChiTiet nl/g) || []).length;
   kiem(demSQL(sUtil) === 1, 'util giu DUNG MOT ban cong thuc "da tra"', String(demSQL(sUtil)));
   kiem(demSQL(sNL) === 0, 'nhaplai.js KHONG con ban sao cong thuc', String(demSQL(sNL)));
+  /* 24/11: phép này ĐỎ THẬT, CỐ Ý GIỮ NGUYÊN — route PUT /hangmau/chot/:ctId (v9.08, banhang.js) chép
+     lại nguyên subquery "đã trả" thay vì gọi util (util không có bộ lọc theo ct.ID). Bản chép đã không
+     theo kịp v9.21 (boPhieuNLID). Chờ Nguyen quyết: thêm opts.chiTietID vào util rồi gọi lại, hay
+     chấp nhận ngoại lệ có tên như kiem_chot_ban_hang_mau.js. KHÔNG nới phép kiểm. */
   kiem(demSQL(sBH) === 0, 'banhang.js KHONG viet cong thuc rieng', String(demSQL(sBH)));
   kiem(demSQL(sCongNo) === 0, 'congno.js cung khong tu tinh lai', String(demSQL(sCongNo)));
   /* v9.21: chu ky them tham so TUY CHON boPhieuNLID (bo phieu dang SUA khoi phep "da tra").
@@ -236,7 +257,10 @@ const dong = (o) => ({
   kiem(/laHangMau: !!fd\.get\('laHangMau'\)/.test(sFeKho), 'payload gui co len backend');
   kiem(/Number\(phieuSua\.header\.LaHangMau\) === 1 \? 'checked' : ''/.test(sFeKho),
     'mo SUA phieu thi o tich hien dung trang thai da luu');
-  kiem(/async function taiNhacMau\(\)/.test(sFeKho) && /catch \(err\) \{\s*dsNhacMau = \[\];/.test(sFeKho),
+  /* SỬA 24/11: v9.96 thêm tham số taiNhacMau(baoPopup) (đổi khách ⇒ bật popup hàng mẫu). Phép cũ ghim
+     chữ ký rỗng "taiNhacMau()" nên đỏ oan — chỉ neo tên hàm, không ghim tham số; catch vẫn phải
+     về dsNhacMau = [] ngay. */
+  kiem(/async function taiNhacMau\s*\(/.test(sFeKho) && /catch \(err\) \{\s*dsNhacMau = \[\];/.test(sFeKho),
     'khoi nhac tu bat loi — API phu hong KHONG duoc chan viec lap phieu');
   kiem(/hangmau\/nhac\?tenKhach=/.test(sFeKho), 'nhac tra theo TEN khach');
   kiem(/hangmau\/nhac\?maHangID=/.test(sFeKho), 'popup The kho tra theo MA HANG');

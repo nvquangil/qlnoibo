@@ -104,8 +104,13 @@ kiem(demTay(sKV) === 0, 'khovai.js KHONG viet bieu thuc rieng', String(demTay(sK
 /* congno.js co 4 cho can tien vai: bang tong hop, so chi tiet NCC, bang chung tu, va sheet Excel.
    Ban dau toi chi sua 3 — cho thu 4 (xuat Excel) van con viet tay, chinh test nay bat duoc.
    Dem `bieuThucTienCay(` = so LOI GOI; dong require la `{ bieuThucTienCay }` nen khong dinh. */
-kiem((sCN.match(/bieuThucTienCay\(/g) || []).length === 4,
-  'congno.js goi util o DU 4 cho', String((sCN.match(/bieuThucTienCay\(/g) || []).length));
+/* SỬA 24/11: v8.77 tách phần ĐỌC chi tiết chứng từ (chỗ gọi thứ 4) sang utils/chungTu.js để Báo cáo kinh doanh dùng chung
+   ⇒ congno.js còn 3 chỗ gọi, chỗ thứ 4 nằm ở chungTu.js. Ghim === 4 là ghim số đếm; nay kiểm: congno.js >= 3 chỗ,
+   chungTu.js >= 1 chỗ và KHÔNG viết tay công thức (cùng luật demTay). */
+const sCT = doc('utils/chungTu.js');
+kiem((sCN.match(/bieuThucTienCay\(/g) || []).length >= 3 && (sCT.match(/bieuThucTienCay\(/g) || []).length >= 1 && demTay(sCT) === 0,
+  'congno.js goi util o DU cac cho (>= 3) + cho thu 4 nay o utils/chungTu.js (v8.77), khong viet tay',
+  String((sCN.match(/bieuThucTienCay\(/g) || []).length) + ' + chungTu ' + String((sCT.match(/bieuThucTienCay\(/g) || []).length));
 kiem(/require\('\.\.\/utils\/tienVaiNhap'\)/.test(sCN) && /require\('\.\.\/utils\/tienVaiNhap'\)/.test(sKV),
   'ca hai route deu NHAP tu util (khong phai ham o file khac)');
 
@@ -279,8 +284,11 @@ kiem(v && parseFloat(v) >= 7.62, 'index.html: module.khovai.js?v= >= 7.62', Stri
   kiem(/oDvt\.value = draft\.donViTinhGia \|\| 'Kg'/.test(sFe),
     'khoi phuc ban nhap do co lay lai o don vi (bo sot la phieu mua theo met mo lai thanh Kg)');
   kiem(/chuanDonViTinhGia\(req\.body\.donViTinhGia\)/.test(sKV), 'backend chuan hoa truoc khi ghi');
-  kiem((sKV.match(/chuanDonViTinhGia\(req\.body\.donViTinhGia\)/g) || []).length === 2,
-    'ca POST va PUT deu ghi co', String((sKV.match(/chuanDonViTinhGia\(req\.body\.donViTinhGia\)/g) || []).length));
+  /* SỬA 24/11: PUT nay gọi chuanDonViTinhGia(req.body.donViTinhGia) thêm một lần ở gác 409 "đổi đơn vị khi cây đã khai phí VC"
+     (v9.36) ⇒ 3 chỗ, ghim === 2 đỏ oan. Kiểm đúng hai chỗ GHI: .input('DonViTinhGia') ở POST (coDVTGia) và PUT (coDVTGiaSua). */
+  kiem(/\.input\('DonViTinhGia', sql\.NVarChar, coDVTGia \? chuanDonViTinhGia\(req\.body\.donViTinhGia\) : null\)/.test(sKV)
+    && /\.input\('DonViTinhGia', sql\.NVarChar, coDVTGiaSua \? chuanDonViTinhGia\(req\.body\.donViTinhGia\) : null\)/.test(sKV),
+    'ca POST va PUT deu ghi co (hai dong .input DonViTinhGia)', String((sKV.match(/chuanDonViTinhGia\(req\.body\.donViTinhGia\)/g) || []).length));
   kiem(/coDVTGia \? ', DonViTinhGia' : ''/.test(sKV) && /coDVTGiaSua \? ', DonViTinhGia=@DonViTinhGia' : ''/.test(sKV),
     'do cot truoc khi ghi (chua chay migration_v694 van luu phieu duoc)');
 

@@ -270,7 +270,9 @@
           tỷ lệ</b> ở dòng phụ; lưu phiếu là <b>sinh mã luôn</b>, xuất/bán được ngay.
           Ảnh, giá bán, màu bổ sung sau bằng nút <b>Mở thẻ kho</b>.
         </div>
-        <div id="nkfBang" class="table-wrap" style="max-height:340px;overflow:auto;"></div>
+        ${/* v10.07: bỏ max-height 340px ghim cứng — chiều cao bảng do style.css quyết (#nkfBang),
+             cửa sổ rộng hết màn thì bảng ăn phần dọc còn dư. Không ghi inline để CSS ghi đè được. */''}
+        <div id="nkfBang" class="table-wrap"></div>
         </div>
 
         ${/* ===== CỘT PHẢI: thông tin phiếu + tổng tiền (KiotViet để y chỗ này) ===== */''}
@@ -302,6 +304,11 @@
         <button class="btn secondary" id="nkfHuy">Hủy</button>
         <button class="btn" id="nkfLuu">${sua ? 'Lưu thay đổi & tính lại tồn kho' : 'Lưu phiếu & cộng tồn kho'}</button>
       </div>`, { rong: true });
+    /* v10.07 (Nguyen 24/11: "Phiếu nhập hàng hóa cũng cho kích thước bằng phiếu bán hàng"): dùng lại
+       ĐÚNG class bh-rong của phiếu bán hàng (v10.04/v10.05) trên BACKDROP — bề ngang 100vw − 16px, đệm
+       8px, bảng dòng hàng ăn phần dọc còn dư (style.css #nkfBang). Không đặt class mới để hai phiếu không
+       bao giờ lệch kích thước nhau. Bố cục 2 cột thường (tự về 1 cột khi hẹp) GIỮ NGUYÊN. */
+    modal.classList.add('bh-rong');
 
     const $ = (s) => modal.querySelector(s);
     // Nhớ lựa chọn nguồn để đổi qua đổi lại loại nhập không mất cái đã chọn.
@@ -356,7 +363,12 @@
              ${opt(dm.ncc, 'NCC_ID', 'TenNCC', '')}</select>`;
       const oN = $('#nkfNcc'), oD = $('#nkfDon');
       if (oN) { oN.value = nhoNcc || ''; oN.onchange = () => { nhoNcc = oN.value; }; }
-      if (oD) { oD.value = nhoDon || ''; oD.onchange = () => { nhoDon = oD.value; }; }
+      /* v10.44 (Nguyen 1/12: "gắn với lệnh sẽ tự nhảy tên SP, mã SP và ảnh sang theo màu, không phải tìm ảnh tải lên
+         nữa; nếu thẻ kho chưa có mã vẫn tạo mã mới như luồng cũ"): chọn lệnh ⇒ GET /donhang/:id/goiy ⇒ mỗi màu của lệnh
+         một dòng: mã = MaSanPham (đặt ở Đơn giá công đoạn may), tên = tên trên tem, ảnh màu + ảnh đại diện từ lệnh,
+         SỐ LƯỢNG ĐỂ TRỐNG (Nguyen chọn: người nhập tự gõ). Chỉ khi LẬP MỚI; đang có dòng đã gõ thì hỏi trước. Mã chưa
+         có thẻ kho ⇒ dòng khai (ĐVT/tỷ lệ) mở như cũ, lưu phiếu sinh mã như cũ. */
+      if (oD) { oD.value = nhoDon || ''; oD.onchange = () => { nhoDon = oD.value; if (!sua) apLenhVaoDong(oD.value).catch(e => toast(e.message, 'error')); }; }
       const oKe = $('#nkfKeDaNhap');
       if (oKe) oKe.onchange = async () => {
         keDaNhap = oKe.checked;
@@ -410,6 +422,36 @@
       });
       veDong();
     };
+
+    /* v10.44: điền dòng hàng theo LỆNH vừa chọn (xem ghi chú ở oD.onchange). Hàm khai báo (hoisted) — gọi lúc bấm,
+       khi mọi const bên dưới (dvGoiY, veDong…) đã có. */
+    let dongTuLenh = null;   // DonHangID mà các dòng hiện tại được điền từ
+    async function apLenhVaoDong(donHangId) {
+      if (!donHangId) return;
+      const coGoTay = dongForm.some(d => Number(d.soLuong) > 0 || (dongTuLenh === null && d.maHang && String(d.maHang).trim()));
+      if (coGoTay && !confirm('Thay các dòng đang nhập bằng dòng theo lệnh vừa chọn (mỗi màu một dòng, số lượng để trống)?')) return;
+      const g = (await apiGet('/api/nhapkho/donhang/' + encodeURIComponent(donHangId) + '/goiy')).data || {};
+      const mh = g.maHang ? (dm.hang || []).find(x => String(x.MaHang).toUpperCase() === String(g.maHang).toUpperCase()) : null;
+      const goc = {
+        maHangId: mh ? mh.MaHangID : null, maHang: g.maHang || '', tenHang: mh ? mh.TenHang : (g.tenHang || ''),
+        loaiRi: mh ? mh.LoaiRi : 1, donViCoBan: mh ? mh.DonViCoBan : dvGoiY('Cái'), donViQuyDoi: mh ? mh.DonViQuyDoi : null,
+        /* v10.44b: tên viết hóa đơn (VAT). Thứ tự ƯU TIÊN đã do MÁY CHỦ quyết (goiYTheKhoTuLenh: thẻ kho khai rồi thì
+           thắng, chưa khai thì lấy của lệnh) — ở đây KHÔNG tự xét lại. ⚠️ `dm.hang` LUÔN có khoá TenHoaDon (route trả
+           CAST(NULL…) khi chưa chạy v690) nên `mh.TenHoaDon !== undefined` luôn đúng: xét lại là mã đã có thẻ kho mà
+           TenHoaDon còn NULL (đúng ca "làm lại mã cũ") sẽ nuốt mất tên VAT của lệnh — rà chéo 1/12 bắt. */
+        tenHoaDon: g.tenHoaDon || (mh ? (mh.TenHoaDon || '') : ''), anhDaiDien: g.anhDaiDien || null
+      };
+      if (!goc.donViQuyDoi) goc.donViQuyDoi = dvGoiY('Ri', goc.donViCoBan);
+      goc.donVi = goc.donViCoBan;
+      const mau = Array.isArray(g.mau) ? g.mau : [];
+      dongForm = (mau.length ? mau : [{}]).map((c, i) => Object.assign({ idx: i, mauSacId: c.MauSacID || null, tenMau: null, anhMau: c.LinkAnh || null, soLuong: '', ghiChu: '' }, goc));
+      dongTuLenh = donHangId;
+      apDmChoMaMoi(false);
+      veDong();
+      const soAnh = mau.filter(c => c.LinkAnh).length;
+      if (!g.maHang) toast(`Lệnh ${g.maDH || ''} chưa có Mã sản phẩm (đặt ở Tài liệu KT › Đơn giá công đoạn may) — gõ mã hàng vào dòng đầu, các dòng cùng mã tự theo.`, 'error', 9000);
+      else toast(`Đã điền ${dongForm.length} dòng theo lệnh ${g.maDH || ''}: mã ${g.maHang}${g.daCoTheKho ? ' (thẻ kho đã có)' : ' (mã mới — lưu phiếu sẽ tạo thẻ kho)'}, ${mau.length} màu, ${soAnh} ảnh màu. Điền số lượng rồi Lưu.`, 'success', 7000);
+    }
 
     /* v6.93: DANH SÁCH ĐƠN VỊ TÍNH — nguồn duy nhất là DANH MỤC (dm.donVi ← DanhMucDonViTinh).
        Dựng một lần cho cả form, mọi ô ĐVT (số lượng, ĐVT chính, ĐVT quy đổi) đều dùng chung. */
@@ -772,6 +814,15 @@
             d.donViQuyDoi = d.donViQuyDoi || dvGoiY('Ri', d.donViCoBan);
             if (d.loaiRi == null) d.loaiRi = 1;
             if (!d.donVi) d.donVi = d.donViCoBan;
+          }
+          /* v10.44: dòng điền từ LỆNH chưa có Mã sản phẩm (mã trống) — gõ mã ở một dòng thì các dòng mã-trống còn lại
+             (cùng lệnh, chỉ khác màu) nhận cùng mã + thông tin cấp mã; không thì Lưu báo "Dòng hàng chưa có mã hàng". */
+          if (dongTuLenh !== null && d.maHang) {
+            dongForm.forEach(x => {
+              if (x === d || (x.maHang && String(x.maHang).trim())) return;
+              x.maHang = d.maHang; x.maHangId = d.maHangId; x.tenHang = x.tenHang || d.tenHang;
+              x.loaiRi = d.loaiRi; x.donViCoBan = d.donViCoBan; x.donViQuyDoi = d.donViQuyDoi; x.donVi = x.donVi || d.donVi;
+            });
           }
           veDong();
         };

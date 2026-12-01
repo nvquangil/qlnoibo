@@ -129,7 +129,11 @@ console.log('\n=== 9. soChiTietKH bat loi 403 (route con chan requireChucNang) =
 const iSo = srcCN.indexOf('async function soChiTietKH(');
 const doanSo = iSo < 0 ? '' : srcCN.slice(iSo, srcCN.indexOf('function ngayISO'));
 kiem(iSo >= 0, 'tim thay ham soChiTietKH() trong module.congno.js');
-kiem(/try \{[\s\S]*apiGet\('\/api\/congno\/congnokh\/chitiet/.test(doanSo),
+/* SỬA 24/11: v8.87 thêm kỳ (tu/den) — URL ghép sẵn vào biến q TRƯỚC try, lời gọi trong try là
+   apiGet(q). Phép cũ đòi chuỗi URL đứng SAU "try {" nên đỏ oan. Nay kiểm đúng hai vế: q mang đúng
+   URL sổ chi tiết, và apiGet(q) nằm trong try trên cùng một dòng. */
+kiem(/const q = '\/api\/congno\/congnokh\/chitiet\?khach='/.test(doanSo)
+  && /try \{[^\n]*await apiGet\(q\)/.test(doanSo),
   'apiGet nam trong try');
 kiem(/catch \(err\) \{[\s\S]{0,200}toast\(/.test(doanSo), 'catch co toast bao loi');
 kiem(/requireChucNang\('CONGNO', 'congnokh'\)/.test(fs.readFileSync(B_CN, 'utf8')),

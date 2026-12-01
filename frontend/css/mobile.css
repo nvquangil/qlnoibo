@@ -1,0 +1,146 @@
+/* ================================================================================================
+   mobile.css — v10.34. VỎ DI ĐỘNG cho /m (Nguyen 27/11, kiểu m.facebook.com).
+
+   🔴 File này CHỈ được nạp bởi `m.html`, và nạp SAU `style.css` để đè lên. Nó KHÔNG đụng tới bản
+   máy tính — `index.html` không nạp file này.
+
+   Nguyên tắc:
+     · Một cột. Không cuộn ngang. Chữ ≥ 15px, nút cao ≥ 44px (ngón tay, không phải con trỏ chuột).
+     · Menu phân hệ trượt từ trái, có nền mờ che phía sau.
+     · BẢNG → THẺ: mỗi dòng thành một thẻ, mỗi ô một dòng có nhãn. Nhãn do `js/m.js` gắn tự động
+       bằng `data-nhan` (đọc từ `<thead>`), nên áp cho MỌI bảng của MỌI phân hệ mà không phải sửa
+       từng module — đó là lý do bản di động "đủ chức năng" mà không phải viết lại gì.
+     · Thanh phím tắt dưới đáy, chừa chỗ cho vùng an toàn của iPhone (`env(safe-area-inset-bottom)`).
+   ================================================================================================ */
+
+/* ---------------------------------------------------------------- khung chung */
+.m-body { -webkit-text-size-adjust: 100%; }
+.m-body .shell { display: block; }
+
+.m-body .sidebar {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 82vw; max-width: 320px;
+  transform: translateX(-100%); transition: transform .22s ease; z-index: 1200;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.m-body .sidebar.open { transform: translateX(0); }
+.m-body .mobile-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 1100; display: none; }
+.m-body .mobile-overlay.show { display: block; }
+
+.m-body .main { margin-left: 0 !important; width: 100%; }
+.m-body .topbar {
+  position: sticky; top: 0; z-index: 900; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; padding-top: calc(8px + env(safe-area-inset-top));
+}
+.m-body .hamburger { display: block !important; font-size: 22px; padding: 4px 10px; }
+.m-body .topbar-title { font-size: 16px; font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Chừa chỗ cho thanh phím tắt dưới đáy, kẻo nút cuối cùng của trang bị che. */
+.m-body .content { padding: 10px 10px 86px; font-size: 15px; }
+
+.m-sang-pc { display: block; margin-top: 10px; text-align: center; font-size: 13px; color: #9aa7bd; text-decoration: none; }
+
+/* ---------------------------------------------------------------- thanh phím tắt dưới đáy */
+.m-day {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 950;
+  display: flex; background: #fff; border-top: 1px solid #e0e3e7;
+  padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: 0 -2px 10px rgba(0,0,0,.08);
+}
+.m-day a {
+  flex: 1; text-align: center; padding: 7px 2px 6px; text-decoration: none; color: #5f6368;
+  font-size: 11px; line-height: 1.25; min-height: 52px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 2px;
+}
+.m-day a .i { font-size: 19px; }
+.m-day a.chon { color: #1a73e8; font-weight: 700; }
+
+/* ---------------------------------------------------------------- khối tiêu đề / thanh công cụ */
+.m-body .toolbar {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  position: sticky; top: 0; z-index: 60; background: #fff; padding: 8px 0;
+}
+.m-body .toolbar input, .m-body .toolbar select { min-width: 0; flex: 1 1 140px; }
+.m-body h3 { font-size: 16px; }
+
+/* ---------------------------------------------------------------- nút & ô nhập đủ to cho ngón tay */
+.m-body .btn, .m-body button:not(.hamburger):not(.notif-bell):not(.chat-nut):not(.chat-go-nut) {
+  min-height: 44px; font-size: 15px; padding: 9px 14px;
+}
+.m-body .btn.small, .m-body button.small { min-height: 36px; font-size: 13px; padding: 6px 10px; }
+.m-body input, .m-body select, .m-body textarea {
+  font-size: 16px;   /* 🔴 dưới 16px là iOS TỰ PHÓNG TO trang khi chạm vào ô — rất khó chịu */
+  min-height: 42px; width: 100%; box-sizing: border-box;
+}
+.m-body input[type="checkbox"], .m-body input[type="radio"] { width: 22px; height: 22px; min-height: 0; }
+.m-body .form-row { display: block; margin-bottom: 10px; }
+.m-body .form-row label { display: block; margin-bottom: 4px; font-size: 13px; color: #5f6368; }
+
+/* ---------------------------------------------------------------- BẢNG → THẺ
+   🔴 Bám vào class `m-the` do `js/m.js` gắn, KHÔNG bám `.content`. Ba lý do, cả ba đều đã trả giá:
+
+     1. Rất nhiều bảng của phần mềm này nằm trong CỬA SỔ (modal) — modal gắn thẳng vào <body>, không
+        nằm trong `#content`. Bám `.content` là bỏ sót đúng nơi hay xem dữ liệu nhất.
+     2. Không phải bảng nào cũng nên thành thẻ: phiếu in (`.phieu-ke`, `.phieu-tong`…) thành thẻ là
+        VỠ phiếu. Để JS quyết định (nó đọc được cả class lẫn ngữ cảnh) rồi CSS chỉ việc nghe theo.
+     3. Bảng không có <thead> thì không có nhãn để in ra — thành thẻ chỉ còn một cột chữ trần.
+
+   🔴 `min-width: 0` BẮT BUỘC: `style.css` @media(max-width:900px) đặt `table { min-width: 640px }`
+   (và `.lap-table { min-width: 720px }`). Thiếu dòng này thì thẻ vẫn rộng 640px ⇒ vẫn cuộn ngang
+   ⇒ bản di động trông Y HỆT bản máy tính — đúng lỗi Nguyen báo 27/11. */
+.m-body table.m-the,
+.m-body table.m-the tbody,
+.m-body table.m-the tr,
+.m-body table.m-the td { display: block; width: auto; min-width: 0 !important; }
+.m-body table.m-the { border-collapse: collapse; width: 100% !important; }
+.m-body table.m-the thead { display: none; }
+.m-body table.m-the tbody tr {
+  border: 1px solid #e0e3e7; border-radius: 10px; margin-bottom: 8px; padding: 6px 8px;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.05);
+}
+.m-body table.m-the tbody tr td {
+  display: flex; gap: 8px; align-items: flex-start; border: none;
+  padding: 4px 0; text-align: left !important; min-height: 0;
+  position: static !important;   /* huỷ sticky của dòng tổng / cột dính — vô nghĩa khi đã là thẻ */
+  box-shadow: none !important; white-space: normal !important;
+}
+.m-body table.m-the tbody tr td + td { border-top: 1px dashed #eef0f2; }
+.m-body table.m-the td[data-nhan]::before {
+  content: attr(data-nhan); flex: 0 0 108px; color: #5f6368; font-size: 12px; padding-top: 2px;
+}
+/* Ô rỗng thì không chiếm chỗ — bảng nào cũng có vài cột trống. */
+.m-body table.m-the td[data-nhan][data-rong="1"] { display: none; }
+.m-body table.m-the td input, .m-body table.m-the td select { width: 100% !important; min-width: 0 !important; }
+/* Dòng tổng / dòng thông báo giữ nguyên một khối, không tách nhãn. */
+.m-body table.m-the tr[data-tong] td::before, .m-body table.m-the tr.empty-hint td::before { content: none; }
+.m-body table.m-the tr[data-tong], .m-body table.m-the tr.row-tong { background: #f1f5fd; font-weight: 700; }
+
+/* 🔴 Khi bảng đã thành thẻ thì KHÔNG còn gì rộng hơn màn hình nữa — tắt mọi vùng cuộn ngang và mọi
+   khung cuộn dọc cao cố định, kẻo thẻ (cao hơn hàng bảng nhiều lần) bị nhốt trong ô 62vh. */
+.m-body .content { overflow-x: visible !important; }
+.m-body .lap-wrap, .m-body .bang-cuon { max-height: none !important; overflow: visible !important; }
+
+/* ---------------------------------------------------------------- cửa sổ (modal) chiếm cả màn */
+.m-body .modal-backdrop { padding: 0; }
+.m-body .modal {
+  width: 100% !important; max-width: none !important; height: 100% !important; max-height: none !important;
+  border-radius: 0; margin: 0; transform: none !important;
+}
+.m-body .modal-body { padding: 12px 12px 90px; }
+.m-body .modal-dragbar { cursor: default; }
+.m-body .modal-dragbar-grip, .m-body .modal-btn-min { display: none; }   /* kéo-thả / thu nhỏ vô nghĩa khi toàn màn */
+.m-body .modal-actions {
+  position: sticky; bottom: 0; background: #fff; padding: 10px 0;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e3e5e8; display: flex; gap: 8px;
+}
+.m-body .modal-actions .btn { flex: 1; }
+
+/* ---------------------------------------------------------------- phiếu 2 cột -> 1 cột */
+.m-body .phieu-2cot, .m-body .phieu-2cot.co-dinh { flex-wrap: wrap; overflow-x: visible; }
+.m-body .phieu-2cot > * { flex: 1 1 100%; max-height: none; overflow-y: visible; }
+
+/* ---------------------------------------------------------------- thông báo 🔔 */
+.m-body .notif-panel { position: fixed; left: 6px; right: 6px; top: 56px; width: auto; max-height: 70vh; }
+
+/* ---------------------------------------------------------------- in ấn: dùng bản máy tính */
+@media print { .m-day, .m-body .topbar, .m-body .sidebar { display: none !important; } }

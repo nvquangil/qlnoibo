@@ -89,8 +89,10 @@ console.log('\n=== 1. BIEN DICH ===');
   kiem('chi lay 4 ma nghi P / KL / TS / TN', /MA_NGHI_NAM = \['P', 'KL', 'TS', 'TN'\]/.test(p));
   kiem('doc tu ChamCongNgay (KHONG dem tu PhieuNghi — se ra con so thu hai)',
     /FROM ChamCongNgay cc/.test(than) && !/FROM PhieuNghi/.test(than));
+  /* 🔴 SỬA 24/11 — ĐỎ OAN DO CHÍNH TÔI: câu lọc nằm trong dsNhanVienNghiNam(), mà hàm đó khai TRƯỚC
+     route nên KHÔNG có trong `than` (= lát cắt từ route trở đi). Xét trên cả file. */
   kiem('loc nguoi da nghi viec giong bang luong v9.45',
-    /ISNULL\(nv\.TrangThaiLaoDong, N''\) <> N'Đã nghỉ việc'/.test(than));
+    /ISNULL\(nv\.TrangThaiLaoDong, N''\) <> N'Đã nghỉ việc'/.test(p));
 
   console.log('\n=== 5. Chay THAT hai handler (pool gia) ===');
   const Module = require('module');

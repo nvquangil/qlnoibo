@@ -2050,6 +2050,1603 @@ File: `frontend/css/style.css` (**?v=10.05**), `frontend/js/module.khohang.js` (
 
 File (v10.04): `frontend/css/style.css`, `frontend/js/module.khohang.js`, `index.html`. Không đụng backend, **không có migration**.
 
+### 46n. v10.06 — cây vải CHƯA CÓ ĐƠN GIÁ: xuất Excel → điền → tải lên cập nhật lại
+
+Nguyen 24/11: *"Rà soát các cây vải còn chưa có giá tiền để xuất ra excel xong cập nhật lại"*
+
+**Đã có gì trước đó:** v8.76 (10/2026) có CLI `backend/utils/gia_vai_phukien_excel.js` + `database/kiem_tra_gia_thieu.sql`, PRD lúc đó chốt *"việc làm một lần, không đáng làm giao diện"*. File mẫu của CLI gom theo **loại vải** (một giá cho mọi màu), không phải từng cây. Yêu cầu lần này là **từng cây** và kế toán tự làm được, nên làm thành chức năng trên màn hình; **CLI giữ nguyên** (vẫn dùng khi muốn điền theo mã loại / mã vải). Bộ luật an toàn của v8.76 kế thừa nguyên: không ghi đè, chặn giá thấp, báo công nợ NCC, backup, transaction.
+
+**Chỗ bấm:** Kho vải › **Nhập kho** › nút **💰 Cây chưa có giá** (cạnh ô tìm). Không tab mới, không dòng `ChucNang` mới — đi theo chức năng Nhập kho (`KHOVAI/nhap`): ai xem được Nhập kho thì xem/xuất được, ai **sửa** được phiếu nhập mới ghi được.
+
+**Ba bước trong một cửa sổ:**
+
+| Bước | Làm gì | Máy chủ |
+|---|---|---|
+| 1 | Danh sách cây chưa giá (lọc: tất cả / còn tồn / phiếu có NCC / phiếu không NCC) + **⬇️ Xuất Excel (theo lọc)** | `GET /api/khovai/cay/chuagia`, `/cay/chuagia/excel` |
+| 2 | **⬆️ Tải file đã điền giá lên** → bản **xem trước**: sẽ ghi bao nhiêu, bỏ qua bao nhiêu (chưa điền / đã có giá / trùng), dòng lỗi, và 🔴 **công nợ NCC sẽ tăng bao nhiêu theo từng NCC** | `POST /cay/chuagia/xemtruoc` — chỉ đọc, không ghi |
+| 3 | Bấm **Ghi giá cho N cây** → `confirm()` nhắc lại số tiền công nợ → ghi | `POST /cay/chuagia/ghi` — quyền SỬA Kho vải |
+
+File Excel: mỗi dòng một cây, cột **"Đơn giá điền vào"** tô vàng để trống, cột **"Giá tính theo"** (đ/kg hay đ/m — theo `PhieuNhapVai.DonViTinhGia` của phiếu chứa cây), cột **"Giá gần nhất cùng mã vải"** để tham khảo, sheet "Huong dan". Khớp lại theo **Mã cây** (có cột ID cây đối chiếu — file bị xáo dòng thì báo, không ghi). Người dùng gửi lại **chính file đó** ở bước 3 — máy chủ không giữ trạng thái giữa hai bước.
+
+🔴 **Luật ghi (utils/giaCayVaiExcel.js — bộ kiểm chạy thật từng luật):**
+
+| Luật | Vì sao |
+|---|---|
+| Cây **đã có giá > 0 thì không ghi đè**, báo riêng | Q2 v8.76 Nguyen chốt; sửa giá đã chốt phải vào Sửa phiếu nhập |
+| Giá **< 10.000** bị chặn, trừ khi tick "Cho phép giá dưới 10.000" | nghi gõ thiếu số 0 (CLI v8.76 cùng ngưỡng); vải lót rẻ theo mét thì tick |
+| **Công nợ phải trả NCC tăng** = Σ(số lượng × giá) của cây thuộc phiếu **có NCC** — in theo từng NCC ở bản xem trước và trong `confirm()` | `congNoNCC()` đọc `VaiCay.DonGiaNhap` qua `bieuThucTienCay`; nợ phát sinh theo **ngày phiếu nhập**, không liên quan cây đã xuất hay chưa. Cây "(không gắn NCC)" (tồn đầu kỳ nhập bằng CLI) không đụng công nợ |
+| Số lượng ở đơn vị tính giá = 0 (phiếu Mét mà cây không có mét…) ⇒ ghi vẫn ghi nhưng **cảnh báo** thành tiền 0 | cùng luật `laTienNghiNgo` v7.62 |
+| Trước khi ghi: `backend/backup/gia_cay_truoc_khi_sua_<giờ>.json` + `hoan_tac_gia_cay_<giờ>.sql` | hoàn tác = chạy file .sql |
+| Ghi trong **một transaction**, câu UPDATE kèm `AND ISNULL(DonGiaNhap,0) = 0` | cây vừa được ai đó điền tay giữa hai bước không bị đè; số "đã ghi" lệch với xem trước thì màn hình nói |
+| **Không** đụng `PhiVanChuyenDonGia` | v9.36: phí là cột riêng, không bao giờ cộng vào `DonGiaNhap` |
+| Nhật ký `pm2 logs`: `[v10.06] <ai> ĐIỀN GIÁ n cây … công nợ NCC tăng … hoàn tác: <file>` | số này đổi công nợ + giá thành |
+
+**Hệ quả khi ghi (cố ý, phải biết trước):** (1) **Tổng tiền phiếu nhập** và **công nợ phải trả NCC** của phiếu đó tăng — kỳ theo ngày phiếu nhập, nên sổ công nợ các tháng cũ đổi theo; (2) **giá thành** các lệnh đã dùng cây đó tính lại theo giá mới (`tinhGiaThanh` đọc `DonGiaNhap + PhiVanChuyenDonGia` lúc xem); (3) giá trị tồn kho vải trong báo cáo tăng.
+
+| Việc | Mong đợi |
+|---|---|
+| Nhập kho › 💰 Cây chưa có giá | cửa sổ: tóm tắt *N cây — X thuộc phiếu CÓ NCC, Y không NCC, Z còn tồn*, bảng ≤ 400 dòng đầu, khối tiêu đề + nút **đứng yên** khi cuộn |
+| Đổi lọc | bảng + link Xuất Excel đổi theo |
+| ⬇️ Xuất Excel | file `cay_vai_chua_gia_<lọc>_<ngày>.xlsx`, cột "Đơn giá điền vào" vàng, dòng 1 đóng băng, sheet "Huong dan" |
+| Điền vài dòng, để trống phần còn lại, tải lên | xem trước: *Sẽ ghi n cây*, *Bỏ qua m dòng chưa điền*; dòng đã có giá → "Đã có giá …, không ghi đè"; nếu có cây thuộc phiếu có NCC → dòng đỏ **công nợ sẽ TĂNG …** theo từng NCC |
+| Gõ 85 thay vì 85000 | dòng lỗi "quá thấp … nghi gõ thiếu số 0", không ghi dòng đó; tick "Cho phép giá dưới 10.000" rồi tải lại thì nhận |
+| Tải file không có cột Mã cây | báo lỗi kèm **tiêu đề thật** thấy trong file |
+| Bấm Ghi | `confirm()` nhắc số cây + số tiền công nợ tăng → *Đã cập nhật đơn giá cho n cây*, đường dẫn file hoàn tác; danh sách còn lại rút đúng n; tab Nhập kho vẽ lại, cột **Tổng tiền** của các phiếu liên quan tăng |
+| Mở Công nợ NCC | nợ NCC tăng đúng số đã báo (cùng kỳ với ngày phiếu nhập) |
+| Tải lại CHÍNH file đó lần nữa | mọi cây đã ghi → "Đã có giá …, không ghi đè"; nút Ghi không hiện vì 0 cây |
+| Tài khoản chỉ có quyền xem Kho vải | xem + xuất + xem trước được; chỗ nút Ghi hiện chữ *"cần quyền SỬA Kho vải để ghi"* |
+
+⚠️ **Điền theo mã loại / mã vải (một giá cho nhiều cây):** vẫn dùng CLI v8.76 trên máy chủ — chức năng này cố ý chỉ nhận theo từng cây để không áp nhầm giá hàng loạt.
+
+File: `backend/utils/giaCayVaiExcel.js` (**MỚI**), `backend/routes/khovai.js` (4 route + multer bộ nhớ — **pm2 restart**), `frontend/js/module.khovai.js` (**?v=10.06**), `index.html`. **Không có migration.** Bộ kiểm: `backend/utils/kiem_cay_vai_chua_gia_excel.js` (**MỚI**, chạy thật phanLoai / vòng xuất→đọc / ghiGia với mssql giả).
+
+### 46o. v10.07 — phiếu NHẬP KHO hàng hóa cùng kích thước phiếu bán hàng
+
+Nguyen 24/11: *"Phiếu nhập hàng hóa cũng cho kích thước bằng phiếu bán hàng"*
+
+Dùng lại **đúng class `bh-rong`** của phiếu bán hàng (v10.04/v10.05) gắn lên backdrop ở `openForm` của `module.nhapkho.js` — không đặt class mới, để hai phiếu không bao giờ lệch nhau khi sau này nới/thu một bên. Chỉ form **lập/sửa** nới rộng; cửa sổ **xem** phiếu giữ 1240px (bán hàng cũng vậy).
+
+Khác bán hàng ở chiều dọc: phiếu nhập kho vẫn là bố cục 2 cột **thường** (tự về 1 cột khi hẹp — quyết định v9.89/v9.91, bộ kiểm khoá), nên không chia chiều cao theo cột mà cho **bảng dòng hàng** (`#nkfBang`) ăn phần dọc còn dư. Gốc của việc "cửa sổ to mà bảng vẫn bé": bảng ghim `max-height:340px` **ngay trong HTML** — inline thắng mọi rule CSS. Nay HTML không đặt nữa, CSS quyết: mặc định 340px, trong cửa sổ rộng `calc(100vh − 300px)` (300 = thanh kéo + tiêu đề + thanh mục + dòng danh mục + dòng gợi ý + nút Hủy/Lưu + đệm). Cột phải 340 → **380px** như bán hàng.
+
+| Việc | Mong đợi |
+|---|---|
+| Nhập kho hàng hóa › Lập phiếu (màn 1657×865) | cửa sổ rộng ~1641px, sát mép như phiếu bán hàng |
+| Bảng dòng hàng | cao ~565px (trước 340px), cuộn trong bảng khi dài hơn |
+| Cột thông tin phiếu (phải) | 380px; màn hẹp vẫn **xuống dưới** như cũ (không đổi luật 2 cột thường) |
+| Xem phiếu (nút Xem) | **vẫn 1240px** |
+| Phiếu bán hàng | không đổi gì |
+
+File: `frontend/js/module.nhapkho.js` (**?v=10.07**), `frontend/css/style.css` (**?v=10.07**), `index.html`. Không đụng backend, không migration. Bộ kiểm: `kiem_bo_cuc_phieu_2_cot.js` mục **7d**.
+
+### 46p. 🔴 v10.08 — công đoạn SAU CẮT không được ghi quá sổ cắt của bàn đó
+
+Nguyen 24/11: *"Thêm điều kiện các công đoạn sau công đoạn cắt không được nhập quá số lượng tổng sổ cắt của bàn đó."*
+
+**Trước bản này là CẢNH BÁO, không phải điều kiện.** v8.74 chốt Q3 "cảnh báo thôi, vì ghi bù / hàng làm thêm là có thật" ⇒ `confirm('… Vẫn ghi?')`, bấm OK là số vượt vào thẳng CSDL. Và cảnh báo đó chỉ có ở **ba** công đoạn (Kho nhập v7.56 — bản chép riêng; QC + Đóng gói v8.74); **May / Là / Nhận gia công không kiểm gì**. Máy chủ thì không có lớp chặn nào. Nay đảo lại: **điều kiện cứng, chặn ở máy chủ**.
+
+**Trần = "sổ cắt của bàn đó"** — tính y hệt con số ô *"Còn lại"* đang hiện trên màn hình (`slCatCuaDong`/`slCatCuaMau`):
+
+| Lệnh | Trần của một dòng nhập |
+|---|---|
+| Không tách dải | SL đã cắt của **màu** đó |
+| Tách **DẢI size** | `số lớp × hệ số của dải` — mỗi dải một trần riêng |
+| Tách **MẪU** (in chó / in thỏ, cắt chung một bàn) | trần **GỘP THEO MÀU** = max các dải; SL đã ghi và SL đang nhập cũng gộp theo màu |
+
+Cái cuối là bẫy v9.23 đã trả giá: so từng mẫu với trần chung 108 thì ghi 108 cho mẫu 1 và 108 cho mẫu 2 đều "không vượt", tổng 216 cái cho một bàn 108 cái mà hệ thống im lặng.
+
+**"Đã ghi" so với cái gì** (chỗ đẻ ra lỗi *"còn lại −5964"* nếu gom sai):
+
+| Trường hợp | Số đem so với trần |
+|---|---|
+| Công đoạn **cộng dồn** (KN/QC/DG) | đã ghi + lần này |
+| Công đoạn **không cộng dồn** (May, Là…) — bản ghi mới thay luỹ kế cũ | chỉ lần này |
+| **Sửa một đợt** (PUT) | đã ghi của các đợt KHÁC + số mới của đợt này |
+
+⛔ Không bao giờ cộng SL của **nhiều công đoạn** rồi trừ tổng sổ cắt — trần là của **từng** công đoạn.
+
+**Ba đường ghi đều phải qua gate** (thiếu một đường là "Gửi số nhỏ rồi Sửa thành số to" đi vòng được): `POST /orders/:maDH/tiendo` · `PUT …/ghinhanmay/:tienDoId` · `PUT …/ghinhandot/:ma/:tienDoId` (+ đường cũ `/ghinhankhonhap/:tienDoId`). Trả **409** kèm danh sách dòng vượt. Gate của POST đặt **trước lệnh INSERT đầu tiên** — chặn sau khi đã ghi là phải đi gỡ ra khỏi nhiều bảng.
+
+**KHÔNG chặn khi:** công đoạn Cắt hoặc trước Cắt · lệnh **chưa ghi sổ cắt nào** (không có mốc để so — giữ đúng tiền lệ v7.57) · lần ghi không gửi số lượng theo màu (Giao/Nhận in thêu, Giao gia công…) · màu không có trong sổ cắt · sửa một đợt **không nằm trong số đang được tính** (sửa nó không đổi tổng nào).
+
+| Việc | Mong đợi |
+|---|---|
+| Kho nhập: màu Đỏ cắt 108, đã nhập 100, gõ thêm 9 | **Chặn**: *"KHÔNG ghi được — vượt sổ cắt của bàn đó · Đỏ: nhập 9 / chỉ còn 8"*; máy chủ cũng chặn (409) nếu gọi thẳng API |
+| Gõ thêm 8 (vừa đủ 108) | ghi bình thường |
+| **May**: cắt 108, gõ 150 | **Chặn** (trước đây May không kiểm gì) |
+| Lệnh tách dải: dải 8-12 trần 90 | dải 8-12 gõ 91 → chặn; dải 2-7 vẫn gõ tới 108 bình thường, không bị dải kia kéo theo |
+| Lệnh tách **mẫu**: bàn 108, mẫu 1 ghi 108 rồi mẫu 2 ghi 108 | **Chặn** ở mẫu 2 (gộp theo màu = 216 > 108) |
+| Sửa một đợt Kho nhập từ 50 → 50 | **không** bị chặn (đã trừ chính đợt đó ra) |
+| Sửa đợt 50 → 500 | **Chặn** |
+| Lệnh **chưa ghi sổ cắt** | không chặn gì, ghi như cũ |
+| Công đoạn Kỹ thuật / Giao gia công / Giao-Nhận in thêu | không đụng tới |
+
+⚠️ Hệ quả có thật phải biết: hàng **làm bù / làm thêm** nay **không ghi vượt được nữa** — phải ghi thêm sổ cắt cho bàn đó trước (câu báo lỗi nói đúng điều này). Nếu thực tế cần một lối thoát (ví dụ tick "cho phép vượt" dành riêng cho quản lý), nói tôi thêm — tôi cố ý **không** tự mở, vì mở là quay lại đúng cái cảnh báo bấm-OK-là-qua của v8.74.
+
+#### 46p-2. Dọn số đã ghi vượt từ TRƯỚC (CLI `ra_soat_vuot_so_cat.js`)
+
+Nguyen 24/11: *"Viết câu lệnh rà soát lại các lệnh mà có công đoạn nhập số lượng lớn hơn sổ cắt, điều chỉnh về theo số lượng sổ cắt. Nhất là công đoạn QC để tính lương."*
+
+Gate §46p chỉ chặn **từ nay**; số đã vượt trước đó vẫn nằm trong CSDL. CLI đi dọn, chạy trong `backend`:
+
+```
+node utils/ra_soat_vuot_so_cat.js                 # XEM TRƯỚC, không ghi gì (mặc định)
+node utils/ra_soat_vuot_so_cat.js --qc            # chỉ công đoạn QC (ăn vào lương)
+node utils/ra_soat_vuot_so_cat.js --chi-tiet      # in từng đợt sẽ sửa (TienDoChiTietMau.ID, cũ → mới)
+node utils/ra_soat_vuot_so_cat.js --lenh DH2609111
+node utils/ra_soat_vuot_so_cat.js --ghi           # 🔴 GHI THẬT (backup + transaction)
+```
+
+| Nguyên tắc | Vì sao |
+|---|---|
+| Không `--ghi` ⇒ **tuyệt đối không đụng CSDL** | cùng khuôn với CLI v8.76 Nguyen đang dùng |
+| Đo bằng **đúng hàm của phần mềm** (`routes/qlsx.js → __raSoat`) + `utils/tranSauCat.js` | viết lại bằng SQL là chép tay công thức sổ cắt (lọc cây chính, hệ số từng bàn, "đợt nào đang được tính") — đã sai 3 lần khi bị chép |
+| **Chỉ giảm**, cắt phần thừa từ **đợt mới nhất lùi dần** | đợt mới nhất là lần gõ thừa gần nhất; chia tỉ lệ sẽ sửa cả những đợt đúng |
+| ⛔ Lệnh tách **MẪU**: chỉ liệt kê, **không tự sửa** | trần là của cả màu, dùng chung giữa các mẫu ⇒ chia bớt mẫu nào là quyết định nghiệp vụ |
+| Backup `.json` + `.sql` hoàn tác trước khi ghi; toàn bộ trong 1 transaction | sai thì chạy file `.sql` là về như cũ |
+| `UPDATE … AND SoLuongLuyKe = @cu` | ai vừa sửa dòng đó giữa lúc xem trước và lúc ghi thì bỏ qua, không ghi đè số của họ; số lệch được báo ở cuối |
+
+🔴 **Ảnh hưởng — đọc trước khi `--ghi`:** QC giảm ⇒ "SL hoàn thành", **giá thành và lương khoán đọc theo số đó sẽ đổi**; tháng lương **đã chốt** thì bản in cũ không tự sửa theo — dọn xong phải rà lại bảng lương các tháng liên quan. Đóng gói/Kho nhập chỉ đổi báo cáo sản lượng (Kho nhập của QLSX **không** ghi tồn kho — v6.91 — nên tồn kho không bị đụng). May: lương khoán may tính theo `PhanCongMay`, **không** bị CLI này đụng.
+
+⏸ **Tôi chưa chạy gì cả** — đây là sửa dữ liệu không đảo ngược được bằng giao diện. Nguyen chạy bước xem trước, gửi tôi console, rồi `--ghi` khi đã xem số.
+
+File: `backend/utils/tranSauCat.js` (**MỚI** — bộ tính thuần), `backend/utils/ra_soat_vuot_so_cat.js` (**MỚI** — CLI dọn dữ liệu cũ), `backend/routes/qlsx.js` (gate 3 đường ghi + `timTienDoMay` trả thêm StageID + export `__raSoat` — **pm2 restart**), `frontend/js/module.qlsx.js` (**?v=10.08**), `index.html`. **Không có migration.** Bộ kiểm: `kiem_tran_sau_cat.js` (**MỚI**, chạy thật bộ tính với dữ liệu giả, mục 7 khoá CLI) + `kiem_kho_nhap_nhieu_dot.js` mục 6 đã cập nhật theo chốt mới.
+
+---
+
+### 46q. v10.09 — danh sách lệnh SX: bấm số phiếu nhập kho để xem chi tiết
+
+Nguyen 24/11: *"Danh sách lệnh sản xuất cột phiếu nhập kho, click vào phiếu nhập kho xem chi tiết."*
+
+**Cột đã có sẵn từ v7.87** (`SoPhieuNhapKho` / `NgayNhapKho` trong `GET /orders`) — tôi suýt thêm một truy vấn thứ hai cho cùng con số, phát hiện kịp và **đã bỏ**, chỉ để lại ghi chú ở chỗ đó. Việc mới duy nhất là **cái popup**.
+
+| Việc | Mong đợi |
+|---|---|
+| Vào QLSX › Lệnh sản xuất, tìm lệnh đã nhập kho | Ô *Phiếu nhập kho* hiện số phiếu dạng **link gạch chân** (lệnh chưa nhập kho vẫn để trống như cũ) |
+| Bấm vào số phiếu | Popup *"Phiếu nhập kho của lệnh …"*: mỗi phiếu một khối — **số phiếu · ngày nhập · loại nhập · người lập · số dòng · tổng SL**, dưới là bảng mã hàng / tên hàng / màu / số lượng / đơn vị / ghi chú |
+| Lệnh có **nhiều** phiếu (nhập làm nhiều đợt) | Hiện **tất cả**, phiếu mới nhất lên đầu, kèm dòng tổng cộng của cả lệnh so với *Tổng SL lệnh* |
+| Phiếu **đã hủy** | Vẫn hiện, **gạch ngang** và **không** cộng vào tổng — ẩn đi thì người dùng thấy "đã lập phiếu" mà mở ra trống, không hiểu vì sao |
+| Người tổ sản xuất mở popup | Thấy đủ số lượng, **không** thấy đơn giá / thành tiền |
+
+🔴 **Hai luật đã theo:** route nằm trong **chính phân hệ QLSX** (`GET /orders/:maDH/phieunhapkho`, gác `requirePermission('QLSX','view')` + `requireChucNang('QLSX','orders')`) chứ không mượn route của phân hệ Kho (bài học v9.11); và route literal đặt **TRƯỚC** `/orders/:maDH` (bài học v5.59) — đặt sau thì Express coi `phieunhapkho` là `:maDH` và luôn trả *"Không tìm thấy đơn hàng"*. Truy vấn **cố ý không** `SELECT` `DonGia`/`ThanhTien`: lọc ở màn hình thì dữ liệu vẫn đi qua mạng, ai mở F12 là đọc được.
+
+File: `backend/routes/qlsx.js` (route mới — **pm2 restart**), `frontend/js/module.qlsx.js` (**?v=10.09**), `index.html`. **Không có migration.**
+
+---
+
+### 46r. v10.10 — BẢNG LƯƠNG TỔNG HỢP cả công ty + file chuyển khoản mẫu Techcombank
+
+Nguyen 24/11: *"Thêm bảng lương tổng hợp của cả công ty bỏ qua GC/in thêu, CTV thiết kế. Xuất ra file CK theo mẫu của Techcombank (tên người thụ hưởng không dấu)."*
+
+Tab mới: **Tính lương › Lương tổng hợp**.
+
+#### Gồm đúng BỐN khoản (Nguyen chốt 24/11)
+
+| Cột | Lấy từ | Ghi chú |
+|---|---|---|
+| Lương công nhật | `BangLuongChiTiet.ThucLinh` của bảng lương tháng đó | **thực lĩnh** — đã trừ BH / thuế / tạm ứng, đã cộng điều chỉnh tay |
+| Khoán may | đúng loader của tab *Lương khoán may* | tiền chưa trừ gì |
+| Là / đóng gói | đúng loader của tab *Lương là / đóng gói* | tiền chưa trừ gì |
+| Trải vải cắt | đúng loader của tab *Lương trải vải cắt* | tiền chưa trừ gì |
+| **TỔNG PHẢI TRẢ** | cộng bốn cột trên | = số chuyển cho người lao động trong tháng |
+
+⛔ **Không** gồm *Lương GC / In thêu* và *Lương CTV thiết kế*: hai khoản đó trả cho nhà gia công / nhà in / cộng tác viên — **không phải nhân viên công ty**; gộp vào file chuyển lương là chuyển nhầm đối tượng. Hai tab đó giữ nguyên, xem riêng.
+
+🔴 **Không có cột "theo sản phẩm" (SL × đơn giá)** — Nguyen đề nghị rồi tự rút: *"tôi nhầm, vậy bỏ qua"*. Lý do kỹ thuật: thưởng sản phẩm **đã nằm trong cột Thưởng của lương công nhật** từ v9.67 (`thuongSanPham` trong `tinhBangLuongThang`) ⇒ cộng thêm một cột nữa là **trả gấp đôi**. Ai định thêm lại thì đọc dòng này trước.
+
+Màn hình **không tự cộng con số nào** — mọi số do `loadLuongTongHop` trên máy chủ trả, dùng lại **đúng loader của từng tab** thay vì chép câu SQL thứ hai (bài học "ba màn chép tay ba câu SQL" làm báo cáo khai khống 640 triệu).
+
+#### Nghiệm thu bảng
+
+| Việc | Mong đợi |
+|---|---|
+| Mở tab, chọn kỳ lương | Khối *kỳ lương + 4 nút* **đứng yên khi cuộn**, dòng tiêu đề bảng dính ngay dưới; ô tìm nằm trong cùng khối |
+| Tháng **chưa bấm "Tính lương"** công nhật | Băng đỏ: *"chưa tính bảng lương công nhật — cột Lương công nhật đang là 0 cho mọi người"*. Không im lặng trả 0 |
+| Người chỉ có lương khoán, không có trong bảng công nhật | Vẫn hiện, số tài khoản đọc bù từ hồ sơ nhân sự |
+| Người **không có khoản nào** trong tháng (cả 4 cột = 0) | **Không** liệt kê (tổ Cắt ai không có giờ công nào cũng rơi vào đây) — số người bị bỏ ghi ở chú thích cuối bảng |
+| Người có tổng **âm** (tạm ứng nhiều hơn lương) | **Vẫn hiện**, tô nền hồng, ghi chú nói rõ — đây là việc phải xử lý |
+
+#### File CK Techcombank — đúng 8 cột của mẫu
+
+| Cột | Nội dung | Bẫy |
+|---|---|---|
+| A Reference number | *Số tham chiếu* — cấu hình (mẫu ghi `AX04`) | |
+| B From Account | tài khoản chuyển tiền của công ty — cấu hình | ép **chuỗi** |
+| C Amount (VND) | TỔNG PHẢI TRẢ, làm tròn đến đồng | kiểu **số**, không định dạng tiền tệ |
+| D Beneficiary name | 🔴 **tên không dấu, chữ thường** | yêu cầu của Nguyen + của ngân hàng |
+| E Beneficiary Account | số tài khoản người nhận | 🔴 ép **chuỗi** — số TK bắt đầu bằng `0` mà để kiểu số là **mất số 0 đầu** ⇒ sai tài khoản |
+| F Description | *Diễn giải* — cấu hình; để trống = `T<tháng>`; dùng được `{thang}` `{nam}` | |
+| G Beneficiary Bank code | mã ngân hàng hưởng 8 số | 🔴 ép **chuỗi** vì cùng lý do |
+| H Beneficiary Bank name | tên ngân hàng hưởng | không bắt buộc |
+
+🔴 **Dòng nào thiếu thông tin thì file tự nói ra** (bài học v9.32): ngay dưới bảng dữ liệu, trong **chính file**, có khối cảnh báo kèm lý do từng người. Ba lý do: **tổng ≤ 0** · **chưa khai số tài khoản** · **chưa khai mã ngân hàng**.
+
+> ⚠️ **§46s (v10.11) đã đổi hai điểm của mục này:** phần mềm **không còn tự loại ai** khỏi file (người dùng tick ai thì xuất người đó), và **không còn chặn** khi thiếu cấu hình. Đọc §46s trước khi nghiệm thu.
+
+⛔ **File CK cũ** (`/bangluong/ck`, mẫu ngân hàng khác, có cột Validation/Province/Branch) **giữ nguyên, không đè** — hai ngân hàng hai mẫu.
+
+#### Phải khai trước khi xuất được file
+
+1. Nút **⚙️ Cấu hình chuyển khoản**: *Số tham chiếu* + *Tài khoản chuyển tiền của công ty* (+ diễn giải, tùy chọn). Thiếu một trong hai thì **v10.11 vẫn xuất** (hai ô đó để trống, có cảnh báo trên màn + trong file) — v10.10 chặn hẳn, nay bỏ theo yêu cầu "không ràng buộc".
+2. Nút **🏷️ Mã ngân hàng**: hồ sơ nhân viên chỉ có **tên** ngân hàng tự gõ ("MB", "Quân đội", "MBBank"), mẫu đòi **mã 8 số**. Khai một lần, dùng mãi; khớp theo tên đã chuẩn hoá (bỏ dấu, thường hoá, bỏ khoảng trắng/ký tự lạ) nên ba cách gõ trên khai một dòng là đủ.
+   - Nhanh nhất: **📄 Đọc từ file CK cũ** → chọn chính file mẫu kế toán đang dùng → phần mềm đọc **đúng hai cột G + H** của file đó và điền sẵn, ghép theo viết tắt trong ngoặc (BIDV, VCB, MB…). **Chỉ điền sẵn, chưa lưu** — ghép nhầm ngân hàng là chuyển tiền sai nên bắt buộc có người nhìn rồi bấm **Lưu**.
+   - ⛔ Migration **cố ý không nạp sẵn mã nào**: mã Citad là dữ liệu của ngân hàng, phần mềm không tự điền vào CSDL thật và không đoán.
+   - Ngân hàng đang dùng trong hồ sơ mà chưa có mã được **thêm sẵn dòng trống** (nền vàng) kèm số nhân viên — đó chính là việc còn phải làm.
+
+#### Nghiệm thu file
+
+| Việc | Mong đợi |
+|---|---|
+| Bấm **🏦 File CK Techcombank** khi chưa khai cấu hình | Báo lỗi nói rõ thiếu *Số tham chiếu* / *Tài khoản chuyển tiền*, **không** tải file |
+| Khai đủ rồi bấm lại | Tải `CK_Techcombank_T<tháng>_<năm>.xlsx`; mở ra: tiêu đề 8 cột y mẫu ở **dòng 1**, dữ liệu từ **dòng 2** |
+| Mở cột E / G bằng Excel | Số tài khoản và mã ngân hàng **còn nguyên số 0 đầu** (ô căn trái, kiểu text) |
+| Cột D | *"nguyen thi huong do"* — không dấu, chữ thường |
+| Cuối file | Khối đỏ liệt kê người không chuyển khoản + lý do (nếu có) |
+| Nút **⬇️ Xuất Excel** | File đối chiếu nội bộ (có cột Ghi chú/lý do) — **không phải** file gửi ngân hàng |
+
+#### Quyền
+
+Dòng `ChucNang` `PAYROLL/luongtonghop` với **`MacDinhCho = 1`** — ai đã được cấp phân hệ *Tính lương* thì thấy ngay sau khi chạy migration, khỏi đi tick thêm (đúng cách của `PAYROLL/nghiphepnam` v909). Vẫn phải có dòng này để còn chỗ **bỏ** tick cho người không được xem bảng tổng hợp.
+
+File: `database/migration_v910.sql` (**MỚI** — bảng `DanhMucMaNganHang` + 3 cột CK trên `CauHinhLuong` + dòng `ChucNang`; chạy **TRƯỚC** pm2 restart), `backend/routes/payroll.js` (khối v10.10: `khoaNganHang` · `canhBaoCK` · `dongCKTechcombank` · `loadLuongTongHop` + 8 route — **pm2 restart**), `frontend/js/module.payroll.js` (**?v=10.11**), `index.html`. Bộ kiểm: `kiem_luong_tong_hop_ck.js` (**MỚI** — chạy thật các hàm thuần với dữ liệu giả: 8 cột đúng thứ tự, cột D không dấu, cột E/G giữ chuỗi, ba cảnh báo).
+
+---
+
+### 46s. 🔴 v10.11 — CHỌN NGƯỜI xuất file CK · nhóm *chuyển khoản / tiền mặt* · bổ sung thông tin tại chỗ
+
+Nguyen 24/11, ngay sau khi xem v10.10: *"Xuất file CK chọn người xuất file chứ không xuất hết. Tạo được nhóm người kiểu trả lương tài khoản hay tiền mặt. Chọn người và bổ sung thông tin. **Không ràng buộc**."*
+
+#### Đổi gì so với v10.10
+
+| v10.10 | v10.11 |
+|---|---|
+| Xuất **tất cả** người đủ điều kiện | Mỗi dòng một **ô tick**; file CK xuất **đúng người đã tick** |
+| Phần mềm **tự loại** 3 nhóm (tổng ≤ 0 · thiếu số TK · thiếu mã NH) | **Không loại ai.** Ba thứ đó thành **cảnh báo**; tick thì vẫn xuất, ô thiếu để trống |
+| Thiếu cấu hình CK ⇒ **chặn 400**, không xuất | **Vẫn xuất**, hai ô để trống + cảnh báo trên màn và trong file |
+| Không biết ai nhận tiền mặt | Cột **Hình thức** (Chuyển khoản / Tiền mặt / chưa khai) + bộ lọc + đặt **hàng loạt** |
+| Thiếu số tài khoản ⇒ sang Nhân sự sửa rồi quay lại | Bấm ô **Số tài khoản** ngay trên dòng để bổ sung |
+
+🔴 **Giả định tôi đang theo — anh bác nếu sai:** *"nhóm người"* = **một cột trên hồ sơ nhân viên** (`NhanVien.HinhThucTraLuong`: `CK` / `TM` / NULL), đặt được hàng loạt cho những người đang tick. Tôi **không** tạo bảng nhóm riêng vì mỗi người chỉ nhận lương theo một hình thức. Nếu anh cần nhiều nhóm tự đặt tên (*"CK Techcombank"*, *"CK Vietcombank"*, *"Tiền mặt tổ cắt"*…) thì nói, tôi đổi sang bảng nhóm — việc đó cần thêm một màn quản lý nhóm nên tôi không tự làm.
+
+#### Nghiệm thu
+
+| Việc | Mong đợi |
+|---|---|
+| Mở tab, chọn kỳ lương | Mỗi dòng có ô tick. **Tick sẵn**: mọi người **trừ** người ghi *Tiền mặt* và người có tổng ≤ 0. Dòng tóm tắt: *"Đã chọn n/N người — tổng x đ"*; nút hiện **File CK Techcombank (n)** |
+| Bỏ tick vài người rồi bấm **File CK** | File chỉ có **đúng** những người còn tick; cuối file ghi *"Đã xuất n người · tổng x đ"* |
+| Bấm **File CK** khi chưa tick ai | Báo *"Chưa tick người nào"*, không tải file |
+| Tick một người **thiếu số tài khoản** rồi xuất | Hỏi một câu (liệt kê tên + lý do) → bấm OK là **vẫn xuất**: dòng đó có trong file, ô tài khoản **trống**, chữ **đỏ**, và được liệt kê ở cuối file |
+| Chưa khai cấu hình CK, bấm xuất | Hỏi *"hai ô cột A/B sẽ TRỐNG — vẫn xuất?"* → OK là xuất. Không chặn |
+| Gõ tìm "Hương" rồi bấm ô tick ở **tiêu đề** | Chỉ tick **những dòng đang nhìn thấy** (qua cả ô tìm lẫn bộ lọc hình thức), không tick cả 47 người |
+| Lọc **Tiền mặt** | Chỉ hiện người nhóm đó; dòng tổng đổi tên thành **TỔNG ĐANG LỌC** để khỏi tưởng lọc chưa ăn |
+| Tick 5 người → **👥 Hình thức trả lương** → *Tiền mặt* | Lưu vào hồ sơ nhân sự, bảng vẽ lại, 5 người đó hiện *Tiền mặt* (màu cam) và **bị bỏ tick** ở lần tải sau |
+| Bấm **↩️ Bỏ, về "chưa khai"** | Gỡ được hình thức đã đặt — đường lùi khi lỡ đặt nhầm cả nhóm |
+| Bấm ô **Số tài khoản** (hoặc chữ **(bổ sung)** đỏ) | Popup sửa **4 ô**: số tài khoản · ngân hàng · chi nhánh · hình thức. Lưu vào **hồ sơ nhân sự** nên tháng sau dùng lại |
+| Đổi kỳ lương | Tick **đặt lại** theo gợi ý (giữ tick của kỳ cũ là chuyển nhầm người) |
+| Đổi bộ lọc / vừa sửa thông tin | **Giữ nguyên** tick đang làm dở |
+
+#### Ranh giới cố ý
+
+- Popup bổ sung thông tin chỉ ghi **đúng 4 cột** chuyển lương. ⛔ Không đụng lương, bộ phận, trạng thái lao động — người làm lương không nên sửa được hợp đồng của người khác chỉ vì đang đứng ở màn này.
+- ⛔ **Không kiểm định dạng số tài khoản** (không bắt toàn số, không bắt đủ n chữ số): vài ngân hàng có chữ/gạch trong số TK, chặn ở đây là lại không nhập được. Sai thì cột Ghi chú và file CK báo.
+- `migration_v911` cố ý **không** `DEFAULT`, **không** `CHECK` — không ép ai phải khai hình thức.
+- Chưa chạy `migration_v911` thì bảng **vẫn xem được** (cột Hình thức hiện *"— chưa khai"*); bấm đặt hình thức sẽ báo thẳng tên file migration thay vì im lặng.
+
+File: `database/migration_v911.sql` (**MỚI** — `NhanVien.HinhThucTraLuong`; chạy **TRƯỚC** pm2 restart), `backend/routes/payroll.js` (**COPY LẠI** — bản v10.10 đã đổi: `canhBaoCK` thay `lyDoKhongCK`, thêm `tenHinhThuc`, `?ids=`, 2 route mới `/tonghop/hinhthuc` + `/tonghop/nhanvien/:id`), `frontend/js/module.payroll.js` (**COPY LẠI**, **?v=10.12**), `index.html`. Bộ kiểm: `kiem_luong_tong_hop_ck.js` (**COPY LẠI** — thêm mục 3b + mục 8).
+
+---
+
+### 46t. 🔴 v10.12 — bấm ô STK để khai **ĐỦ** một tài khoản nhận lương, lưu vào hồ sơ của họ
+
+Nguyen 24/11: *"Cột STK nếu thiếu có thể click vào để bổ sung luôn và lưu vào danh mục của họ. **Lưu đủ các trường yêu cầu của tài khoản**."*
+
+Việc "bấm vào để bổ sung" đã có ở §46s. v10.12 làm nốt vế **"đủ các trường"**: hồ sơ nhân viên tới trước bản này chỉ có **ba** ô ngân hàng (`SoTaiKhoanNH`, `TenNganHang`, `ChiNhanhNH`) — thiếu đúng những thứ ngân hàng đòi.
+
+| Ô mới (`migration_v912`) | Vào đâu | Vì sao cần |
+|---|---|---|
+| **Tên chủ tài khoản** | **cột D** của file CK | 🔴 Nặng nhất. Tới nay cột D lấy `HoTen` bỏ dấu, nhưng tên trên **tài khoản** hay khác tên hồ sơ (đổi tên sau khi lấy chồng, tên gọi khác giấy tờ, nhận lương qua tài khoản người thân). **Sai tên là ngân hàng trả về dòng đó.** Để trống thì vẫn lấy `HoTen` như cũ |
+| **Mã ngân hàng 8 số (riêng người này)** | **cột G** | Đè lên mã tra theo tên ngân hàng. Ai gõ tên ngân hàng lạ quá thì khai thẳng mã cho người đó, khỏi đi sửa danh mục |
+| **Tỉnh / thành phố** | cột *Province* của mẫu CK **cũ** | Mẫu cũ (`/bangluong/ck`) có cột này và từ trước tới nay xuất ra **trống** vì không chỗ nào khai |
+
+Popup đổi tên thành **"Tài khoản nhận lương"**, có đủ **7 ô**: tên chủ TK · số TK · ngân hàng · mã 8 số · chi nhánh · tỉnh/TP · hình thức trả lương. **Mỗi ô ghi rõ nó đi vào cột nào** của file CK, và có dòng **xem trước** *"Tên in vào file CK: nguyen thi huong do"* cập nhật ngay khi gõ — khỏi phải xuất file ra mới biết tên bị bỏ dấu thế nào.
+
+#### Nghiệm thu
+
+| Việc | Mong đợi |
+|---|---|
+| Bấm ô **Số tài khoản** của một dòng | Popup *"Tài khoản nhận lương — <tên>"* với 7 ô, điền sẵn những gì đã có |
+| Gõ *"Trần Thị Bích Ngà"* vào **Tên chủ tài khoản** | Dòng xem trước đổi thành `tran thi bich nga` ngay lúc gõ |
+| Lưu, xuất file CK | Cột D của dòng đó là `tran thi bich nga` (**không** phải tên trong hồ sơ) |
+| Để trống Tên chủ tài khoản | Cột D vẫn là họ tên bỏ dấu như cũ — không ai phải đi khai lại 47 người |
+| Khai **mã 8 số riêng** cho một người | Cột G lấy mã đó; bảng ghi *"mã …"*, nhãn trong popup nói mã đang tra ra từ đâu (danh mục hay khai riêng) |
+| Tên chủ TK **khác** họ tên | Bảng hiện thêm dòng nhỏ *"TK: Trần Thị Bích Ngà"* dưới số tài khoản |
+| Bấm **⬇️ Xuất Excel** | Có thêm cột *"Tên thụ hưởng (in vào file CK)"* và *"Chi nhánh"* để soát trước khi gửi ngân hàng |
+| Chạy v911 mà **chưa** v912 (hoặc ngược lại) | Bảng **vẫn xem được**, vẫn lưu được phần cột đã có; ô nào chưa lưu được thì báo **thẳng tên file migration** còn thiếu |
+
+#### Ghi chú kỹ thuật
+
+- Thay try/catch hai câu SELECT của v10.11 bằng **dò cột có thật** (`cotCoThat()` đọc `INFORMATION_SCHEMA.COLUMNS`, nhớ trong phiên pm2). Danh sách cột là **hằng số trong mã** (`COT_NH_TUY_CHON`), không nhận từ người dùng, nên ghép vào SQL là an toàn. Nhờ vậy chạy v911 trước hay v912 trước đều không vỡ.
+- Popup dùng `boDau()` **có sẵn trong common.js** (lọc theo **mã ký tự** 0x300–0x36F) — ⛔ không tự viết regex chứa ký tự dấu, vì file lưu lại bằng bảng mã khác là lớp dấu thành rác và hàm im lặng trả sai.
+- ⛔ Vẫn **không** kiểm định dạng số tài khoản, vẫn **không** đụng lương / bộ phận / trạng thái lao động.
+
+🔶 **Hai thứ tôi CỐ Ý chưa làm, anh bảo thì làm tiếp:** (1) form **Hồ sơ nhân sự** chưa có ba ô mới này — khai ở màn lương, hồ sơ nhân sự vẫn khai được ba ô cũ; (2) mẫu CK **cũ** `/bangluong/ck` vẫn lấy `HoTen` và vẫn để trống Province/Branch — nó đang chạy cho ngân hàng khác, tôi không tự đổi file đang dùng được.
+
+File: `database/migration_v912.sql` (**MỚI** — 3 cột trên `NhanVien`; chạy **sau** v911, **TRƯỚC** pm2 restart), `backend/routes/payroll.js` (**COPY LẠI** — `cotCoThat` · `tenThuHuong` · ưu tiên mã riêng · Excel thêm 2 cột), `frontend/js/module.payroll.js` (**COPY LẠI**, **?v=10.12**), `index.html`. Bộ kiểm: `kiem_luong_tong_hop_ck.js` (**COPY LẠI** — thêm mục 9).
+
+---
+
+### 46u. 🔴 v10.13 — tiền "Chuyển thẳng" KHÔNG còn chui vào Quỹ tiền mặt
+
+Nguyen 25/11: *"Phiếu thu tiền hình thức chuyển khoản thẳng không qua quỹ, nhưng hiện tại đang vào quỹ tiền mặt. Cái này cho vào quỹ tk chung hoặc quỹ ck thẳng."*
+
+**Anh báo đúng — và đây là lỗi thật.** Hình thức **'Chuyển thẳng'** (v6.54: khách trả **thẳng** cho nhà cung cấp, hoặc trả hộ chi phí — tiền không hề vào két hay tài khoản nào của công ty) đang rơi hết vào **Quỹ tiền mặt**, vì điều kiện trong `congno.js` chỉ hỏi *"có phải 'Chuyển khoản' không"*:
+
+```js
+const laTM = h => String(h || '').trim() !== 'Chuyển khoản';   // 'Chuyển thẳng' lọt vào đây
+```
+
+🔴 **`baocao.js` đã vá chuyện này từ v7.94** (hàm `quaQuy`) **nhưng màn Sổ quỹ thì chưa** — lại đúng cái bẫy *"một công thức, nhiều màn chép tay"* đã làm báo cáo khai khống 640 triệu ở v9.86. Hai màn cùng nói về một đồng tiền mà ra hai con số.
+
+#### Vì sao trước giờ không ai thấy
+
+Cặp phiếu thu–chi của chuyển thẳng **triệt tiêu nhau** nên **số dư vẫn đúng**; chỉ hai cột *Tổng thu* / *Tổng chi* (và số phiếu) bị thổi phồng. **Nhưng** phiếu thu chuyển thẳng **mồ côi** — ghi khi CSDL chưa chạy `migration_v675` nên không sinh phiếu chi đi kèm — thì làm **số dư Quỹ tiền mặt SAI** đúng bằng khoản đó.
+
+⚠️ **Hệ quả khi deploy: số trên màn Sổ quỹ sẽ KHÁC bản cũ** (cột Tổng thu/Tổng chi của Quỹ tiền mặt giảm; nếu có phiếu mồ côi thì cả số dư cũng đổi). Đó là số **đúng**, không phải lỗi mới — y như lần v7.94 đã làm với báo cáo tài chính.
+
+#### Chọn phương án nào trong hai phương án anh nêu
+
+⛔ **Không** gom vào *"quỹ tk chung"* (dòng *"Chuyển khoản (chưa gán tài khoản)"*): tiền chuyển thẳng **không nằm trong tài khoản ngân hàng nào** của công ty — gom vào đó là **khai khống số dư ngân hàng**, sai nặng hơn cái đang sai.
+
+✅ Làm theo vế thứ hai: **dòng riêng "Chuyển thẳng (không qua quỹ)"**, mang cờ `khongVaoTong` nên **không cộng** vào *"Tổng tiền đang có"*. Giống hệt cách báo cáo tài chính đang làm, nên ba màn khớp nhau.
+
+#### Nghiệm thu
+
+| Việc | Mong đợi |
+|---|---|
+| Công nợ › **Sổ quỹ** | Thẻ **💵 Quỹ tiền mặt** không còn cộng tiền chuyển thẳng; *Tổng thu / Tổng chi* của nó giảm đúng bằng phần chuyển thẳng |
+| Có phát sinh chuyển thẳng | Hiện thêm thẻ **↪️ Chuyển thẳng (không qua quỹ)** nền xám, ghi rõ *"khách trả thẳng cho nhà cung cấp — không vào két, không vào tài khoản"* |
+| Dòng **TỔNG TIỀN ĐANG CÓ** | **Không** gồm dòng chuyển thẳng (cột Số dư của nó ghi *"không vào tổng"*) |
+| Vế thu và vế chi của chuyển thẳng **lệch nhau** | Thẻ hiện *"⚠️ Lệch X đ — có phiếu thu chưa có phiếu chi đi kèm, cần rà lại"* |
+| Bấm vào thẻ / dòng đó | Mở sổ chi tiết *"Chuyển thẳng — không qua quỹ"*, liệt kê từng phiếu, lọc được theo kỳ, **xuất Excel** được |
+| Bấm **💵 Quỹ tiền mặt** | Sổ chi tiết **không còn** phiếu chuyển thẳng — khớp đúng con số trên thẻ |
+| **Dashboard** → dải thẻ *"Tiền đang có (sổ quỹ)"* | Con số tổng **không** gồm tiền chuyển thẳng; thẻ của nó hiện riêng, nét đứt, ghi *"không cộng vào tiền đang có"* |
+| Báo cáo tài chính mục A | Giữ nguyên như v7.94 — giờ **khớp** với Sổ quỹ |
+
+#### Ghi chú kỹ thuật
+
+- Hai hàm thuần `laChuyenThang()` + `laQuyTienMat()` đặt ở đầu `congno.js`, export qua `__kiemThu` để bộ kiểm chạy thật. Hình thức **rỗng / NULL / chữ lạ** vẫn tính là **tiền mặt** — không để đồng nào rơi ra ngoài mọi quỹ rồi biến mất khỏi "Tổng tiền đang có".
+- `duLieuSoQuy()` (dùng **chung** cho màn xem và file Excel) được thêm `'ChuyenThang'` vào **danh sách trắng** — quên bước này thì `?quy=ChuyenThang` rơi vào nhánh mặc định và bấm ra… sổ quỹ tiền mặt (đúng bẫy đã mắc ở v8.72).
+- **Không có migration** — chỉ sửa cách đọc, không đụng một dòng dữ liệu nào.
+
+🔴 **Hai chỗ cộng tổng, không phải một.** Màn Sổ quỹ và dải thẻ *"Tiền đang có"* trên Dashboard **cùng** gọi `/api/congno/soquy` nhưng **mỗi bên tự cộng tổng** — sửa một bên thì bên kia vẫn thổi phồng. Đã sửa cả hai; bộ kiểm khoá cả hai (mục 6 + mục 7).
+
+File: `backend/routes/congno.js` (`laChuyenThang`/`laQuyTienMat` · `tinhSoQuy` · `duLieuSoQuy` — **pm2 restart**), `frontend/js/module.congno.js` (**?v=10.13**), `frontend/js/module.dashboard.js` (**?v=10.13**), `index.html`. Bộ kiểm: `kiem_so_quy_chuyen_thang.js` (**MỚI** — chạy thật 2 hàm phân loại, khoá cả ba màn cùng một luật + cả hai chỗ cộng tổng). **Không có migration.**
+
+---
+
+### 46v. v10.14 — phiếu bán hàng trên ĐIỆN THOẠI: một cột + mỗi dòng hàng là một thẻ
+
+Nguyen 26/11: *"Có thể thay đổi giao diện ở mobile phần lập phiếu bán hàng để hiển thị hết được các trường thông tin không."*
+
+v9.91 chốt *"2 cột CỐ ĐỊNH, cột khách không xuống dưới bất kể độ phân giải"* và đã ghi sẵn lối thoát: *"nếu sau này thấy khó dùng trên điện thoại thì bỏ class co-dinh"*. Nay đúng lúc đó — nhưng **không gỡ class trong JS** (máy bàn vẫn phải 2 cột), mà **chặn bằng media query**: chỉ màn hẹp mới đổi.
+
+**Vì sao ≤ 860px:** cột trái tối thiểu 460 + cột phải 340 + khe 14 ≈ 814px. Hẹp hơn là hai cột không thể cùng nằm ngang ⇒ phải cuộn ngang mới thấy hết. Máy tính bảng **ngang** (1024px) giữ nguyên 2 cột như cũ.
+
+🔴 **Bảng dòng hàng 10 cột ≈ 940px** — trên điện thoại 390px là cuộn ngang gấp 2,4 lần, đúng cái anh gặp. Ở màn hẹp nó đổi sang **thẻ**: mỗi dòng hàng một ô vuông, mỗi trường một dòng có **nhãn** (lấy từ `data-nhan` mà `module.khohang.js` gắn vào từng `<td>`).
+
+| Việc (mở trên điện thoại) | Mong đợi |
+|---|---|
+| Lập phiếu bán hàng | Cột **bảng hàng** nằm trên, cột **khách hàng + tổng tiền** nằm dưới — **không** còn cuộn ngang |
+| Một dòng hàng | Một thẻ có viền, bên trong: *Dòng · Mã hàng · Màu · Số lượng · Quy đổi · Giá bán lẻ · % CK shop · Giá bán · Thành tiền*, mỗi trường một dòng kèm nhãn; ô chọn/ô nhập rộng hết dòng |
+| Cuộn xuống cuối | Nút **Lưu** ghim ở đáy màn, không phải vuốt ngược lên |
+| Ghi chú | Thôi ghim đáy (cột không còn tự cuộn) — nằm đúng cuối danh sách hàng |
+| Mở trên máy bàn / tablet ngang | **Không đổi gì** so với v10.05 |
+
+⚠️ Thêm cột mới vào bảng dòng hàng thì **nhớ gắn `data-nhan`**, không thì trên điện thoại ô đó không có tên. Bộ kiểm khoá đủ 9 nhãn.
+
+---
+
+### 46w. 🔴 v10.15 — quét mã vạch: máy tính bảng không đọc được, điện thoại lúc được lúc không
+
+Nguyen 26/11: *"Phần quét mã vạch tôi đưa camera máy tính bảng nhưng không quét được, ở điện thoại thì cái quét được cái không."*
+
+Camera **mở được** mà **không ra mã** là bài toán khác hẳn "không mở được camera". Bốn nguyên nhân thật, đã xử cả bốn:
+
+| # | Nguyên nhân | Sửa |
+|---|---|---|
+| 1 | **Bộ giải mã**: thư viện mặc định dùng ZXing viết bằng JS — chậm, kén ảnh với mã vạch 1D | Bật **BarcodeDetector** có sẵn trong Chrome/Android/Edge (chạy bằng mã máy): `experimentalFeatures.useBarCodeDetectorIfSupported`. **Đây là thay đổi ăn tiền nhất**, nhất là trên máy tính bảng yếu |
+| 2 | **Độ phân giải**: không xin gì thì trình duyệt hay trả 640×480; vạch trên tem nhỏ không đủ điểm ảnh | Xin `ideal 1920×1080` |
+| 3 | **Lấy nét**: camera máy tính bảng hay nét cố định / nét xa | Xin `focusMode: continuous` |
+| 4 | **Nhầm ống kính**: tablet có 2–3 camera, `environment` có thể rơi vào ống góc rộng (nét kém khi để gần) | Cho **chọn ống kính** và **nhớ** lựa chọn đó |
+
+Thêm ba thứ cầm tay: **🔍 thanh phóng to**, **💡 đèn flash** (chỉ hiện khi thiết bị hỗ trợ thật — hỏi `getRunningTrackCapabilities`), và **⌨️ Nhập tay** (gõ dãy số in dưới mã vạch) làm lối thoát cuối.
+
+⚠️ Một sửa nhỏ nhưng quan trọng: `facingMode` đổi từ chuỗi `'environment'` sang `{ ideal: 'environment' }`. Dạng chuỗi bị vài trình duyệt hiểu là **exact** ⇒ máy chỉ có camera trước thì **không mở được gì cả**; dạng `ideal` thì mở camera trước còn hơn không mở.
+
+| Việc | Mong đợi |
+|---|---|
+| Quét trên máy tính bảng | Đọc được mã ở khoảng cách bình thường; nếu vẫn khó, kéo **🔍** phóng to hoặc đổi **ống kính** ở ô chọn ngay dưới khung camera |
+| Tem in mờ / phòng tối | Bấm **💡 Đèn** (máy nào có đèn mới hiện nút) |
+| Vẫn không đọc nổi | **⌨️ Nhập tay** — gõ số dưới mã vạch, vẫn cộng 1 Ri như quét |
+| Đổi ống kính giữa chừng | Camera mở lại ngay trong cửa sổ đó, **không mất** các tem đã quét trên phiếu |
+| Máy chỉ có camera trước | Vẫn mở được (trước đây có thể lỗi `OverconstrainedError`) |
+| Mọi chỗ quét QR cũ (cây vải, xuất kho…) | Chạy như cũ, chỉ nhanh hơn — `continuous` / `quetLai` / `truocKhiDong` giữ nguyên |
+
+🔴 **Nếu vẫn không mở được camera** thì khả năng cao là chuyện khác: trang phải chạy **https** (hoặc localhost) mới được cấp camera — phần mềm đã chặn sớm và báo đúng nguyên nhân từ v5.71. Máy tính bảng mới dùng lần đầu thường thiếu bước **cài rootCA.pem** (Bước 2.7 trong `HUONG_DAN_CAI_DAT.md`).
+
+File: `frontend/js/common.js` (**?v=10.15** — `openQrScanner`), `frontend/css/style.css` (**?v=10.14**), `frontend/js/module.khohang.js` (**?v=10.14**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (**MỚI**). **Không có migration, không đụng backend** — không cần pm2 restart cho hai mục này (vẫn phải restart vì các mục khác trong đợt).
+
+---
+
+### 46x. 🔴 v10.16 — iPad: *"Safari không thể mở trang · Returned response is null"*
+
+Nguyen 26/11 gửi ảnh chụp iPad: địa chỉ `192.168.1.66`, Safari báo
+
+> Đã xảy ra lỗi: "FetchEvent.respondWith received an error: Returned response is null."
+
+**Đây là lỗi của `frontend/sw.js`, không phải mạng / firewall / chứng chỉ.** Bản v5.67 viết:
+
+```js
+event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
+```
+
+`caches.match()` trả về **`undefined`** khi không có trong cache. `respondWith(Promise<undefined>)` là **vi phạm chuẩn** ⇒ WebKit dựng đúng màn hình lỗi trên. Chrome/Android báo nhẹ hơn nên lỗi nằm im nhiều tháng; iPad (và **mọi** trình duyệt trên iOS — đều chạy WebKit) mới lộ ra.
+
+🔴 **Tác hại thật sự không phải cái câu khó hiểu, mà là nó CHE MẤT nguyên nhân gốc.** Thiết bị không gọi được tới máy chủ, lẽ ra phải thấy "không kết nối được" rồi đi kiểm mạng/cổng — thay vào đó thấy một câu về service worker và đi tìm sai hướng (chúng tôi đã mất một vòng đi kiểm firewall).
+
+#### Ba thứ phải sửa, không phải một
+
+| # | Sửa | Vì sao |
+|---|---|---|
+| 1 | Nhánh `catch` **luôn** trả về một `Response` thật | Không bao giờ trả `undefined`/`null` nữa |
+| 2 | `caches.match(req, { ignoreSearch: true })` | Mọi file JS/CSS mang `?v=10.xx` và số đó **đổi mỗi lần deploy** — không bỏ qua phần `?…` thì cache coi như rỗng ngay sau khi bump, fallback vô dụng |
+| 3 | Mất mạng + điều hướng trang ⇒ trả `/index.html` đã cache; không có thì trả **trang 503 nói rõ nguyên nhân** | `"/"` **không** tự khớp `"/index.html"`. Trang 503 in luôn địa chỉ đang gọi + nhắc kiểm Wi-Fi / **đúng cổng `:3443`** / IP máy chủ |
+
+`CACHE_NAME` đổi `qlnoibo-shell-v2` → **v3** để `activate` dọn sạch cache của bản lỗi.
+
+#### Nguyên nhân gốc trên iPad (suy ra từ chính tấm ảnh)
+
+Thanh địa chỉ hiện `192.168.1.66` **không có `:3443`**. Service worker chỉ chạy trên secure context, và **origin gồm cả cổng** — nghĩa là iPad đang giữ một service worker đăng ký cho `https://192.168.1.66` (**cổng 443**), trong khi máy chủ nay nghe ở **3443**. Máy tính vào được vì gõ đủ `:3443`; iPad mở biểu tượng/tab cũ trỏ cổng 443 ⇒ không ai trả lời ⇒ SW trả `null` ⇒ màn hình lỗi.
+
+#### Gỡ ngay trên iPad
+
+1. *Cài đặt → Safari → Nâng cao → Dữ liệu trang web* → tìm `192.168.1.66` → **Xoá** (xoá luôn service worker hỏng).
+2. Mở Safari, gõ **đủ**: `https://192.168.1.66:3443`.
+3. Xoá biểu tượng PWA cũ ngoài màn hình chính rồi *Chia sẻ → Thêm vào MH chính* lại từ địa chỉ có `:3443`.
+
+#### Nghiệm thu
+
+| Việc | Mong đợi |
+|---|---|
+| iPad mở `https://192.168.1.66:3443` sau khi xoá dữ liệu trang | Vào được bình thường |
+| Rút mạng rồi mở lại phần mềm | Hiện **trang đã lưu** (index.html trong cache), không còn câu lỗi service worker |
+| Rút mạng, xoá cache, mở lại | Trang 503 *"Không nối được tới máy chủ"* in rõ địa chỉ + nhắc kiểm Wi-Fi/cổng/IP — **không** phải câu lỗi của trình duyệt |
+| Có mạng | Luôn lấy bản mới từ máy chủ (network-first, không hiện tồn kho/đơn hàng cũ) |
+
+File: `frontend/sw.js`. Bộ kiểm: `kiem_service_worker.js` (**MỚI** — nạp `sw.js` vào môi trường giả lập và **chạy thật** bộ xử lý `fetch` cho 6 tình huống; khẳng định không bao giờ trả `null`). **Không có migration, không đụng backend.**
+
+---
+
+### 46y. 🔴 v10.17 — *"Không mở được camera (không rõ loại lỗi)"* — lỗi do chính v10.15 gây ra
+
+Nguyen 26/11 gửi ảnh chụp **máy tính** (Chrome, `https://192.168.1.66:3443`): bấm **📷 Quét mã vạch** ra toast đỏ *"Không mở được camera (không rõ loại lỗi). Kiểm tra quyền truy cập camera của trình duyệt."*
+
+**Đây là hồi quy do v10.15.** Bản đó nhét ràng buộc nâng cao vào **tham số thứ nhất** của `qr.start()`:
+
+```js
+{ facingMode: { ideal: 'environment' }, width: {...}, height: {...}, advanced: [...] }
+```
+
+Tham số đó của html5-qrcode **không phải** `MediaTrackConstraints` tự do — thư viện tự kiểm và chỉ nhận: chuỗi `deviceId`, `{ deviceId: { exact } }`, hoặc `{ facingMode: 'user'|'environment' }`. Gặp `{ ideal: … }` hay khoá lạ là nó **`throw` một CHUỖI**, không phải `Error`.
+
+🔴 **Hệ quả kép — và cái thứ hai mới tai hại:**
+1. Camera không mở.
+2. `err.name` và `err.message` đều `undefined` ⇒ phần mềm in *"không rõ loại lỗi"* và **không in gì thêm** — nuốt sạch manh mối, đẩy người đọc đi nghi quyền camera.
+
+#### Sửa ba thứ
+
+| # | Sửa |
+|---|---|
+| 1 | Tham số 1 trở lại dạng đơn giản: `deviceId` (chuỗi) hoặc `{ facingMode: 'environment' }` — đúng như bản v5.x vẫn chạy tốt |
+| 2 | Ràng buộc nâng cao (1920×1080, `focusMode: continuous`, ống kính đã chọn) chuyển vào **`videoConstraints`** trong config thứ hai — chỗ được truyền thẳng xuống `getUserMedia`, nên `{ ideal }` và `advanced` đều hợp lệ |
+| 3 | **Hai lần thử**: cấu hình đầy đủ hỏng ⇒ tự lùi về **cấu hình tối thiểu** rồi mới báo lỗi. Tính năng mới không được phép làm chết chức năng đang chạy |
+
+Và chỗ báo lỗi nay in được **cả lỗi dạng chuỗi** (`typeof err === 'string'`), kèm lỗi của lần thử đầy đủ, cộng gợi ý dùng **máy quét cầm tay USB** khi máy không có camera.
+
+| Việc | Mong đợi |
+|---|---|
+| Bấm **📷 Quét mã vạch** trên máy có camera | Camera mở bình thường (trước đó chết hẳn từ v10.15) |
+| Máy **không** có camera | Vẫn báo lỗi, nhưng **in đúng câu thư viện/trình duyệt nói** + nhắc dùng máy quét USB — không còn "không rõ loại lỗi" trống trơn |
+| Máy nuốt không nổi 1920×1080 | Tự lùi cấu hình tối thiểu, camera **vẫn mở** (xem `console` có dòng cảnh báo) |
+
+⚠️ **Bài học ghi lại:** đợt v10.15 tôi thêm bốn cải tiến cùng lúc cho một API bên thứ ba mà **không có đường lùi** — một tham số sai là mất trắng chức năng. Từ nay mọi thay đổi với thư viện ngoài phải có nhánh lùi về cấu hình cũ.
+
+File: `frontend/js/common.js` (**?v=10.17**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 đã cập nhật). **Không migration, không đụng backend.**
+
+---
+
+### 46z. v10.18 — "Công đoạn may của tôi": cột Ghi chú mỗi công đoạn một dòng
+
+Nguyen 26/11 (ảnh khoanh đỏ): *"Mỗi công đoạn 1 dòng như cột đã may"*.
+
+Cột **Ghi chú** đang nối tất cả công đoạn còn thiếu bằng dấu `·` thành một đoạn văn — lệnh 17 công đoạn (như DH2611145 trong ảnh) thành một khối chữ không dò nổi, trong khi cột **Đã may** ngay bên cạnh đã xuống dòng từng công đoạn.
+
+Nay dùng **đúng khuôn `<div>` của cột "Đã may"**: một dòng tiêu đề *"Còn thiếu:"* rồi mỗi công đoạn một dòng `tên: số`. Hai cột đọc ngang hàng nhau, dò mắt theo chiều dọc là thấy ngay công đoạn nào lệch.
+
+File: `frontend/js/module.mypay.js` (**?v=10.18**), `index.html`. **Không migration, không đụng backend.**
+
+---
+
+### 46aa. 🔴 v10.19 — iPad: camera mở nhưng khung XÁM, ô chọn ghi "Camera trước"
+
+Nguyen 26/11 gửi hai ảnh iPad: cửa sổ quét đã mở, thanh điều khiển v10.15 hiện đủ (ô chọn camera · 🔍 · 💡 Đèn · ⌨️ Nhập tay), địa chỉ đúng `192.168.1.66:3443` — **nhưng khung camera chỉ là mảng xám** và ô chọn ghi *"Camera trước"*.
+
+Camera đang chạy là **camera trước** — nó úp lên trần nhà nên ra đúng mảng xám đó. Hai lỗi của bản v10.15, cả hai đều của tôi:
+
+| # | Lỗi | Sửa |
+|---|---|---|
+| 1 | Ô chọn đánh `selected` theo **localStorage**. Chưa tự chọn lần nào ⇒ **không option nào** được chọn ⇒ trình duyệt hiện **option đầu danh sách** (iPad trả camera trước lên đầu). Người dùng tưởng đang chạy camera trước, mà chỉ cần chạm vào ô là **đổi sang camera trước thật** | Hỏi `getRunningTrackSettings()` xem track **đang chạy** là camera nào rồi đánh dấu đúng cái đó |
+| 2 | `facingMode: 'environment'` chỉ là **mong muốn** — Safari/iPadOS có lúc vẫn trả camera trước | Phát hiện đang chạy camera trước **và** người dùng chưa từng tự chọn ⇒ **tự đổi sang ống kính có nhãn "sau/back/rear"**, đúng **một lần** (cờ `daTuDoiCam` chặn vòng lặp) |
+
+Thêm nút **🔄 Đổi camera** — trên máy tính bảng bấm một nút dễ hơn mở ô chọn rồi dò nhãn. Lần tự đổi **không** ghi `localStorage` (để lần sau vẫn tự dò lại); chỉ khi người dùng **tự** chọn mới nhớ.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad | Thấy hình **camera sau**, ô chọn ghi đúng tên camera đang chạy |
+| Máy lỡ mở camera trước | Tự đổi sang camera sau sau ~1 giây, dòng trạng thái báo *"Đang đổi sang camera sau…"* |
+| Bấm **🔄 Đổi camera** | Chuyển sang ống kính kế tiếp và **nhớ** lựa chọn đó |
+| Đã từng chọn nhầm camera trước | Bấm 🔄 để chọn lại — lựa chọn mới ghi đè cái đã nhớ |
+
+⚠️ Nếu sau khi đổi sang camera sau mà **vẫn** không đọc được mã: iPad/Safari **không có** BarcodeDetector nên chỉ còn ZXing-JS. Khi đó hướng tiếp theo là **máy quét cầm tay USB/Bluetooth** (bấm vào ô mã rồi quét — không cần camera, không cần https), hoặc chụp ảnh tem rồi giải mã từ ảnh.
+
+File: `frontend/js/common.js` (**?v=10.19**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 bổ sung). **Không migration, không đụng backend.**
+
+> ⛔ **v10.20 đã GỠ toàn bộ phần chọn camera mô tả ở §46aa** (ô chọn, nút 🔄, tự đổi, nhớ lựa chọn). Giữ mục này làm hồ sơ lý do, đừng làm theo. Xem §46ab.
+
+---
+
+### 46ab. 🔴 v10.20 — Bỏ hết lựa chọn camera, chỉ dùng camera sau
+
+Nguyen 26/11, sau v10.19: *"Vẫn lỗi như cũ. **Trắng tinh**. Bỏ hết lựa chọn nhiều camera đi, **chỉ dùng camera sau** thôi."*
+
+**Nhận lỗi trước:** tôi làm chuyện này phức tạp dần qua ba bản — v10.15 thêm ô chọn ống kính + nhớ lựa chọn, v10.17 vá lỗi do chính v10.15 gây ra, v10.19 thêm tự đổi + nút đổi. Mỗi tầng là thêm một chỗ hỏng, mà màn hình người dùng vẫn trắng. Yêu cầu của Nguyen đúng hướng: **cắt hết**.
+
+**Đã gỡ:** ô chọn camera · nút 🔄 Đổi camera · nhớ lựa chọn trong `localStorage` · tự đổi theo nhãn · `Html5Qrcode.getCameras()`. Thanh điều khiển nay chỉ còn 🔍 phóng to · 💡 Đèn · ⌨️ Nhập tay.
+
+**Thay bằng BA BẬC, thử lần lượt, bậc sau đơn giản hơn bậc trước** — bậc cuối giống **hệt** bản v5.x đã chạy tốt nhiều tháng, nên dù hai bậc trên hỏng vì máy lạ thì vẫn mở được camera:
+
+| Bậc | Xin gì | Dành cho |
+|---|---|---|
+| 1 | **ÉP** camera sau (`facingMode: { exact: 'environment' }`) + ảnh 1920×1080 | điện thoại / máy tính bảng |
+| 2 | **ưu tiên** camera sau (`facingMode: 'environment'`), không ràng buộc gì thêm | máy Safari kén ràng buộc |
+| 3 | camera nào cũng được (`'user'`) | laptop / máy bàn chỉ có webcam trước |
+
+⛔ **Đã bỏ `advanced: [{ focusMode: 'continuous' }]`** — iOS/Safari không nhận, và đó là **nghi phạm số một** của màn hình "trắng tinh" (track mở được nhưng không ra khung hình).
+
+**Hai lưới an toàn mới:**
+
+1. `qr.start()` được bọc **try/catch** — html5-qrcode có thể `throw` **đồng bộ** (và ném **chuỗi**); khi đó không có Promise nào để `.catch`, lỗi bay thẳng ra ngoài và cửa sổ quét đứng im không báo gì.
+2. 🔴 **Bắt "trắng tinh"**: `qr.start()` thành công mà khung vẫn trắng thì trước đây phần mềm **im lặng**. Nay sau 3,5 giây đọc `video.videoWidth` — còn 0 nghĩa là camera mở nhưng **không ra khung hình**, và nói thẳng ra màn hình kèm ba đường đi tiếp.
+
+Thêm dòng trạng thái **📷 camera sau · 1920×1080** ngay trên thanh điều khiển — iPad không mở được console, đây là manh mối chẩn đoán duy nhất nhìn thấy được.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad / điện thoại | Ra **camera sau** ngay, **không còn** ô chọn và nút 🔄 |
+| Nhìn thanh điều khiển | Có dòng `📷 camera sau · <rộng>×<cao>` |
+| Máy bàn chỉ có webcam trước | Vẫn mở được (lùi xuống bậc 3), không báo lỗi |
+| Khung vẫn **trắng** sau ~3,5 giây | Hiện dòng đỏ: đóng app đang giữ camera → tải lại trang → nếu vẫn trắng thì dùng **máy quét cầm tay USB/Bluetooth** |
+| Cả ba bậc cùng hỏng | Thông báo **liệt kê từng bậc đã thử và lỗi của nó** (không còn "không rõ loại lỗi" trống trơn) |
+
+⚠️ Vẫn giữ nguyên cảnh báo đã nói ở §46aa: iPad/Safari **không có** BarcodeDetector nên chỉ còn ZXing-JS chạy bằng JS — chậm và kén ảnh với mã vạch 1D. Nếu có hình camera sau rõ nét mà **vẫn** không đọc ra mã, thì vấn đề không nằm ở camera nữa, và hướng chắc ăn là **máy quét cầm tay USB/Bluetooth** (cắm vào là gõ ra số như bàn phím — không cần camera, không cần https). Nói tôi, tôi thêm ô nhận mã cho máy quét.
+
+File: `frontend/js/common.js` (**?v=10.20**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 **viết lại**). **Không migration, không đụng backend.**
+
+✅ **Nguyen xác nhận 26/11: đã quét được trên iPad** (ảnh: `📷 camera sau · 1920×1080`, quét ra `AD26ZLONG002`, hiện 4 màu để bấm).
+
+---
+
+### 46ac. v10.21 — Thu khung quét cho vừa màn hình iPad
+
+Nguyen 26/11, ngay sau khi v10.20 chạy: *"điều chỉnh độ phân giải màn hình quét cho vừa màn hình iPad đang to quá."*
+
+Trên ảnh anh gửi, khung xem trước cao gần hết màn — hàng nút **chọn màu** và phần tóm tắt bị đẩy xuống dưới, phải cuộn mới bấm được màu trong khi một tay đang cầm tem.
+
+**Đã làm:** khung xem trước nay **không cao quá 40% chiều cao màn hình**. Cao hơn thì tự thu lại đúng tỉ lệ; máy nào khung đã vừa (điện thoại) thì **không đụng tới**. Xoay ngang/dọc máy là tính lại.
+
+**Hai điều cố ý KHÔNG làm, vì làm là hỏng:**
+
+| Không làm | Lý do |
+|---|---|
+| ⛔ Hạ độ phân giải camera xuống cho "nhẹ" | 1920×1080 **chính là** thứ giúp đọc được mã vạch nhỏ trên tem. 640×480 không đủ điểm ảnh cho một vạch — hạ xuống là quay lại đúng lỗi "camera mở mà không quét được". Ảnh vẫn lấy 1920×1080, chỉ **hiển thị** nhỏ đi |
+| ⛔ Bóp riêng chiều cao thẻ video (hoặc dùng CSS `zoom`) | Thư viện cắt vùng giải mã theo tỉ lệ `độ phân giải ÷ cỡ hiển thị` so với vùng đã tính **lúc bắt đầu**. Bóp lệch tỉ lệ ⇒ khung viền một đằng, chỗ thật sự được giải mã một nẻo — đúng cái bẫy v5.7 từng vấp |
+
+Cách dùng: thu **cả hộp** bằng `transform: scale()`. Số đo layout không đổi nên phép cắt của thư viện **y nguyên từng pixel**, mà video và khung viền thu nhỏ cùng nhau.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad | Khung camera chỉ chiếm ~40% màn; **thấy ngay** hàng nút chọn màu và phần tóm tắt, không phải cuộn |
+| Quét một tem | Vẫn đọc ra mã như v10.20 — **không chậm đi, không kém nhạy đi** |
+| Mở quét trên điện thoại | Như cũ, khung không bị thu thêm |
+| Xoay ngang iPad | Khung tự tính lại cho vừa |
+
+File: `frontend/js/common.js` (**?v=10.21**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 bổ sung). **Không migration, không đụng backend.**
+
+> ⛔ **Trần 40% của v10.21 là SAI — xem §46ad.** Nguyen thử xong: khung bé quá, không quét được.
+
+---
+
+### 46ad. 🔴 v10.22 — Khung quét to gấp đôi · trả độ phân giải về nguyên bản của camera
+
+Nguyen 26/11, sau khi thử v10.21: *"Để độ phân giải của camera theo nguyên của camera, khung quét để **to gấp đôi** hiện tại. Để như bây giờ **không quét được**."*
+
+**Tôi sai ở đâu (v10.21):** tôi chặn khung theo **chiều cao** (40% màn hình). Cách đó chỉ an toàn khi ảnh camera **nằm ngang**. Trên iPad cầm **dọc**, camera trả ảnh **dọc** (~9:16) — chặn chiều cao kéo luôn **bề ngang** xuống còn khoảng **¼**. Khung quét mã vạch là một dải **ngang**, bề ngang teo lại thì không còn gì để ngắm tem vào. Đúng như anh thấy.
+
+**Đã sửa:**
+
+| | v10.21 | v10.22 |
+|---|---|---|
+| Trần chiều cao khung | 40% màn hình | **80% màn hình** (gấp đôi) |
+| Độ phân giải camera | phần mềm xin `1920×1080` | **không xin gì — để camera dùng cỡ gốc của nó** |
+
+Trần nay khai **đúng một chỗ** trong `common.js` (`const TRAN_CAO_KHUNG = 0.8`) — muốn to/nhỏ hơn chỉ đổi một số.
+
+Dòng trạng thái dưới khung vẫn in **cỡ ảnh thật đang chạy** (`📷 camera sau · 1280×720` chẳng hạn). Sau khi deploy anh liếc dòng đó một lần: nếu máy tự chọn cỡ nhỏ (640×480) mà đọc mã vạch kém đi, nói tôi — khi đó mới cần xin cỡ lớn hơn, nhưng xin **thông minh** (ưu tiên, không ép).
+
+💡 **Mẹo không tốn gì, nên thử trước:** **xoay iPad nằm ngang** rồi mở quét. Ảnh thành ngang ⇒ khung quét **rộng mà vẫn thấp** — vừa dễ ngắm tem, vừa không phải cuộn xuống bấm màu. Đây là cách duy nhất giải quyết được cả hai yêu cầu cùng lúc; cầm dọc thì khung rộng **bắt buộc** đi kèm khung cao.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad cầm dọc | Khung to gấp đôi v10.21, canh tem được |
+| Xoay iPad nằm ngang | Khung rộng, thấp — thấy luôn hàng nút chọn màu |
+| Nhìn dòng dưới khung | `📷 camera sau · <cỡ thật camera cấp>` |
+| Quét tem | Đọc ra mã như v10.20 |
+
+File: `frontend/js/common.js` (**?v=10.22**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 sửa 2 chỗ). **Không migration, không đụng backend.**
+
+> ⛔ **v10.22 bị thay ngay bởi v10.23** — Nguyen chốt lại cả hai số. Chỉ copy bản v10.23, đừng copy v10.22.
+
+---
+
+### 46ae. v10.23 — Chốt: 1920×1080 · trần khung 60%
+
+Nguyen 26/11: *"Điều chỉnh lại độ phân giải camera lên 1920×1080. Trần chiều cao khung giảm còn 60%."*
+
+| | v10.21 | v10.22 | **v10.23 (chốt)** |
+|---|---|---|---|
+| Độ phân giải xin | 1920×1080 | không xin | **1920×1080** |
+| Trần chiều cao khung | 40% | 80% | **60%** |
+
+Xin độ phân giải theo kiểu **ưu tiên** (`ideal`), không ép — máy nào không có đúng cỡ đó thì trình duyệt tự chọn cỡ gần nhất, camera vẫn mở. Và xin qua `videoConstraints`, không phải tham số thứ nhất (nhét vào đó là thư viện ném lỗi, camera chết — lỗi v10.15).
+
+Trần vẫn khai **đúng một dòng** trong `common.js`: `const TRAN_CAO_KHUNG = 0.6`.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad | Khung chiếm ~60% chiều cao màn — nhỏ hơn v10.22, to hơn v10.21 |
+| Dòng dưới khung | `📷 camera sau · 1920×1080` (hoặc cỡ gần nhất máy cấp được) |
+| Quét tem | Đọc ra mã |
+
+File: `frontend/js/common.js` (**?v=10.23**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js`. **Không migration, không đụng backend.**
+
+> Bộ kiểm **không ghim cứng** con số 0.6 — chỉ bắt nó phải khai một chỗ và nằm trong khoảng 0.5–1.0. Anh đổi số sau này không làm đỏ bộ kiểm.
+
+---
+
+### 46af. v10.24 — Ô VUÔNG: khung hiển thị **cắt** thay vì **thu** · ô quét vuông quét được cả QR
+
+Nguyen 26/11: *"Để phần hiển thị lên giữa màn hoặc làm ô vuông. Hiện tại kích thước ô quét là bao nhiêu"* → *"Làm ô vuông vì còn quét QR nữa."*
+
+**Trả lời câu hỏi trước:** ô quét không phải số cố định, nó tính theo bề ngang khung video. Từ v10.24 phần mềm **in thẳng số thật** lên dòng dưới khung:
+
+> `📷 camera sau · ảnh 1920×1080 · ô quét 602×602`
+
+Khỏi phải suy từ công thức.
+
+**Hai thay đổi:**
+
+**1. Khung hiển thị: CẮT chứ không THU.** v10.21–10.23 thu nhỏ cả khung (`transform: scale`) — đúng về toán nhưng ảnh bé đi. Nay khung là một **ô vuông**, video **giữ nguyên cỡ**, chỉ bị cắt bớt trên/dưới và lấy phần **GIỮA**. Ảnh nét như cũ, chỉ mất phần trên/dưới vốn không dùng để quét.
+
+⛔ **Không bao giờ cắt bề ngang.** Mã vạch nằm ngang — cắt hai bên là mất hai đầu vạch (bẫy v5.7). Nên cạnh ô vuông lấy theo **bề ngang**, và chỉ cắt theo chiều cao. Hệ quả: ảnh vốn đã **nằm ngang** (iPad xoay ngang, máy tính) thì khung **không** bị ép thành vuông — giữ nguyên, vì ép vuông ở đó là phải cắt ngang.
+
+**2. Ô quét: VUÔNG, cạnh 86% bề ngang** — một công thức cho cả mã vạch lẫn QR.
+
+| Bản | Ô quét | Vấn đề |
+|---|---|---|
+| v5.7 | vuông 70% cạnh **ngắn** | khung dọc ⇒ chỉ 70% bề ngang, **hẹp hơn mã vạch** ⇒ cụt hai đầu vạch |
+| v9.50 | ngang 86% × 32% | đọc được mã vạch, **thấp quá cho QR** |
+| **v10.24** | **vuông 86% bề ngang** | giữ nguyên bề ngang của v9.50 (không lặp lỗi v5.7) mà **cao hơn hẳn** ⇒ quét được **cả QR** |
+
+Ô quét còn bị kẹp bởi cả hai cạnh khung video **và** trần chiều cao, nên không bao giờ lòi ra ngoài vùng nhìn thấy.
+
+| Việc | Mong đợi |
+|---|---|
+| Mở quét trên iPad cầm dọc | Khung là **ô vuông**, hình nằm giữa, nét như trước |
+| Nhìn dòng dưới khung | `📷 camera sau · ảnh 1920×1080 · ô quét <số>×<số>` |
+| Quét **mã vạch** trên tem | Như v10.20 — bề ngang ô quét không đổi |
+| Quét **mã QR** (cây vải) | Nay quét được ở màn này luôn |
+| Xoay iPad nằm ngang | Khung giữ tỉ lệ ngang (không ép vuông) — đúng chủ đích |
+
+File: `frontend/js/common.js` (**?v=10.24**), `index.html`. Bộ kiểm: `kiem_banhang_mobile_quet.js` (mục 4 sửa). **Không migration, không đụng backend.**
+
+---
+
+## 47. 🆕 v10.25 — CHAT NỘI BỘ THỜI GIAN THỰC
+
+Nguyen 26/11/2026: chat 1-1 và chat nhóm bộ phận cho văn phòng / kho / xưởng, có đính kèm ảnh, gắn thẻ `#MaDon` / `#MaHang`, đẩy thông báo khi người nhận không mở phần mềm.
+
+### 47.1 Hai chỗ tôi làm KHÁC yêu cầu — anh bác thì nói
+
+**(a) Dùng SSE, không dùng socket.io.** Lý do, không phải sở thích:
+
+| | socket.io | SSE (đã làm) |
+|---|---|---|
+| Cài đặt | `npm install socket.io` **trên máy chạy thật** | không cần gì |
+| Gắn vào server | phải gắn vào **cả 3** listener (3000 / 80 / 3443). Thiếu một cái → vào bằng cổng đó không có chat mà **không báo lỗi gì** | không đụng tới cách tạo server |
+| Rớt mạng | tự nối lại | tự nối lại (chuẩn trình duyệt) |
+| Rủi ro | sửa `server.js` của hệ thống đang chạy, tôi **không thử được** | chỉ thêm 1 dòng `app.use`, có `try/catch` bọc |
+
+Đánh đổi: mỗi tab mở chat giữ một kết nối HTTP. 50 người × 2 tab = 100 kết nối chờ — Node chịu thoải mái, và đã có **trần 6 tab/người** để một máy treo vòng lặp không làm cạn kết nối của cả công ty.
+
+⚠️ Một điều kiện phải biết: trạng thái online nằm trong RAM của **một** tiến trình Node. Hiện pm2 chạy 1 tiến trình nên đúng. **Nếu sau này bật pm2 cluster, chat sẽ vỡ** (người ở tiến trình này không thấy người ở tiến trình kia) — lúc đó phải chuyển `chatBus.js` sang Redis hoặc bảng CSDL.
+
+Muốn đổi về socket.io: chỉ phải viết lại `backend/utils/chatBus.js` + hàm `moDuong()` trong `frontend/js/chat.js`. **CSDL và toàn bộ giao diện giữ nguyên.**
+
+**(b) File đính kèm KHÔNG để trong `/uploads`.** Thư mục `/uploads` của phần mềm là **công khai, không cần đăng nhập** (`server.js:174`) — ảnh hàng lỗi, phiếu kho, mẫu vải mà nằm trong đó thì ai có link cũng xem được, kể cả người ngoài. File chat nằm ở `backend/uploads/chat/` và chỉ ra qua `GET /api/chat/file/:ten`, có kiểm tra: **đã đăng nhập** VÀ **đang ở trong phòng chứa file đó**.
+
+### 47.2 Những gì đã làm
+
+| Phần | File | Nội dung |
+|---|---|---|
+| CSDL | `database/migration_v913.sql` | `ChatRooms` · `ChatMembers` · `ChatMessages` + index |
+| Đường truyền | `backend/utils/chatBus.js` (MỚI) | SSE, đếm online, trần kết nối, nhịp tim 25s |
+| API | `backend/routes/chat.js` (MỚI) | 13 route: phòng · danh bạ · tin nhắn · đã xem · đang gõ · đính kèm · stream |
+| Gắn vào server | `backend/server.js` | 1 dòng `app.use('/api/chat', …)` bọc `try/catch` |
+| Giao diện | `frontend/js/chat.js` (MỚI, **?v=10.25**) | bong bóng chat nổi, badge đỏ, tạo nhóm, đính kèm, thẻ #Mã |
+| Nạp | `frontend/index.html` | thêm 1 dòng `<script>` |
+| Tự kiểm | `backend/utils/kiem_chat_noi_bo.js` (MỚI) | 8 mục, chạy THẬT chatBus trong `vm` |
+
+**Không cài thêm thư viện nào.** Web Push dùng lại đúng hạ tầng đã có (`utils/webpush.js`, bảng `PushSubscription`, listener trong `sw.js`).
+
+### 47.3 Chống hai lỗi kinh điển của chat
+
+1. **Hai phòng 1-1 song song.** Hai người cùng bấm chat với nhau trong cùng một giây → sinh ra hai phòng, về sau mỗi người nhắn vào một phòng và không ai thấy ai. Chặn bằng cột `KhoaCap` (`u7-u23`, id nhỏ trước) + **UNIQUE index**: người thua cuộc bắt lỗi 2601/2627 rồi dùng phòng của người thắng — với người dùng thì **không có gì xảy ra cả**.
+2. **Thu hồi tin làm lệch số chưa đọc.** Thu hồi = đặt `DaXoa=1`, **không xoá dòng** — `LastReadMessageID` của người khác vẫn trỏ tới `MessageID` đó.
+
+### 47.4 Anh chạy (theo đúng thứ tự)
+
+1. **SQL trước**: chạy `database\migration_v913.sql` — in ra `SoBangDaTao` phải **= 3**.
+2. `node --check backend\utils\chatBus.js` · `backend\routes\chat.js` · `backend\server.js` · `frontend\js\chat.js`
+3. `node backend\utils\kiem_chat_noi_bo.js` — không cần CSDL.
+4. Copy sang `D:\QLSX`: `backend\utils\chatBus.js`, `backend\routes\chat.js`, `backend\server.js`, `frontend\js\chat.js`, `frontend\index.html`, `backend\utils\kiem_chat_noi_bo.js`.
+5. `pm2 restart` (có sửa `server.js`).
+6. Đăng nhập **bằng hai máy / hai tài khoản** rồi thử bảng dưới.
+
+| Việc | Mong đợi |
+|---|---|
+| Đăng nhập | Góc phải dưới có nút 💬 |
+| Gõ tên một người ở ô tìm → bấm | Mở khung chat 1-1, chấm xanh nếu người đó đang mở phần mềm |
+| Máy A gửi tin | Máy B thấy **ngay**, không phải tải lại trang |
+| Máy B đang gõ | Máy A thấy dòng "… đang gõ…" |
+| Máy B đóng phần mềm, máy A gửi tin | Máy B **nhảy thông báo** lên Windows/iPhone; bấm vào mở thẳng phòng đó |
+| Bấm 📎 gửi ảnh hàng lỗi | Ảnh hiện trong khung chat, bấm vào xem to |
+| 🔴 Copy link ảnh, dán vào trình duyệt **chưa đăng nhập** | **Bị từ chối** — đúng như thiết kế |
+| Gõ `#DH2609084` rồi gửi | Mã hiện thành thẻ vàng, bấm vào nhảy sang QLSX và chép mã |
+| Bấm `＋ Nhóm`, đặt tên "Nhóm Kho", chọn người | Nhóm hiện ở danh sách của mọi thành viên |
+| Mở trên điện thoại | Chat chiếm cả màn, nút ✕ đóng về nút tròn |
+| 🔴 Đang nhập phiếu bán hàng rồi mở chat (máy tính) | Khung chat **đè góc phải**, bảng hàng **không bị đẩy** |
+
+### 47.4b 🔴 "Chưa thấy bong bóng chat" — ba phép thử, 1 phút
+
+Mở trình duyệt **trên máy đã đăng nhập**, thử lần lượt. Phép thử nào đỏ thì dừng ở đó, không cần thử tiếp.
+
+| # | Làm gì | Ra gì = OK | Ra gì = kẹt | Cách chữa |
+|---|---|---|---|---|
+| 1 | Mở `https://192.168.1.66:3443/js/chat.js?v=10.26` | Hiện code JavaScript | **404 / trang trắng** | Chưa copy `frontend\js\chat.js` sang `D:\QLSX` |
+| 2 | Mở `https://192.168.1.66:3443/api/chat/unread` | `{"success":true,"tong":0}` | `Cannot GET /api/chat/unread` | Chưa copy `backend\routes\chat.js` + `server.js`, **hoặc chưa `pm2 restart`** |
+| | | | `Invalid object name 'ChatMembers'` | **Chưa chạy `migration_v913.sql`** |
+| 3 | F12 → Console, gõ `typeof ChatNoiBo` | `"object"` | `"undefined"` | `index.html` trên `D:\QLSX` chưa có dòng nạp `chat.js` — copy lại `frontend\index.html` |
+
+**Nhớ Ctrl+F5** sau khi copy: `?v=` đổi thì PWA tự nạp lại, nhưng tab đang mở vẫn giữ bản cũ.
+
+**Gặp `Cannot GET /api/chat/unread` (hoặc 404 ở Console) — chạy ba lệnh này trên máy chủ:**
+
+```bat
+dir D:\QLSX\backend\routes\chat.js
+dir D:\QLSX\backend\utils\chatBus.js
+findstr /C:"/api/chat" D:\QLSX\backend\server.js
+```
+
+| Kết quả | Nghĩa là | Chữa |
+|---|---|---|
+| Lệnh 1 hoặc 2 báo **File Not Found** | thiếu file backend | Copy file còn thiếu rồi `pm2 restart` |
+| Lệnh 3 **không in ra gì** | `server.js` trên `D:\` vẫn là bản cũ | Copy `backend\server.js` rồi `pm2 restart` |
+| Cả ba đều có | file đủ rồi → **chưa `pm2 restart`**, hoặc nạp module lỗi | `pm2 restart` → nếu vẫn 404, xem `pm2 logs --lines 50`, tìm dòng `[chat]` |
+
+> ⚠️ **Lỗi thiết kế thứ hai của tôi, sửa ở v10.27.** `server.js` bọc `try/catch` quanh `require('./routes/chat')` nhưng chỉ `console.error` — ai không mở `pm2 logs` thì chỉ thấy `Cannot GET`, một câu **không nói được nguyên nhân** (thiếu file? chưa restart? lỗi cú pháp?). Từ **v10.27**: nạp hỏng thì `/api/chat` **vẫn được gắn**, trả **503 kèm lý do thật** — mở địa chỉ đó trên trình duyệt là đọc được ngay phải làm gì. Hay gặp nhất: copy `routes\chat.js` mà **quên `utils\chatBus.js`**.
+
+> ⚠️ **Lỗi thiết kế của tôi ở v10.25, đã sửa ở v10.26.** Bản đầu bắt lỗi rồi `return` trơn — chưa chạy migration hay chưa restart thì bong bóng **không hiện và không nói gì**, đúng kiểu "nút biến mất" mà sổ tay đã cấm. Từ **v10.26**: hỏng gì thì nút **vẫn hiện, màu cam, có dấu ⚠️**, bấm vào nói thẳng kẹt ở đâu và phải làm gì. Chỉ `CHAT_BAT=0` (cố ý tắt) mới không dựng nút.
+
+### 47.4c 🔴 v10.27 — "Trang cứ báo có bản cập nhật mới, tải lại liên tục"
+
+Nguyen gặp ngay sau khi copy v10.26. **Lỗi của tôi**, và là một cái bẫy đáng ghi lại.
+
+**Cơ chế đang có** (app.js, v8.98): cứ khi quay lại app hoặc 10 phút một lần, phần mềm tải `index.html` mới rồi so **"dấu vân phiên bản"** — tập tất cả `?v=` của script/css — với dấu vân của **trang đang chạy** (`document.querySelectorAll`). Khác nhau ⇒ "có bản cập nhật mới".
+
+**Tôi đặt `<script src="/js/chat.js">` SAU `app.js`.** Script đồng bộ **chặn parser**: lúc `app.js` thực thi, mọi thẻ `<script>` đứng sau nó **chưa vào DOM**. Nên:
+
+- dấu vân **trang đang chạy** = …`module.mypay.js` *(thiếu chat.js)*
+- dấu vân **index.html tải về** = …`module.mypay.js|chat.js` *(có đủ)*
+
+Hai bên **không bao giờ khớp** ⇒ báo cập nhật mãi, tải lại xong vẫn khác ⇒ **vòng lặp**.
+
+Trớ trêu là chính comment trong `app.js:276` đã cảnh báo đúng cái bẫy này — *"Script/CSS chèn lúc chạy không tính — nếu tính, trang đang chạy luôn khác index.html ⇒ tải lại vô tận"* — tôi vẫn tạo ra biến thể của nó: script khai **tĩnh** nhưng đặt **sau** chỗ đo.
+
+**Chữa:** chuyển `chat.js` lên **trước `app.js`** (vẫn sau `common.js` vì cần `apiGet`/`toast`/`escapeHtml`/`openModal`). Một dòng, không đụng `app.js`.
+
+> 📌 **LUẬT từ nay:** thêm script nào vào `index.html` cũng phải đặt **TRƯỚC `app.js`**. Đặt sau là tải lại vô tận. Bộ kiểm `kiem_chat_noi_bo.js` nay bắt luôn thứ tự này.
+
+**Anh làm:** copy lại `frontend\index.html` + `frontend\js\chat.js` (`?v=10.27`) → Ctrl+F5. Vòng lặp dừng ngay, không cần restart.
+
+### 47.4d 🔴 v10.28 — Tin mới không tự hiện · Web Push chưa nhảy · Thêm xoá / thu hồi
+
+Nguyen 26/11: *"đã chat được, nhưng đang trong cuộc nói chuyện không cập nhật tin mới, phải quay ra mới báo tin nhắn. Chưa hiện [thông báo đẩy]"* + *"thêm chức năng xóa, thu hồi tin nhắn"*.
+
+**(1) 🔴 Tin mới không tự hiện — LỖI CỦA TÔI, đã sửa.**
+
+Trong route `/api/chat/stream` tôi gọi `res.flushHeaders()` **trước** `bus.themKetNoi()`. `flushHeaders()` đẩy header đi **ngay** với các giá trị **mặc định** — tức `Content-Type: text/html`, không phải `text/event-stream`. Ngay sau đó `themKetNoi()` gọi `res.writeHead(...)` thì header đã gửi rồi ⇒ Node ném `ERR_HTTP_HEADERS_SENT` ⇒ route chết ⇒ trình duyệt nhận sai kiểu nội dung, `EventSource` lỗi và nối lại vô ích mỗi 4 giây.
+
+Hệ quả đúng như anh thấy: gửi tin thì được (POST thường), nhưng **không có gì được đẩy xuống** — phải quay ra danh sách (gọi lại API) mới thấy.
+
+Đã **gỡ `flushHeaders()`**, để `themKetNoi()` tự `writeHead` đúng kiểu. Bộ kiểm nay cấm gọi lại.
+
+Kèm theo: đường truyền hỏng **không còn im lặng** — sau 6 giây chưa nối được thì khung chat hiện dòng đỏ *"⚠️ Chưa nối được máy chủ — tin mới không tự hiện"*.
+
+**(2) Web Push chưa nhảy — chưa chắc là lỗi, kiểm bằng một địa chỉ.**
+
+Mở `https://192.168.1.66:3443/api/chat/trangthai`, xem khối `push`:
+
+| Thấy gì | Nghĩa là | Làm gì |
+|---|---|---|
+| `"sanSang": false` | chưa `npm install web-push`, **hoặc** thiếu `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY` trong `.env` | `cd backend && npm install web-push` → `node utils/taoVapidKeys.js` → chép 2 khoá vào `.env` → `pm2 restart` |
+| `"thietBiDaDangKyCuaToi": 0` | máy này **chưa bấm** "🔔 Bật trên máy này" | Mở khung 🔔 (chuông trên thanh đầu) → bấm **🔔 Bật trên máy này** → cho phép thông báo |
+| `"thietBiDaDangKyCuaToi": -1` | chưa có bảng `PushSubscription` | chạy `migration_v659.sql` |
+| Cả hai đều ổn mà vẫn không nhảy | người nhận đang **online trên chat** | Push cố ý **chỉ gửi khi người nhận không mở phần mềm** — đóng hẳn tab/app của máy kia rồi thử lại |
+
+**(3) Thêm xoá / thu hồi tin nhắn — hai mức, cố ý khác nhau.**
+
+Bấm nút **⋯** ở góc tin **của mình**:
+
+| | Người khác thấy gì | Lấy lại được? |
+|---|---|---|
+| ↩️ **Thu hồi** | ô xám *"Tin nhắn đã thu hồi"* | không, nhưng còn **dấu vết** là đã có tin bị rút |
+| 🗑 **Xoá hẳn** | tin **biến mất**, không dấu vết; ảnh/tệp bị xoá luôn khỏi máy chủ | **không** — nên có hộp xác nhận |
+
+Chỉ gỡ được tin **của chính mình**. Xoá hẳn còn tính lại "tin cuối" của phòng và dọn tệp trên đĩa nếu không còn tin nào dùng.
+
+**Anh làm:** copy `backend\routes\chat.js` + `frontend\js\chat.js` (`?v=10.28`) + `frontend\index.html` → **`pm2 restart`** (có sửa backend) → Ctrl+F5.
+
+### 47.4e 🔴 v10.29 — Danh bạ + nhiều cửa sổ · Thông báo Windows · Giờ lệch +7 · Nút gỡ tin
+
+Nguyen 27/11: *"Khi mở chat lên hiện danh bạ. Click vào người cần chat mở cửa sổ chat mới. Mở được nhiều cửa sổ 1 lúc. Có thể cho hiện thông báo ra Windows luôn khi có tin mới."* · *"thời gian đang bị sai"* · *"chưa thấy lựa chọn xóa, thu hồi tin nhắn"*.
+
+**(1) Bố cục mới — kiểu Zalo PC.**
+
+| | Trước (v10.25–10.28) | Nay (v10.29) |
+|---|---|---|
+| Mở chat | danh sách cuộc trò chuyện | **DANH BẠ**: nhóm của mình ở trên, rồi **toàn bộ nhân viên**, ai đang mở phần mềm có chấm xanh (xếp lên trước) |
+| Bấm một người | thay nội dung khung | **mở một CỬA SỔ RIÊNG** |
+| Cùng lúc | 1 khung | **3 cửa sổ** trên máy tính, xếp sang trái khung danh bạ · 1 cửa sổ trên điện thoại |
+| Mỗi cửa sổ | — | thu gọn (bấm thanh tiêu đề) · đóng · chấm online của người đối diện |
+
+Hết chỗ thì cửa sổ **cũ nhất** tự đóng, không từ chối cửa sổ mới.
+
+**(2) Thông báo ra Windows — cái này khác Web Push.**
+
+| | Web Push (đã có từ v10.25) | `Notification` (mới, v10.29) |
+|---|---|---|
+| Khi nào hiện | người nhận **không mở** phần mềm | **kể cả đang mở** phần mềm, miễn là không đang nhìn đúng cửa sổ đó |
+| Cần | `npm install web-push` + khoá VAPID + bấm 🔔 | chỉ cần **cho phép thông báo** một lần |
+
+Lần đầu mở danh bạ sẽ có dải vàng *"Bật thông báo…"* — bấm **Bật** rồi chọn Cho phép. Cố ý **không** tự bật hộp xin quyền lúc nạp trang: bật bất ngờ thì người ta bấm "Chặn" theo phản xạ, mà chặn rồi rất khó mở lại.
+
+Kèm: tiêu đề tab **nhấp nháy** `(3) …` khi còn tin chưa đọc.
+
+⚠️ iPhone/iPad Safari không có `Notification` ngoài chế độ PWA — ở đó vẫn trông vào Web Push.
+
+**(3) 🔴 Giờ lệch đúng +7 — LỖI THẬT, đã sửa ở nguồn.**
+
+Tin gửi lúc **00:15** hiện ra **07:15**. `CreatedAt` là `DATETIME2`, `SYSDATETIME()` ghi **giờ máy chủ** (giờ VN, không kèm múi giờ). Driver `tedious` (mặc định `useUTC: true`) dựng `Date` với giá trị nằm ở phần **UTC**; `res.json()` serialize ra `"...T00:15:00.000Z"`; trình duyệt ở VN đọc thấy `Z` nên **cộng 7 tiếng**.
+
+Chữa ở **nguồn**: máy chủ trả chuỗi **không có `Z`** (`2026-11-27T00:15:00`) — trình duyệt hiểu là giờ địa phương, hiện đúng. ⛔ Không dùng `toISOString()` (thêm `Z` lại), ⛔ không cộng/trừ 7 bằng tay (chết khi đổi múi giờ). Frontend giữ thêm một lưới an toàn: gặp chuỗi còn `Z` thì cắt bỏ.
+
+> 📌 Đây là **cùng một bẫy** đã ghi ở v9.46–47 ("giờ máy chủ trả CHUỖI, `fmtDateTime` lệch +7"). Màn nào mới đụng tới `DATETIME2` cũng phải nhớ.
+
+**(4) Nút gỡ tin — làm cho nhìn thấy được.**
+
+v10.28 để dấu `⋯` xám nhạt lẫn vào dòng giờ nên không ai thấy. Nay nút có **chữ "⋮ Gỡ"**, có viền, nằm cạnh giờ trong bong bóng **của mình**. Thêm hai lối tắt quen tay: **nhấp đúp** hoặc **bấm giữ ~0,5 giây** vào bong bóng cũng ra menu ↩️ Thu hồi / 🗑 Xoá hẳn.
+
+**Anh làm:** copy `backend\routes\chat.js` + `frontend\js\chat.js` (`?v=10.29`) + `frontend\index.html` → **`pm2 restart`** → Ctrl+F5.
+
+> ⚠️ Giờ của những tin **đã gửi trước đây** cũng hiện đúng sau khi sửa — vì dữ liệu trong CSDL vốn vẫn đúng, chỉ cách truyền ra là sai. Không phải sửa dữ liệu cũ.
+
+### 47.4f v10.30 — 10 cửa sổ · tin mới tự bật · con trỏ vào ô chat · gỡ #MaDon · thông báo ở mọi đường dẫn
+
+Nguyen 27/11: *"khi click vào người cần chat con trỏ chuột nhảy vào ô chat luôn"* · *"xóa #madon để gắn link"* · *"khi có tin nhắn mới nhảy ra cửa sổ mới luôn. ưu tiên cửa sổ đang gõ ở lại. tối đa hiển thị 10 cửa sổ chat"* · *"thông báo có thể chạy bất kỳ đường dẫn nào"*.
+
+| Việc | Đã làm |
+|---|---|
+| Con trỏ vào ô chat | Bấm một người → cửa sổ mở và **con trỏ sẵn trong ô soạn**. Chỉ trên máy tính — trên điện thoại focus là bật bàn phím ảo che nửa màn |
+| Gỡ `#MaDon` | Bỏ hẳn phần nhận diện và gắn thẻ. Nội dung tin chỉ qua `escapeHtml` (chống XSS vẫn nguyên). Hai cột `RefType`/`RefCode` giữ trong CSDL, chỉ là không ai ghi nữa — **không cần migration** |
+| Tin mới tự bật cửa sổ | Có. Nhưng **không cướp con trỏ** khỏi ô anh đang gõ |
+| Ưu tiên cửa sổ đang gõ | Khi hết chỗ, cửa sổ bị đóng/thu là cửa sổ **cũ nhất KHÔNG đang gõ dở**. Nếu mọi cửa sổ đều đang gõ dở thì tin mới **không** bật thêm cửa sổ — chỉ badge + thông báo |
+| Tối đa 10 cửa sổ | Có. 10 cửa sổ **mở** × 348px = 3480px, không màn hình nào chứa nổi, nên cái nào hết chỗ sẽ **tự thu gọn** thành thanh tiêu đề 180px — vẫn thấy tên, bấm là mở lại |
+
+**🔴 "Thông báo chạy ở bất kỳ đường dẫn nào" — nói thẳng chỗ làm được và chỗ không.**
+
+Thông báo **ra màn hình Windows** (`Notification` / Web Push) **bắt buộc https** hoặc `localhost`. Đó là luật của chính trình duyệt, **không có dòng mã nào bỏ qua được** — vào bằng `http://192.168.1.66:3000` thì Chrome/Edge chặn, không phải phần mềm từ chối.
+
+Nhưng **có báo hay không thì nay luôn chạy, ở mọi đường dẫn** — chỉ khác mức độ:
+
+| Hoàn cảnh | Báo thế nào |
+|---|---|
+| https + đã cho phép | hộp thông báo **ra màn hình Windows** — thấy cả khi trình duyệt thu nhỏ |
+| http, hoặc chưa cho phép, hoặc Safari iOS | **dải nổi ngay trong trang** (góc phải dưới) + badge đỏ + tiêu đề tab nhấp nháy. Bấm vào dải là mở đúng cửa sổ chat |
+
+Kèm theo: câu cũ trong khung 🔔 ghi *"vào bằng địa chỉ https:// (tên miền công ty)"* là **mơ hồ** — công ty không có tên miền, chỉ có IP nội bộ. Nay nó in **đúng địa chỉ cần mở** (`https://<IP>:3443`) và có luôn **nút "🔒 Mở lại bằng https"** bấm là sang.
+
+**Anh làm:** copy `frontend\js\chat.js` (`?v=10.30`) + `frontend\js\common.js` (`?v=10.30`) + `frontend\index.html` → Ctrl+F5. **Không cần `pm2 restart`** (không sửa backend ở bản này).
+
+### 47.4g v10.31 — Trạng thái "Đã gửi / Đã xem"
+
+Nguyen 27/11: *"chưa có trạng thái đã xem, chưa xem trong tin nhắn"*.
+
+Backend vốn đã lưu `LastReadMessageID` và phát sự kiện `da-xem` từ v10.25, nhưng **chưa đưa ra màn hình** — làm nửa đường thì coi như chưa làm. Nay:
+
+| Phòng | Hiện gì dưới tin cuối của mình |
+|---|---|
+| 1-1 | `✓ Đã gửi` → `✓✓ Đã xem` |
+| Nhóm | `✓ Đã gửi` → `✓✓ 2/5 đã xem` → `✓✓ Mọi người đã xem` (rê chuột thấy tên ai đã xem) |
+
+Chỉ vẽ **một dòng dưới tin cuối cùng của mình**, không dán vào từng bong bóng: các tin trước đó đương nhiên cũng đã xem rồi, lặp lại chỉ rối mắt. Tin của người khác không hiện gì — mình đang đọc thì hiển nhiên đã xem.
+
+Hai điều kỹ thuật đáng ghi:
+
+1. Máy chủ trả **mốc đọc của từng người** (`docCua`), không phải một con số gộp — nhờ vậy phòng nhóm đếm được *bao nhiêu người* đã xem, chứ không chỉ biết có/không.
+2. Sự kiện `da-xem` nay phát lại **mốc thật trong CSDL**, không phát lại con số client gửi lên. Client có thể gửi `0` (nghĩa là "đọc hết"), phát `0` đi thì bên kia tính ra "chưa ai xem" và dấu ✓✓ **không bao giờ hiện**.
+
+**Anh làm:** copy `backend\routes\chat.js` + `frontend\js\chat.js` (`?v=10.31`) + `frontend\index.html` → **`pm2 restart`** → Ctrl+F5.
+
+### 47.4h v10.32 — Kéo bong bóng chat đi khắp màn hình
+
+Nút 💬 nay **kéo thả được** và **nhớ chỗ đặt** (riêng từng máy). Khung danh bạ và các cửa sổ chat **neo theo nút**: nút ở nửa phải thì mở sang trái, nửa trái thì mở sang phải; nút ở nửa dưới thì mở lên trên, nửa trên thì mở xuống.
+
+Hai chi tiết nhỏ nhưng quyết định "dùng được hay không":
+
+- **Phân biệt kéo với bấm** bằng quãng đường — dưới 5px coi là một cú bấm. Thiếu mốc này thì bấm mà tay hơi rê một chút là cửa sổ không mở, người dùng tưởng nút hỏng.
+- Vị trí lưu lại luôn được **kẹp trong màn hình** lúc dựng. Đổi độ phân giải hay xoay máy thì nút vẫn còn trên màn, không văng ra ngoài rồi không bao giờ lấy lại được.
+
+---
+
+## 48. 🆕 v10.33 — BẢN DI ĐỘNG tại `/m` (kiểu `m.facebook.com`)
+
+Nguyen 27/11: *"Làm riêng giao diện cho mobile kiểu đường dẫn như m.192.168.1.66"* → *"giống như này m.facebook.com là phiên bản trang web di động chính thức, được tối ưu cho màn hình điện thoại"*. Chốt: **`/m` trên cùng địa chỉ**, phạm vi **đủ các chức năng**.
+
+### 48.1 Vì sao không phải `m.192.168.1.66`
+
+Tiền tố `m.` chỉ gắn được với **tên miền** (`m.facebook.com`), **không gắn vào địa chỉ IP** — `m.192.168.1.66` không phải tên hợp lệ, trình duyệt không phân giải được. Muốn gõ `m.<gì đó>` thì phải khai **DNS nội bộ** trên router/máy chủ DNS công ty. Đó là việc hạ tầng.
+
+Nay dùng: **`https://192.168.1.66:3443/m`** — chạy được ngay, không đụng gì tới mạng. Ghim ra màn hình chính điện thoại là thành một app riêng.
+
+### 48.2 🔴 Cách làm — điều quan trọng nhất của mục này
+
+**Bản di động KHÔNG phải phần mềm thứ hai.** Nó dùng **nguyên xi** `app.js` và cả 20 file `module.*.js` — không sửa một dòng nghiệp vụ nào.
+
+Làm được vậy vì `m.html` giữ **y nguyên mọi `id`** mà `app.js` cần (`#sidebar`, `#navMenu`, `#content`, `#pageTitle`, `#userInfo`, chuông thông báo…). Với `app.js` thì nó là cùng một trang; chỉ có vỏ là khác.
+
+Khác biệt gói gọn trong **hai file**:
+
+| File | Làm gì |
+|---|---|
+| `css/mobile.css` | một cột · menu trượt · **bảng → thẻ** · nút cao ≥44px · ô nhập 16px (dưới 16px là iOS tự phóng to trang) · cửa sổ chiếm cả màn · chừa vùng an toàn iPhone |
+| `js/m.js` | gắn `data-nhan` cho mọi `<td>` (đọc từ `<thead>`) + thanh phím tắt dưới đáy |
+
+**Mẹo chính:** `m.js` duyệt mọi bảng vừa vẽ, đọc hàng tiêu đề rồi gắn nhãn cho từng ô; `mobile.css` in nhãn đó ra trước mỗi ô. Nhờ vậy **mọi bảng của mọi phân hệ** đọc được trên điện thoại mà **không phải sửa 20 file module** — đó là lý do "đủ chức năng" mà không nhân đôi công bảo trì. Chạy lại sau mỗi lần vẽ (MutationObserver), vì các màn vẽ lại bảng liên tục khi lọc/tìm.
+
+### 48.3 🔴 Luật phải nhớ mãi
+
+> **Thêm/bớt `<script>` ở `index.html` thì PHẢI thêm/bớt y hệt ở `m.html`, cùng số `?v=`.**
+> Lệch là bản di động **thiếu hẳn một phân hệ** hoặc **chạy mã cũ** — mà không báo lỗi gì, chỉ là "bấm vào không thấy đâu". Bộ kiểm `kiem_mobile_m.js` **mục 2** so hai danh sách này và báo đỏ nếu khác. Đây là mục quan trọng nhất của bộ kiểm đó.
+
+Và: trong `m.html`, `app.js` phải đứng **cuối cùng** — đặt script sau nó là tải lại vô tận (§47.4c).
+
+### 48.4 Anh làm
+
+1. `node --check frontend\js\m.js` · `backend\server.js`
+2. `node backend\utils\kiem_mobile_m.js` (mới) · `node backend\utils\kiem_chat_noi_bo.js`
+3. Copy: `frontend\m.html` · `frontend\css\mobile.css` · `frontend\js\m.js` · `frontend\js\chat.js` (`?v=10.32`) · `frontend\index.html` · `backend\server.js`
+4. **`pm2 restart`** (có sửa backend)
+5. Trên điện thoại mở **`https://192.168.1.66:3443/m`** → Chia sẻ → **Thêm vào màn hình chính**
+
+| Việc | Mong đợi |
+|---|---|
+| Mở `/m` | Một cột, thanh phím tắt dưới đáy (Bán hàng · Lệnh SX · Lương · Tổng quan · Chat) |
+| Bấm ☰ | Menu phân hệ trượt ra từ trái, **đủ mọi phân hệ** như bản máy tính |
+| Mở một bảng bất kỳ (tồn kho, công nợ…) | Mỗi dòng là **một thẻ**, mỗi ô một dòng **có nhãn cột**, không phải cuộn ngang |
+| Mở một cửa sổ nhập liệu | Chiếm **cả màn**, nút Lưu/Hủy ghim đáy |
+| Chạm vào ô nhập | **Không bị phóng to trang** |
+| Bấm 💬 ở thanh đáy | Mở danh bạ chat |
+| Bấm "🖥️ Sang bản máy tính" trong menu | Về `/` như cũ |
+
+### 48.5 Còn thô, sẽ chỉnh sau khi anh thử
+
+Bản này làm **vỏ chung** cho mọi màn. Màn nào đặc thù (phiếu bán hàng nhiều cột, bảng lương rộng) có thể vẫn chưa thật gọn — anh thử rồi chỉ cho tôi **màn nào khó dùng nhất**, tôi chỉnh riêng màn đó. Chỉnh vỏ thì không đụng nghiệp vụ, rủi ro thấp.
+
+### 48.6 🔴 v10.34 — "giao diện mobile khác gì nhau đâu, vẫn như cũ" (Nguyen 27/11)
+
+Báo cáo ngắn một câu, nhưng có **hai nguyên nhân chồng lên nhau** — chữa một cái vẫn thấy "như cũ".
+
+**Nguyên nhân 1 — chưa deploy.** `backend\server.js` chưa copy sang `D:\QLSX` ⇒ route `/m` không tồn tại ⇒ `app.get('*')` nuốt ⇒ trả về **`index.html`**. Bộ kiểm đã nói đúng từ đầu: mục 6 đỏ cả 3 dòng. **Mục 6 đỏ = `/m` trên máy chạy thật đang là bản máy tính**, không cần đoán gì thêm.
+
+**Nguyên nhân 2 — lỗi trong chính `mobile.css` (của tôi).** Ba chỗ:
+
+| Chỗ sai | Hậu quả |
+|---|---|
+| `style.css` @media(max-width:900px) đặt `table { min-width: 640px }` (và `.lap-table { min-width: 720px }`), `mobile.css` chỉ đặt `width:100%` mà **không đặt `min-width`** | Thẻ vẫn rộng 640px ⇒ **vẫn cuộn ngang** ⇒ trông y hệt bản cũ |
+| CSS thẻ-hoá bám `.m-body .content …` | **Bảng trong cửa sổ (modal) không bao giờ thành thẻ** — mà phần lớn dữ liệu của phần mềm này xem trong modal |
+| `style.css:392` `.content { overflow-x: auto }` và `.lap-wrap{max-height:62vh}` còn nguyên | Vẫn cuộn ngang; thẻ (cao hơn hàng bảng nhiều lần) bị nhốt trong ô 62vh |
+
+Điều làm hai lỗi này **nhìn giống hệt nhau**: `style.css` **vốn đã** có `@media(max-width:900px)` dựng sidebar trượt + hamburger. Nghĩa là bản máy tính mở trên điện thoại **đã trông "mobile" sẵn**. Khác biệt thật của `/m` chỉ còn **thanh phím tắt dưới đáy** và **bảng → thẻ**. Mất phần bảng→thẻ thì hai bản gần như không phân biệt được — đúng câu anh nói.
+
+**Cách chữa (v10.34):** để `m.js` gắn class **`m-the`** lên đúng bảng được thẻ-hoá, `mobile.css` bám class đó thay vì bám `.content`.
+
+- Phủ được cả bảng trong modal (không còn ràng buộc `#content`).
+- `min-width: 0 !important` cho `table.m-the` ⇒ vô hiệu trần ngang của `style.css`.
+- JS giữ quyền quyết định: **không** thẻ-hoá `.phieu-form` / `.phieu-ke` / `.phieu-tong` / `.phieu-xem` / `.lap-table` / `#bhDong` (xé bố cục phiếu ra là mất nghĩa; `#bhDong` v10.14 đã có bố cục thẻ làm tay), và có lối thoát `data-khong-the` cho module nào về sau muốn tự lo.
+- `position: static !important` cho ô trong thẻ — huỷ `sticky` của dòng tổng / cột dính, vô nghĩa khi đã là thẻ.
+
+**Bài học ghi lại:** vỏ mới đè lên CSS cũ thì **phải đọc CSS cũ xem nó đã đặt gì ở cùng vùng `@media`**. `width:100%` không huỷ được `min-width`. Bộ kiểm nay **đọc thẳng `style.css`**, tìm mọi khối có `table` + `min-width: <số>px`, và bắt đỏ nếu `mobile.css` không có dòng vô hiệu hoá — nên `style.css` sau này thêm trần ngang ở đâu cũng bị bắt, **không ghim con số 640/720**.
+
+#### Anh làm (v10.34)
+
+1. `node --check frontend\js\m.js` *(chạy ở `D:\QLSX`, không phải trong `backend\`)*
+2. `node backend\utils\kiem_mobile_m.js` — **mục 6 phải xanh**, nếu còn đỏ là `server.js` chưa copy
+3. Copy lại: `backend\server.js` · `frontend\m.html` · `frontend\css\mobile.css` (**`?v=10.34`**) · `frontend\js\m.js` (**`?v=10.34`**)
+4. **`pm2 restart`**
+5. Trên điện thoại mở `https://192.168.1.66:3443/m` rồi **tải lại cứng** (xoá dữ liệu trang / tắt mở lại tab)
+
+| Dấu hiệu nhận biết đã đúng | |
+|---|---|
+| Có **thanh phím tắt dưới đáy** | nếu không có → vẫn đang là `index.html`, tức `server.js` chưa restart |
+| Mở một bảng (tồn kho, công nợ…): **mỗi dòng là một thẻ, có nhãn cột, không cuộn ngang** | nếu vẫn là bảng cuộn ngang → `mobile.css` chưa copy hoặc trình duyệt còn giữ bản cũ |
+| Mở một cửa sổ có bảng bên trong: **bảng đó cũng thành thẻ** | đây là phần `/m.html` cũ **không** làm được |
+
+Phép thử phân biệt nhanh, không cần restart: mở `https://192.168.1.66:3443/m.html` (**có `.html`**). Địa chỉ này đi thẳng qua file tĩnh nên **luôn** ra bản di động. Nếu `/m.html` khác mà `/m` không khác ⇒ chắc chắn chỉ thiếu route, tức `server.js`.
+
+### 48.7 🔴 v10.35 — "phím tắt ở dưới chỉ có Chat hoạt động" (Nguyen 27/11)
+
+**Nguyên nhân:** nút phím tắt cũ là thẻ `<a href="#KHOHANG/banhang">`, tức **chỉ đổi hash**. Mà `app.js` **không hề nghe `hashchange`** — nó đọc hash đúng **một lần** lúc khởi động (`parseModuleHash` trong `init()`), rồi từ đó dùng `history.replaceState` để *phản ánh* trạng thái lên URL. Đổi hash sau đó là vô nghĩa: thanh địa chỉ đổi, màn hình đứng yên. Chat chạy vì nó gọi thẳng `ChatNoiBo.moDanhBa()`, không qua hash.
+
+**Cách chữa — không đụng `app.js`:** nút phím tắt **bấm hộ** đúng cái link trong `#navMenu` mà người dùng vẫn bấm. `app.js` dựng những link đó (`a.nav-fn[data-code][data-tab]`, `a.nav-mod[data-code]`) và tự gắn handler gọi `switchModule()`. Đi đúng con đường cũ ⇒ `app.js` đổi gì thì bản di động theo nấy, không móc vào biến nội bộ.
+
+Ba hệ quả tốt kèm theo:
+
+- **Quyền khỏi tự tính.** `#navMenu` đã được `app.js` lọc theo quyền thật; link nào không có nghĩa là người này không được vào ⇒ nút tương ứng không dựng. Bỏ hẳn lượt gọi `/api/auth/session` và việc đọc `user.permissions` — hai bản không còn hai cách hiểu quyền.
+- **Sai tên tab vẫn vào được phân hệ.** Tìm theo thứ tự: `nav-fn` đúng `data-tab` → `nav-fn` bất kỳ của phân hệ đó → `nav-mod`. Thà lệch tab còn hơn nút chết, vì nút chết thì không ai biết vì sao.
+- **Chờ menu vẽ xong mới dựng thanh đáy** (`MutationObserver` trên `#navMenu`, bỏ theo dõi sau 20 giây). Dựng sớm thì mọi nút đều không tìm thấy link và biến mất hết.
+
+**Bài học:** trước khi dùng URL/hash để điều hướng trong một SPA viết tay, **kiểm xem nó có nghe `hashchange` không**. `replaceState` + đọc-hash-một-lần là kiểu rất phổ biến, và nó làm mọi link `#…` trông như chạy được mà thực ra không. Bộ kiểm nay **đọc thẳng `app.js`**: chừng nào `app.js` chưa nghe `hashchange` thì `m.js` bắt buộc phải bấm hộ link; ngày nào `app.js` thêm `hashchange` thì mục đó tự nhường.
+
+#### Anh làm (v10.35)
+
+1. `cd /d D:\QLSX` rồi `node --check frontend\js\m.js`
+2. Copy lại: `frontend\js\m.js` (**`?v=10.35`**) · `frontend\m.html` · `backend\utils\kiem_mobile_m.js`
+3. `node backend\utils\kiem_mobile_m.js`
+4. Tải lại cứng trên điện thoại, bấm thử từng nút ở thanh đáy
+
+### 48.8 🔴 Mục 6 báo đỏ BA LẦN trong khi `server.js` hoàn toàn đúng — lỗi của bộ kiểm
+
+`findstr /C:"m.html" D:\QLSX\backend\server.js` in ra đúng dòng `app.get(['/m', '/m/*'], …)`. File trên máy chạy thật **đã đúng từ đầu**. Ba dòng đỏ ở mục 6 là **đỏ oan**, và tôi đã bắt Nguyen copy lại `server.js` ba lần vô ích.
+
+**Nguyên nhân:** `boComment()` xoá comment bằng regex `/\/\*[\s\S]*?\*\//`. Chuỗi route `'/m/*'` chứa hai ký tự `/` `*` liền nhau — **đúng bằng dấu mở comment khối**. Regex không biết đâu là chuỗi, nên nó ăn từ **giữa dòng** `app.get(['/m', '/m/*'], …)` đến `*/` của comment kế tiếp, xoá luôn cả khối code phía sau. Mục 6 tìm route trong phần đã bị ăn mất ⇒ đỏ.
+
+Cùng họ với bẫy `accept="image/*"` đã ghi trước đây — `boComment` có vá riêng cho `image/*` nhưng không cho route wildcard, và sẽ còn `'/api/*'`, glob `'*/*'`…
+
+**Chữa:** thêm `boCommentJs()` — quét từng ký tự, gặp dấu nháy (`'` `"` `` ` ``) thì chép nguyên cả chuỗi, chỉ bỏ comment thật. Mục 6 dùng hàm này. Kèm **một assertion tự kiểm đặt NGAY TRƯỚC ba dòng đó**: nếu hàm bỏ comment lại ăn mất dòng route thì nói thẳng là lỗi bộ kiểm, thay vì để ba dòng dưới kết luận "không có route" — một kết luận sai hoàn toàn về nguyên nhân, và là loại sai đắt nhất vì nó chỉ người ta đi sửa nhầm chỗ.
+
+**Bài học quy trình:** bộ kiểm đỏ **ba lần liền** cùng một mục trong khi người dùng nói đã copy ⇒ **nghi bộ kiểm trước**. Đáng lẽ phải bắt `findstr` chứng minh ngay từ lần thứ hai, chứ không bảo copy lại lần ba. Quy tắc: *đỏ lặp lại + người dùng khẳng định đã làm = yêu cầu bằng chứng trên file thật, đừng lặp lại chỉ dẫn cũ.*
+
+#### Anh làm
+
+1. Copy `backend\utils\kiem_mobile_m.js`
+2. `node backend\utils\kiem_mobile_m.js` — mong đợi **62 đạt, 0 sai** (mục 6 xanh, không phải copy gì thêm)
+3. `pm2 restart all` — bước này **vẫn cần**, vì `server.js` tuy đã nằm trên D:\ nhưng tiến trình đang chạy là bản nạp từ trước
+4. Mở `https://192.168.1.66:3443/m`
+
+### 47.5 Còn thiếu / sẽ làm sau
+
+| Việc | Vì sao chưa làm |
+|---|---|
+| ~~Bấm `#MaDon` mở thẳng chi tiết~~ | ⛔ **ĐÃ GỠ HẲN ở v10.30** (Nguyen 27/11: *"xóa #madon để gắn link"*). Nó mới làm được một nửa — bấm thẻ chỉ chuyển màn + chép mã chứ không mở thẳng chi tiết, nên dùng thì vướng mà không được việc. Muốn làm lại cho tử tế thì phải export `moTheKhoTheoMa` / `xemPhieuXuatCuaDon` ra khỏi IIFE trước |
+| Phân quyền ai được chat với ai | Hiện **mọi tài khoản đang hoạt động** đều chat được với nhau. Tắt toàn bộ chat bằng `CHAT_BAT=0` trong `.env` |
+| Dọn file đính kèm cũ | Chưa có. File nằm ở `backend\uploads\chat\`, cần theo dõi dung lượng |
+| Tìm trong lịch sử chat | Chưa có |
+
+---
+
+## 49. 🆕 v10.36 — ZALO BÁN HÀNG: Zalo cá nhân của từng sale ngay trong QLNoiBo
+
+Nguyen 27/11: *"Kết nối Zalo cá nhân cho từng User Sale… chat làm việc tay 1-1, tra cứu thẻ kho và lên đơn trực tiếp (không chạy bot gửi tin hàng loạt)."* Chốt qua hỏi-đáp: lên đơn = **đơn đặt** của khách (gõ mã hàng → gợi ý + khả dụng từng màu → gửi sang đơn đặt → báo khách chốt tên hàng/màu/số lượng qua Zalo) → **kết thúc đơn đặt** mở đúng phiếu bán hàng có sẵn với khách điền sẵn; đồng bộ khách Zalo vào danh mục; đẩy tin qua **SSE có sẵn** (không socket.io).
+
+### 49.1 🔴 Đọc trước khi cho ai nối
+
+| | |
+|---|---|
+| **Rủi ro khoá tài khoản** | `zca-js` giả lập Zalo Web, **không chính thức**; tác giả tự ghi *"could get your account locked or banned"*. Tài khoản bị khoá là mất kênh với khách của người đó, không kiện được ai. **Cổng kiểm soát = quyền chức năng `KHOHANG › Zalo bán hàng`**: cấp cho MỘT người dùng tài khoản phụ, chạy 1–2 tuần, không sao mới cấp cho đội sale. |
+| **Không mở Zalo Web song song** | Zalo chỉ cho **một** phiên web mỗi tài khoản. Sale mở `chat.zalo.me` trên máy tính là kết nối trong QLNoiBo rớt (mã 3000) — phần mềm hiện *"Bị đè bởi Zalo Web"*, tự thử nối lại sau 2 phút. Điện thoại dùng bình thường. |
+| **Cookie Zalo nằm trong CSDL công ty** | = toàn quyền tài khoản cá nhân của nhân viên. Luôn mã hoá AES-256-GCM bằng `ZALO_SESSION_KEY` trong `backend\.env` (**anh tự gõ, không qua chat**). Không màn nào đọc được bản rõ, kể cả Admin. Nhân viên tự bấm **Ngắt kết nối** được — ngắt là xoá cookie. Nên nói rõ với từng người trước khi họ quét. |
+| **Lịch sử tin** | Chỉ từ lúc nối trở đi (Zalo không cho kéo tin cũ qua đường này). Tin cũ xem trên điện thoại. |
+| **Một tiến trình** | Phiên Zalo sống trong RAM — cùng ràng buộc với chat nội bộ: **pm2 cluster là vỡ**. |
+
+### 49.2 Vì sao KHÔNG nhúng Zalo Web (iframe) như anh gợi ý
+
+Anh viết *"nhúng giao diện web của zalo vào, tương tự như dùng bản web"*. Không đi được: (1) `chat.zalo.me` gần như chắc chắn chặn nhúng (`X-Frame-Options`); (2) kể cả nhúng được, iframe là **hộp đen** — QLNoiBo không đọc được tin, không gửi được "chốt đơn" vào đúng hội thoại, không gắn được khách — tức là mất đúng ba việc anh yêu cầu ở câu trả lời thứ hai. Nên làm **giao diện giống Zalo Web** bằng dữ liệu đi qua `zca-js`. Phần "restart không đăng nhập lại" vẫn có: cookie mã hoá + tự nối lại.
+
+### 49.3 Kiến trúc — bám vào cái có sẵn
+
+| Lớp | File | Làm gì |
+|---|---|---|
+| CSDL | `database/migration_v914.sql` | `UserZaloSessions` (cookie mã hoá, trạng thái) · `UserZaloThreads` (hội thoại, tin cuối, chưa đọc) · `UserZaloMessages` (tin, UNIQUE theo MsgID) · `KhachHangZalo` (Zalo UID ↔ `KhachHang`, dùng chung toàn công ty) · ChucNang `KHOHANG/zalo` |
+| Phiên | `backend/utils/zaloCaNhan.js` | Quét QR · mã hoá/giải mã · `khoiPhuc()` khi pm2 restart (từng người cách 3s) · listener → lưu tin → đẩy SSE `zalo-tin-moi` qua **`chatBus`** · rớt thì lùi dần 1→5→15→30 phút · mã 3003 (bị đăng xuất) → "Cần quét lại" · gửi tin/ảnh/tệp · **mỗi người bọc try/catch riêng, lỗi ghi `LoiCuoi`, không ném ra server.js** · `zca-js` nạp lười: chưa `npm install` thì phần mềm vẫn chạy |
+| API | `backend/routes/zalocanhan.js` (`/api/zalocanhan` — `/api/zalo` đã là OA webhook) | Mọi route qua `requireAuth + KHOHANG + chức năng zalo`, theo `userId` của phiên. Ảnh từ CDN Zalo đi qua `GET /anh?u=` **chỉ cho host `zdn.vn / zadn.vn / zalo.me`**; tệp mình gửi ở `backend\zalo_files\<userId>\` (không phải `/uploads` công khai) |
+| Lên đơn | `backend/routes/khohang.js` `POST /orders` | Thêm `nguonDat: 'Zalo'` (danh sách trắng, dò cột) + trả `donIDs`. **Vẫn một route, một luồng** (DMS v7.25 cũng đi đường này) |
+| Màn | `frontend/js/module.zalo.js` (tab `KHOHANG/zalo`) | 3 cột: hội thoại · chat · thẻ kho + đơn đặt. Nghe SSE qua `ChatNoiBo.nghe()` (chat.js v10.36) — **không mở EventSource thứ hai**. Bản di động: 3 nút Hội thoại / Chat / Đơn |
+| Phiếu BH | `frontend/js/module.khohang.js` | Export `moPhieuTuDon(tenKhach, sauKhiLuu)` → `openChonDonModal()` → phiếu nhiều tab có sẵn. Lưu xong gọi `sauKhiLuu` (về lại cuộc chat, **không** in) thay vì nhảy tab + in |
+
+Luồng của sale: chọn hội thoại → **gắn khách** (gợi ý theo SĐT Zalo khớp `KhachHang.SDT`, hoặc tạo mới bằng ĐÚNG form Danh mục › Khách hàng) → gõ mã hàng ở cột phải → bảng màu + khả dụng (`TonCai − DangGiu`, đơn vị chính) → ＋ vào "Đơn đặt đang gom" → **Gửi sang đơn đặt của khách** (`POST /api/khohang/orders`, hàng được giữ) → hộp soạn tin "chốt đơn" dựng từ CSDL (`GET /dondat/tomtat`), sale xem lại rồi **Gửi qua Zalo** → khi giao: **Kết thúc đơn đặt → lên phiếu bán hàng** → lưu xong hộp soạn tin "đã lập phiếu số…".
+
+### 49.4 Anh làm — theo đúng thứ tự
+
+1. **Trên máy chủ**, cài gói duy nhất phải cài thêm (zca-js 2.3.0: Node ≥ 18, không module native; `sharp`/`multer` đã có):
+   ```bat
+   cd /d D:\QLSX\backend
+   node -v                       (phải ≥ 18)
+   npm install zca-js
+   ```
+2. Tạo khoá và **tự gõ** vào `backend\.env` (không gửi qua chat):
+   ```bat
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+   → thêm dòng `ZALO_SESSION_KEY=<64 ký tự hex vừa in>`.
+3. Chạy `database\migration_v914.sql` (gác IF, chạy lại an toàn).
+4. `node --check` (ở `D:\QLSX`): `backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `backend\routes\khohang.js` · `backend\server.js` · `frontend\js\module.zalo.js` · `frontend\js\module.khohang.js` · `frontend\js\chat.js`
+5. Copy: `backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `backend\routes\khohang.js` · `backend\server.js` · `backend\utils\kiem_zalo_ca_nhan.js` · `frontend\js\module.zalo.js` · `frontend\js\module.khohang.js` (`?v=10.36`) · `frontend\js\chat.js` (`?v=10.36`) · `frontend\index.html` · `frontend\m.html`
+6. `node backend\utils\kiem_zalo_ca_nhan.js` — mong đợi **0 sai** (không cần CSDL, không cần zca-js)
+7. `pm2 restart all`
+8. **Phân quyền › KHOHANG › "Zalo bán hàng"** cho **một** người (tài khoản Zalo phụ) + người đó cần có sẵn quyền *Thẻ kho / Tồn kho*, *Đơn khách đặt hàng*, *Phiếu bán hàng* (màn này gọi đúng các route đó).
+
+| Thử | Mong đợi |
+|---|---|
+| Thẻ kho hàng hóa › tab **Zalo bán hàng** → *Kết nối Zalo* | Hiện QR; Zalo điện thoại → biểu tượng QR → quét → *Đăng nhập* trên điện thoại → thanh trên hiện 🟢 tên Zalo · Đang nối |
+| Nhắn từ một máy khác vào Zalo này | Hội thoại hiện bên trái **ngay**, chưa đọc tăng; mở → tin hiện; trả lời → khách nhận |
+| Gửi ảnh từ điện thoại của **chính** sale | Cũng hiện trong QLNoiBo (selfListen) |
+| `pm2 restart all` | Sau ~10 giây thanh trên lại 🟢 **mà không quét QR** |
+| Mở `chat.zalo.me` trên máy tính rồi tắt | Trạng thái *Bị đè bởi Zalo Web* → sau 2 phút tự nối lại (hoặc bấm *Nối lại*) |
+| Gắn khách → gõ mã hàng → ＋ màu → *Gửi sang đơn đặt* | Tab **Đơn khách đặt hàng** có dòng mới nguồn Zalo, hàng được giữ; hộp soạn "Em xác nhận đơn đặt…" → Gửi → khách nhận đúng tên hàng, màu, SL |
+| *Kết thúc đơn đặt → lên phiếu bán hàng* | Mở đúng hộp "Chọn đơn khách đặt" với khách chọn sẵn → phiếu BH như thường → lưu xong **quay lại cuộc chat**, không in, hộp soạn "đã lập phiếu số…" |
+| Gõ `#MãHàng` trong chat (mã có thật) | Chữ bấm được → cột phải nhảy sang đúng mã, hiện khả dụng từng màu |
+| Gõ `#PX26001` (số phiếu BH, Nguyen chốt 27/11: *"#MaDon là số phiếu BH"*) | Chữ xanh lá bấm được → hộp Khách / Ngày / Tổng / Trạng thái → **Xem phiếu** (đúng popup của tab Phiếu bán hàng) hoặc **Gửi ảnh phiếu qua Zalo** |
+| *Gửi ảnh phiếu* | Khách nhận **một ảnh PNG** đúng khuôn bản in (đầu phiếu công ty, bảng hàng, tiền bằng chữ, ô ký) kèm dòng "Phiếu bán hàng số … — tổng …". Ảnh dựng ở trình duyệt bằng html2canvas (cdnjs), **không** dựng Chrome trên máy chủ |
+| Lưu phiếu từ *Kết thúc đơn đặt* | Hộp soạn tin có ô **"Gửi kèm ảnh phiếu bán hàng"** (mặc định tích) — gửi chữ xong gửi ảnh |
+| Bấm *Ngắt kết nối* | Về "Đã ngắt"; `UserZaloSessions.DuLieuMaHoa` = NULL; lịch sử tin còn |
+| `pm2 logs` | Không có stack trace nào của zalo-ca-nhan làm sập tiến trình; lỗi (nếu có) nằm trong `LoiCuoi` và hiện ở thanh trạng thái |
+
+### 49.5 Chưa làm / biết trước
+
+| Việc | Ghi chú |
+|---|---|
+| ~~`#MaDon` + gửi ảnh phiếu~~ | ✅ Đã làm (Nguyen chốt 27/11: #MaDon = số phiếu BH). `GET /api/zalocanhan/phieubh/tim?so=` (thêm quyền chức năng *banhang*); ảnh dựng từ **đúng HTML bản in** — `module.khohang.js` tách `htmlPhieuBanHang()` + `STYLE_IN_PHIEU_BH` khỏi `printPhieuBanHang()`, export `htmlPhieuBanHangDayDu` / `moXemPhieuBanHang`; html2canvas 1.4.1 nạp lười từ cdnjs. Máy không ra Internet thì nút này báo rõ lý do, chữ vẫn gửi được |
+| ~~Thu hồi / xoá tin~~ · ~~bong bóng + thông báo~~ · ~~từng màu trong gợi ý~~ | ✅ v10.37 — xem §49.6 |
+| Đã xem / đang gõ | Chưa đẩy `seen` về Zalo — đọc trong QLNoiBo thì điện thoại vẫn báo chưa đọc |
+| Tìm trong tin, ghim, sticker | Chưa |
+| ~~Nhóm Zalo~~ | ✅ v10.40 — nhóm gắn được khách (nhóm = đúng MỘT khách) ⇒ lên đơn, chốt đơn, phiếu + ảnh phiếu gửi vào nhóm. Xem §49.9 |
+| Nhiều sale cùng một khách | `KhachHangZalo` dùng chung nên ai gắn trước, người sau thấy luôn |
+| Dọn `backend\zalo_files\` | Chưa có lịch dọn |
+
+### 49.6 🆕 v10.37 — bốn yêu cầu sau khi chạy thử thành công (Nguyen 27/11)
+
+Anh gửi ảnh màn hình: đã nối, đã chat, đã lên đơn đặt #34761, đã lập phiếu PX261083 và gửi ảnh phiếu — tức v10.36 chạy thật. Bốn việc tiếp theo, **ba việc làm được, một việc chỉ làm được một nửa — nói rõ**:
+
+| Yêu cầu | Làm gì | Giới hạn thật |
+|---|---|---|
+| **"Đồng bộ tin nhắn Zalo từ điện thoại"** | v10.37 mới làm phần **từ máy chủ Zalo** (`requestOldMessages` — tin ≤ 2 tuần Zalo giữ cho web, thiếu nhiều). | ⛔ Dòng cũ ở đây ghi "không có API" — **SAI**, xem **§49.7**: zca-js 2.4.0 có `syncMessages`, v10.38 đã làm đúng nút "Đồng bộ tin nhắn" của Zalo. |
+| **"Bong bóng Zalo như chat nội bộ, thông báo tin đến"** | Bong bóng **Z** góc phải (trên bong bóng chat nội bộ), chấm xanh = đang nối / đỏ = rớt, số đỏ = chưa đọc; bấm = vào tab Zalo (bấm hộ link menu — app.js không nghe hashchange). **Thông báo Windows** khi tin đến mà không đang nhìn vào đúng cuộc chat (quyền xin lúc bấm bong bóng lần đầu); **Web Push** khi người đó không mở QLNoiBo (cùng hạ tầng chat nội bộ — cần VAPID trong `.env` + bật "Thông báo đẩy" ở chuông). Bấm thông báo → mở đúng hội thoại (`#KHOHANG/zalo/<thread>`). | Chỉ hiện cho người có quyền `KHOHANG/zalo` (nhìn `#navMenu`, không gọi thêm API). |
+| **"Thu hồi, xoá tin nhắn"** | Dấu **⋮** trên mỗi tin (hiện khi rê chuột; điện thoại luôn hiện) → **Thu hồi** (chỉ tin mình, gỡ cả phía khách) · **Xoá phía tôi** (tin nào cũng được, khách vẫn thấy). Hỏi lại một câu rồi mới gọi Zalo; Zalo từ chối (thu hồi quá hạn) thì báo nguyên văn. | Thu hồi cần `cliMsgId` — Zalo cấp lúc gửi và **không trả về** qua API. Hai đường lấy: (a) tin chữ mình gửi từ QLNoiBo: ghim `Date.now` đúng trong phần đồng bộ của `sendMessage` (zca-js đặt `clientId = Date.now()` trước await đầu tiên) ⇒ biết trước; (b) tin Zalo vọng lại (selfListen) mang `cliMsgId` ⇒ ghi bù vào dòng đã có. Tin cũ trước v10.37 / ảnh thì thử bằng `msgId` — Zalo nhận hay không là do Zalo. |
+| **"Tra thẻ kho: đánh mã hiện list rõ từng màu số lượng còn"** | Mỗi dòng gợi ý có thêm dải **từng màu + khả dụng** (`TonCai − DangGiu`, đơn vị chính); màu hết gạch xám. Bấm vẫn mở bảng màu để chọn SL/ĐVT. | — |
+
+**CSDL:** `migration_v915.sql` — `UserZaloMessages` thêm `CliMsgID`, `DaXoa` (gác `COL_LENGTH`; chưa chạy v915 thì chat vẫn chạy, chỉ thu hồi/xoá báo "chưa chạy migration_v915").
+
+**Anh làm:** chạy `database\migration_v915.sql` → `node --check` `backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `frontend\js\module.zalo.js` → copy 3 file đó + `backend\utils\kiem_zalo_ca_nhan.js` + `frontend\index.html` + `frontend\m.html` (`module.zalo.js` → **`?v=10.37`**) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5.
+
+| Thử | Mong đợi |
+|---|---|
+| Vào bất kỳ màn nào (không phải tab Zalo) | Bong bóng **Z** góc phải trên bong bóng chat, chấm xanh |
+| Khách nhắn khi anh đang ở màn Lệnh SX | Số đỏ trên bong bóng +1 · thông báo Windows "Zalo: <tên>" · bấm thông báo → tab Zalo mở đúng cuộc chat, số đỏ về 0 |
+| Đóng hẳn QLNoiBo (đã bật Thông báo đẩy ở chuông), khách nhắn | Thông báo đẩy của trình duyệt; bấm → mở QLNoiBo đúng cuộc chat |
+| Rê chuột vào tin mình vừa gửi → ⋮ → Thu hồi | Tin thành "đã được thu hồi" ở QLNoiBo **và** mất ở điện thoại khách |
+| ⋮ → Xoá phía tôi (tin của khách) | Mất ở QLNoiBo và ở Zalo của sale; khách vẫn thấy |
+| Gõ `046` ở Tra thẻ kho | Dòng gợi ý hiện `BD26C046 …` kèm `Hồng đào 1 · Xanh 2 …` (số theo ĐVT chính) |
+| ↻ Đồng bộ lại | Vài giây sau danh sách hội thoại/tin cập nhật; tin cũ hơn mức Zalo giữ cho web thì **không** xuất hiện (đúng như ghi trên nút) |
+
+### 49.7 🆕 v10.38 — ĐỒNG BỘ TỪ ĐIỆN THOẠI (tôi đã nói sai ở §49.6, sửa lại) + dấu ⋮ đỏ
+
+Ở §49.6 tôi ghi *"không có API cho việc đó"*. **Sai.** Anh gửi ảnh nút "Đồng bộ tin nhắn" của Zalo và tôi tra lại: Zalo **Web** có chức năng này, và **zca-js 2.4.0** (phát hành 23/11/2026, PR #403 "Feat/sync messages") đã làm đúng giao thức đó: `api.syncMessages({ from, deviceName, confirmTimeout, onProgress })` → máy chủ gửi yêu cầu → **điện thoại hiện hộp xác nhận** mang tên thiết bị → bấm Xác nhận → điện thoại đẩy hội thoại + tin nhắn (protobuf nén zstd, mã hoá riêng cho phiên) → thư viện giải mã, tra lại ID thật của người/nhóm → trả về. Đã đọc nguồn (`src/apis/syncMessages.ts`, `src/sync/proto.ts`) trước khi viết; bản 2.3.0 cài hôm trước **không có** hàm này.
+
+| Việc | Làm gì |
+|---|---|
+| Nút **🔄 Đồng bộ** (thanh công cụ) | Hộp hai phần: **📱 Từ điện thoại** (chọn 7/14/30/90 ngày/1 năm → *Gửi yêu cầu tới điện thoại* → tiến độ: "mở Zalo trên điện thoại và bấm XÁC NHẬN…" → "điện thoại gửi N hội thoại" → "đã nhận N tin (k/n)" → "đang lưu" → "xong: nhận N, lưu mới M") và **☁️ Từ máy chủ Zalo** (cái cũ của v10.37). Tiến độ về qua SSE `zalo-dong-bo`; đóng hộp rồi mở lại vẫn thấy tiến độ đang chạy |
+| Tên thiết bị trên điện thoại | **"QLNoiBo (máy chủ)"** — để sale biết đang xác nhận cho cái gì |
+| Lưu | Qua `luuTin()` như tin thường: chống trùng theo MsgID; tin điện thoại không có mã toàn cục thì khoá `c<cliMsgId>` (như thư viện); **không** cộng chưa đọc; **không** đẩy từng tin — xong mới bảo màn hình tải lại. Đính kèm nằm ở `meta.attachs[]`; tin kiểu khác là chuỗi JSON → sticker/ảnh/tệp nhận dạng theo trường có thật |
+| Người gửi | Giao thức trả ID đã "làm nhiễu", thư viện tra lại; tra không ra thì tin bỏ qua (đếm vào "bỏ"), người gửi không ra thì dựa trạng thái *Sent* để biết tin của mình |
+| Dấu ⋮ thu hồi/xoá | **Màu đỏ**, nằm **ngay cạnh giờ** của tin (Nguyen 27/11), luôn hiện |
+
+**Cần trên máy chủ (bắt buộc, không có là nút báo ngay lý do):**
+```bat
+cd /d D:\QLSX\backend
+npm install zca-js@latest
+npm ls zca-js            (phải là 2.4.0 trở lên)
+pm2 restart all
+```
+
+**Anh làm:** lệnh trên → `node --check` 3 file (`backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `frontend\js\module.zalo.js`) → copy 3 file + `backend\utils\kiem_zalo_ca_nhan.js` + `index.html` + `m.html` (`module.zalo.js` → **`?v=10.38`**) → bộ kiểm → `pm2 restart all` → Ctrl+F5. (Nếu v10.37 chưa copy thì làm gộp: thêm `migration_v915.sql` trước.)
+
+| Thử | Mong đợi |
+|---|---|
+| 🔄 Đồng bộ → 📱 *Gửi yêu cầu tới điện thoại* | Trong vài giây **điện thoại** hiện hộp "QLNoiBo (máy chủ) muốn đồng bộ tin nhắn" (hoặc thông báo của Zalo) → bấm Xác nhận |
+| Trong lúc chờ | Hộp trên QLNoiBo ghi "📱 Mở Zalo trên điện thoại và bấm XÁC NHẬN đồng bộ (trong 2 phút)…" |
+| Sau xác nhận | Tiến độ chạy; xong → danh sách hội thoại có thêm người cũ, mở một người → thấy tin từ *14 ngày trước* (hoặc khoảng đã chọn) đúng thứ tự thời gian, tin của mình nằm bên phải |
+| Không xác nhận trong 2 phút / bấm Từ chối | Hộp báo lỗi nguyên văn của Zalo, không treo |
+| Máy chủ còn zca-js 2.3.0 | Bấm nút → báo *"zca-js trên máy chủ chưa có syncMessages (cần bản ≥ 2.4.0)…"* kèm lệnh cài |
+| Bấm ⋮ đỏ cạnh giờ | Hộp Thu hồi / Xoá phía tôi như v10.37 |
+
+### 49.8 🆕 v10.39 — Phân quyền gắn/tạo khách cho sale + ảnh khách gửi lưu máy chủ (Nguyen 28/11)
+
+**Vì sao "chỉ admin gắn được":** hộp *Gắn khách* lấy danh sách qua `/api/danhmuc/khachhang` — route đó đòi quyền **DANHMUC**. Sale không có ⇒ máy chủ trả 403 ⇒ mã v10.36 **nuốt lỗi** (`.catch(() => [])`) ⇒ ô chọn trống, chỉ còn mấy nút gợi ý theo SĐT. Admin có mọi quyền nên thấy đủ. Lỗi của tôi: nuốt lỗi thay vì nói (bài học "nút không có gì xảy ra").
+
+**Chữa:** `danhmuc.js` tách cấu hình CRUD khách hàng thành hằng `KHACH_HANG_CRUD` (export); `zalocanhan.js` dựng **đúng bộ CRUD đó** ở `/api/zalocanhan/khachhang` dưới quyền **KHOHANG** + chức năng *zalo*, **chỉ GET + POST** (PUT/DELETE trả 405 — sửa/xoá khách vẫn ở Danh mục). Cùng cột, cùng kiểm trùng tên — không có form tạo khách thứ hai. Màn Zalo: danh sách lấy từ đó, lỗi thì hiện lý do ngay trên hộp; *Tạo khách mới*: có quyền DANHMUC thì mở form đầy đủ của Danh mục, không thì form gọn 5 ô (tên, SĐT, địa chỉ, email, ghi chú — thông tin hoá đơn bổ sung sau).
+
+**Phân quyền cho một sale — chốt lại (Phân quyền › Thẻ kho hàng hóa):**
+
+| Sale muốn | Cần |
+|---|---|
+| Nối Zalo, chat, tra thẻ kho, **gắn khách** (chọn trong danh mục) | KHOHANG **Xem** + chức năng *Zalo bán hàng* + *Thẻ kho / Tồn kho* |
+| Lên đơn đặt, **tạo khách mới từ Zalo** | + KHOHANG **Thêm** + chức năng *Đơn khách đặt hàng* |
+| Kết thúc đơn đặt → phiếu bán hàng, xem phiếu, gửi ảnh phiếu | + chức năng *Phiếu bán hàng* |
+| Sửa / xoá khách, khai MST, nhóm khách | Danh mục › Khách hàng (quyền **DANHMUC**) — không mở ở màn Zalo |
+
+Không cần cấp DANHMUC cho sale nữa.
+
+**Ảnh/tệp khách gửi — lưu máy chủ** (anh chốt: *"ảnh khách gửi cũng lưu server, tôi tự dọn dẹp"*): tin **đến** có đính kèm → xếp hàng tải về `backend\zalo_files\<userId>\nhan_<ID>.<đuôi>` (ảnh kèm `nhan_<ID>_t.<đuôi>` cho ảnh nhỏ), tải xong đổi link trong CSDL sang đường nội bộ và đổi ngay trên màn đang mở. Tuần tự một tệp một lúc, trần 25 MB/tệp, chỉ host của Zalo; lỗi thì **giữ link CDN** (không mất tin). Tin đồng bộ từ điện thoại cũng đi đường này (nhiều ảnh thì tải dần vài phút). Tắt: `ZALO_LUU_DINH_KEM=0` trong `.env`. **Dọn:** xoá file trong thư mục đó (theo ngày sửa); tin tương ứng hiện "không còn tệp này trên máy chủ". Dung lượng: ảnh Zalo nén còn vài trăm KB/ảnh — 1.000 ảnh ≈ 300 MB.
+
+**Anh làm:** `node --check` 4 file (`backend\routes\danhmuc.js` · `backend\routes\zalocanhan.js` · `backend\utils\zaloCaNhan.js` · `frontend\js\module.zalo.js`) → copy 4 file + `backend\utils\kiem_zalo_ca_nhan.js` + `index.html` + `m.html` (`module.zalo.js` → **`?v=10.39`**) → bộ kiểm → `pm2 restart all` → Ctrl+F5.
+
+| Thử | Mong đợi |
+|---|---|
+| Tài khoản sale (không có DANHMUC) → Zalo bán hàng → *gắn khách* | Ô chọn **có đủ danh sách khách**, gắn được; có KHOHANG Thêm thì thấy nút *+ Tạo khách mới từ Zalo* → form gọn → Lưu & gắn |
+| Sale tạo khách trùng tên | Báo đúng câu của Danh mục ("đã có khách… dùng bản ghi đó") — cùng một kiểm trùng |
+| Admin → *+ Tạo khách mới* | Mở form đầy đủ của Danh mục như cũ |
+| Khách gửi ảnh | Ảnh hiện ngay (link CDN), vài giây sau link đổi sang `/api/zalocanhan/file/nhan_…` (F12 → Network); file xuất hiện trong `backend\zalo_files\<userId>\` |
+| Xoá file đó trên đĩa | Tin hiện ảnh vỡ / "không còn tệp này trên máy chủ" — chữ của tin vẫn còn |
+
+### 49.9 🆕 v10.40 — Nhóm Zalo gắn được khách ⇒ chốt đơn + ảnh phiếu BH gửi vào nhóm (Nguyen 30/11)
+
+Anh báo: *"Zalo bán hàng không gửi chốt đặt hàng với ảnh pbh vào nhóm được."*
+
+**Vì sao:** v10.36 tôi **cố ý** chặn nhóm — "đơn là của một khách, nhóm thì nhiều người" (§49.5 có ghi). Chặn ở **bốn chỗ**: hàm `ganKhach()` thoát ngay khi `ht.LaNhom`; đầu cuộc chat và cột phải không vẽ link *gắn khách* cho nhóm; `GET /hoithoai` JOIN `KhachHangZalo` kèm `AND t.LaNhom = 0`. Không gắn được khách ⇒ cột phải khoá cả *Gửi sang đơn đặt* lẫn *Kết thúc đơn đặt → phiếu BH* (ảnh phiếu đi kèm bước này) với dòng "Chưa gắn khách — cần gắn mới lên được đơn đặt" mà không có cách nào gắn. Riêng gõ `#PX…` trong nhóm rồi bấm *Gửi ảnh phiếu* thì vẫn chạy từ trước — chỉ luồng chốt đơn bị khoá. Giả định cũ sai với thực tế của anh: khách sỉ thường có **một nhóm Zalo riêng** (sale + người của khách), chốt đơn và phiếu gửi vào đó chứ không gửi 1-1.
+
+**Chữa (không đổi bảng, không migration):** nhóm gắn với **đúng một** khách — `KhachHangZalo.ZaloUID` giữ mã nhóm như mã người. *Giả định (chưa có tài liệu Zalo xác nhận):* mã nhóm và mã người không trùng nhau; nếu trùng thì hậu quả chỉ là nhóm hiện nhãn khách của người đó — gỡ bằng *đổi* khách, không hỏng dữ liệu. Bỏ lọc `LaNhom = 0` ở JOIN; mở `ganKhach()` + hai link *gắn* cho nhóm; hộp gắn nói rõ "nhóm = đúng một khách — nhóm nội bộ công ty thì đừng gắn". Gợi ý khách cho nhóm: **không** hỏi Zalo thông tin người (mã nhóm không phải mã người — tránh một cú gọi lạ trên tài khoản không chính thức), thay bằng (a) khách **đã gắn với thành viên từng nhắn trong nhóm** (tra `UserZaloMessages.NguoiGuiUID` ↔ `KhachHangZalo`, nhãn *✓thành viên nhóm*, nổi bật) và (b) tên nhóm khớp tên khách. Hộp soạn tin ghi rõ "gửi vào NHÓM … (mọi người trong nhóm đều thấy)". Gửi chữ / ảnh phiếu vào nhóm vẫn qua `guiTin` với `laNhom` (ThreadType.Group) như từ v10.36.
+
+Một khách có thể gắn với **nhiều** hội thoại (1-1 với người mua + nhóm): *Đơn chờ xuất của khách* lọc theo khách nên mở nhóm vẫn thấy đơn lên từ chat 1-1 ⇒ *Kết thúc đơn đặt* trong nhóm là phiếu + ảnh vào nhóm. Nhóm có **hai** khách (hiếm) thì không gắn — chốt ở chat 1-1.
+
+**Anh làm:** `cd /d D:\QLSX` → `node --check backend\routes\zalocanhan.js` + `node --check frontend\js\module.zalo.js` → copy 2 file đó + `backend\utils\kiem_zalo_ca_nhan.js` + `frontend\index.html` + `frontend\m.html` (`module.zalo.js` → **`?v=10.40`**) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5.
+
+| Thử | Mong đợi |
+|---|---|
+| Mở một nhóm Zalo có khách | Đầu cuộc chat có link *gắn khách*; cột phải khối 🏷️ có *gắn* |
+| Bấm *gắn khách* trong nhóm | Hộp "Gắn nhóm … với khách hàng" + dòng cảnh báo "đúng một khách"; nếu người của khách đã gắn ở chat 1-1 thì có nút gợi ý *✓thành viên nhóm* |
+| Gắn xong | Danh sách trái hiện 🏷️ tên khách dưới tên nhóm; cột phải mở *Gửi sang đơn đặt*; *Đơn chờ xuất* liệt kê đơn của khách (kể cả lên từ chat 1-1) |
+| *Gửi sang đơn đặt* → Gửi qua Zalo | Tin chốt vào **nhóm**, điện thoại của anh thấy trong nhóm |
+| *Kết thúc đơn đặt* → lưu phiếu → hộp soạn tích "Gửi kèm ảnh phiếu" → Gửi | Chữ rồi ảnh phiếu vào nhóm |
+| Nhóm nội bộ (không gắn) | Như cũ — chat được, không lên đơn |
+
+### 49.10 🆕 v10.41 — Đơn đặt LUÔN đồng bộ sang Zalo · giỏ gom theo từng hội thoại · ô tìm ghim đầu danh sách (Nguyen 30/11)
+
+Anh yêu cầu: *"khi đặt hàng hay xóa ở Đơn khách đặt hàng đều cập nhật sang Zalo bán hàng luôn. Luôn luôn đồng bộ đơn đặt. Khi hoàn thành đơn đặt sang PBH thì ở Zalo bán hàng không còn hiện ở Đơn chờ xuất của khách / Đơn đặt đang gom. Ô tìm kiếm hội thoại, khách chuyển sang ngay đầu list danh sách khách, ghim cố định."*
+
+**Vì sao trước đây lệch:** màn Zalo chỉ tải "Đơn chờ xuất" lúc mở hội thoại và sau chính thao tác của nó (gửi đơn, kết thúc đơn). Đơn đặt / xoá ở tab *Đơn khách đặt hàng*, phiếu BH lập từ tab *Phiếu bán hàng*, khách tự đặt trên web, hay một sale khác làm — màn Zalo không biết, cứ hiện số cũ cho tới khi đổi hội thoại. Thêm một lỗi thật tôi tìm ra khi rà: giỏ **"Đơn đặt đang gom" dùng chung một giỏ cho mọi hội thoại** — gom dòng cho khách A, bấm sang chat khách B thì dòng đó vẫn nằm đó, bấm *Gửi sang đơn đặt* là đơn của A ghi cho B. v10.41 sửa cả hai.
+
+**Cách làm — canh CSDL, không chen vào chỗ ghi:** `DonKhachDatHang` được ghi từ ít nhất BỐN file (`khohang.js` đặt/sửa/xác nhận/xoá, `banhang.js` lưu/sửa/xoá phiếu, `public.js` khách tự đặt, `dms.js` đi tuyến) — mười mấy chỗ, toàn đường ghi của bán hàng thật. Chen "báo đổi" vào từng chỗ là mười mấy cơ hội làm hỏng phiếu chỉ để có thông báo, quên một chỗ là lại "vẫn như cũ". Thay vào đó `utils/canhDonDat.js` cứ **5 giây** (chỉ khi có người đang mở phần mềm) lấy **dấu vết** của đúng tập đơn mà "Đơn chờ xuất" hiển thị (COUNT + SUM(DonID) + MAX + CHECKSUM_AGG trên trạng thái/mã hàng/màu/số lượng/khách — cùng WHERE với `GET /api/banhang/donchoxuat`); dấu vết đổi ⇒ đẩy SSE `don-dat-doi` cho mọi người online. Màn Zalo nghe sự kiện ⇒ tải lại *Đơn chờ xuất* + khả dụng từng màu (DangGiu đổi theo đơn), gộp nhiều sự kiện dồn dập thành một lần; đang gõ số lượng ở cột phải thì đợi, không xoá mất số đang nhập. Lưới an toàn: tab ẩn / máy ngủ xong hiện lại cũng tải lại một lần. Bộ canh khởi động từ `routes/zalocanhan.js` — **không sửa `server.js`**. Đánh đổi đã chọn: trễ tối đa 5 giây + một câu COUNT/CHECKSUM nhẹ mỗi 5 giây, đổi lấy việc không đụng bốn file bán hàng và bắt được cả đơn sửa tay bằng SQL. Nếu sau này cần tức thì (<1 s) thì chuyển sang gọi `bus.guiToi` ở từng chỗ ghi — sự kiện và phía trình duyệt giữ nguyên.
+
+Phiếu BH lập từ Zalo vẫn tải lại ngay như cũ (callback `sauKhiLuuPhieu`), không chờ 5 giây. *Đơn chờ xuất* lọc theo **khách đã gắn** nên đơn lên từ chat 1-1 hay từ nhóm của cùng khách đều hiện, hoàn thành ở đâu cũng biến mất ở mọi nơi.
+
+**Giỏ "Đơn đặt đang gom" theo từng hội thoại:** đổi chat là đổi giỏ; quay lại chat cũ thì giỏ cũ còn nguyên (chưa gửi). Gửi xong giỏ của hội thoại đó rỗng. Giỏ nằm trong trình duyệt, tải lại trang là mất — như trước.
+
+**Ô tìm:** chuyển từ thanh công cụ xuống **ngay đầu cột danh sách hội thoại**, đứng yên khi cuộn danh sách (cột là flex dọc, ô tìm `flex:none`, chỉ danh sách cuộn — không `position:sticky`). Đang tìm thì hội thoại khớp **tên / khách đã gắn** xếp lên đầu (bắt đầu bằng từ khoá trước, chứa từ khoá sau), khớp theo nội dung tin cuối xếp dưới; không tìm thì theo tin mới nhất như cũ. Trên điện thoại ô tìm nằm trong màn "Hội thoại".
+
+*Giả định của tôi về câu "khách chuyển sang ngay đầu list danh sách khách, ghim cố định":* ô tìm nằm ngay đầu danh sách và cố định — nếu anh muốn thêm nút **ghim** từng hội thoại lên đầu (như Zalo), nói tôi, làm thêm một cột `GhimLuc` ở `UserZaloThreads` (migration nhỏ).
+
+**Anh làm:** `cd /d D:\QLSX` → `node --check backend\utils\canhDonDat.js` · `node --check backend\routes\zalocanhan.js` · `node --check frontend\js\module.zalo.js` → copy **6 file**: `backend\utils\canhDonDat.js` (MỚI) · `backend\routes\zalocanhan.js` · `frontend\js\module.zalo.js` · `backend\utils\kiem_zalo_ca_nhan.js` · `frontend\index.html` · `frontend\m.html` (`module.zalo.js` → **`?v=10.41`**; nếu chưa copy v10.40 thì bản này đã gồm cả v10.40) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5.
+
+| Thử | Mong đợi |
+|---|---|
+| Mở Zalo bán hàng, gắn khách, để nguyên; ở tab *Đơn khách đặt hàng* (hoặc máy khác) đặt một đơn cho khách đó | Trong ≤ 5 giây *Đơn chờ xuất của khách* có đơn mới, khả dụng màu đó giảm |
+| Xoá / huỷ đơn đó ở tab *Đơn khách đặt hàng* | ≤ 5 giây biến mất khỏi *Đơn chờ xuất*, khả dụng trả lại |
+| Lập phiếu BH từ đơn ở tab *Phiếu bán hàng* | ≤ 5 giây *Đơn chờ xuất* không còn đơn đó |
+| *Kết thúc đơn đặt* ngay trong Zalo | Biến mất ngay (như cũ) |
+| Gom 2 dòng cho khách A → bấm sang chat khách B | *Đơn đặt đang gom* của B rỗng; quay lại A thấy 2 dòng |
+| Cuộn danh sách hội thoại | Ô tìm đứng yên ở đầu cột |
+| Gõ "hateco" | Hội thoại tên/khách bắt đầu bằng "hateco" lên đầu, sau đó hội thoại có chữ đó trong tên, cuối cùng hội thoại chỉ có chữ đó trong tin cuối |
+| `pm2 logs` sau restart | Không có dòng `[canh-don-dat]` (có là CSDL lỗi câu dấu vết — gửi tôi dòng đó) |
+
+### 49.11 🆕 v10.43 — Cuộc gọi hiện "sendBubbleMessage" · Công nợ hiện tại cạnh khách · Gửi file công nợ qua Zalo (Nguyen 1/12)
+
+**(1) Cuộc gọi đi/đến hiện chữ "sendBubbleMessage".** Zalo đẩy sự kiện cuộc gọi như một tin mà `content` mang **tên hành động** (`TAttachmentContent` của zca-js có `action`/`params`; có khi content là chuỗi đúng bằng tên đó). v10.36 lấy `c.title` ⇒ in ra tên hành động. Tôi đã tra `src/models/Message.ts` + `listen.ts` của zca-js (1/12): **không có tài liệu cấu trúc `params` của cuộc gọi** ⇒ v10.43 dò MỀM: nhận ra cuộc gọi (msgType có `call`, hoặc content/action/title = `sendBubbleMessage`), in **"📞 Cuộc gọi thoại"** / **"📹 Cuộc gọi video"** + thời lượng + trạng thái (nhỡ / từ chối / bận) *nếu* đoán được từ tên khoá trong `params`; không đoán được thì chỉ "📞 Cuộc gọi thoại". **Không ghi chiều đi/đến vào chữ** — ảnh anh gửi cho thấy cả hai chiều nằm cùng một bên, tức `isSelf` của tin cuộc gọi chưa chắc là "ai gọi". Tin cũ đã lưu chữ "sendBubbleMessage" được đổi lúc vẽ (không sửa CSDL). Bong bóng cuộc gọi xám, nét đứt, nghiêng.
+
+🔴 **Việc anh cần làm để tôi làm đúng lần sau:** máy chủ nay ghi **mẫu thô** của mọi tin cuộc gọi / tin kiểu chưa biết vào `D:\QLSX\backend\zalo_files\mau_tin_la.jsonl` (tối đa 5 mẫu mỗi loại, 200 dòng). Sau vài cuộc gọi (một đi, một đến, một nhỡ), mở file đó bằng Notepad, gửi tôi các dòng `"lyDo":"cuoc-goi"` — tôi sẽ đọc đúng trường để hiện chiều gọi, thời lượng, nhỡ hay không, và sửa bên bong bóng nếu Zalo đặt người gửi khác với người gọi. File chỉ có mã người dùng Zalo + nội dung sự kiện, không có cookie.
+
+**(2) Công nợ hiện tại cạnh khách hàng.** Đầu cuộc chat và khối 🏷️ Khách hàng ở cột phải hiện `💰 Công nợ hiện tại: X đ` (đỏ = khách nợ, xanh = khách trả dư), rê chuột thấy *bán + điều chỉnh − đã thu − hàng trả lại · số chứng từ · ngày chứng từ gần nhất*, ↻ tính lại. Số lấy qua `GET /api/zalocanhan/hoithoai/:tid/congno` → **`congno.js` `soChiTietKH()`** — đúng sổ của phân hệ Công nợ, khớp theo TÊN khách như mọi màn; **không chép công thức thành bản thứ tư** (bài học 640 triệu 19/11). Cache 2 phút theo hội thoại; tải lại khi mở hội thoại, gắn/đổi khách, lập phiếu BH từ Zalo. Quyền: như mọi route màn Zalo (KHOHANG + chức năng *Zalo bán hàng*) — sale thấy nợ của khách mình đang chat, **không cần quyền CONGNO** (giả định theo yêu cầu của anh; muốn khoá thì nói).
+
+**(3) Gửi file công nợ cho khách ngay trong chat** (anh: *"xuất file công nợ đến ngày, chọn chi tiết hay tổng hợp rồi gửi file luôn, không phải lưu ra"*): nút **📊 Gửi file công nợ** (cột phải) / link *📊 gửi file* (đầu chat) → hộp: **Tính đến ngày** (mặc định hôm nay) · **Tổng hợp** (một trang: tổng tiền hàng, điều chỉnh, đã thanh toán, hàng trả lại, **CÒN NỢ ĐẾN NGÀY** + bảng diễn biến theo tháng) hay **Chi tiết** (sổ chi tiết công nợ mẫu sổ kế toán — đúng sheet của nút "Xuất sổ" ở Công nợ — + từng dòng hàng của phiếu bán + từng phiếu thu, cả ba lọc tới ngày) · lời nhắn (tự soạn sẵn, sửa được) → **📨 Gửi cho khách qua Zalo**: máy chủ dựng Excel trong bộ nhớ (`congno.js` `fileCongNoKhach`) và gửi thẳng như một tệp (`guiTin`), không lưu `/uploads`, bản sao nằm ở `zalo_files\<userId>\` như mọi tệp đã gửi. Có thêm **⬇️ Tải về xem** nếu muốn xem trước. Nhóm thì file vào nhóm (mọi người tải được) — hộp nói rõ.
+
+**Anh làm:** `cd /d D:\QLSX` → `node --check backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `backend\routes\congno.js` · `frontend\js\module.zalo.js` → copy 4 file đó + `backend\utils\kiem_zalo_ca_nhan.js` + `frontend\index.html` + `frontend\m.html` (`module.zalo.js` → **`?v=10.43`**) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5. ⚠️ `congno.js` là file của phân hệ Công nợ đang chạy thật — chỉ **thêm** hàm và tham số tuỳ chọn, mọi nút cũ không đổi; `node --check` xong mới copy.
+
+| Thử | Mong đợi |
+|---|---|
+| Gọi Zalo cho khách / khách gọi lại | Bong bóng xám "📞 Cuộc gọi thoại" (có thể kèm thời lượng); không còn "sendBubbleMessage"; tin cũ cũng đổi |
+| `backend\zalo_files\mau_tin_la.jsonl` | Có dòng `"lyDo":"cuoc-goi"` sau cuộc gọi — gửi tôi |
+| Mở hội thoại đã gắn khách | Đầu chat + cột phải có "💰 Công nợ hiện tại: … đ" khớp số *Còn nợ* ở Công nợ › Công nợ khách hàng |
+| 📊 Gửi file công nợ → Tổng hợp → Gửi | Khách nhận file `cong_no_tong_hop_<ten>_den_<ngày>.xlsx`; toast báo còn nợ đến ngày + số chứng từ; file hiện trong chat |
+| Chi tiết, đến ngày 31/10 | 3 sheet, sổ chi tiết có "Dư cuối kỳ" = còn nợ đến 31/10; phiếu sau 31/10 không có trong file |
+| Chưa copy `congno.js` mới | Hộp báo 503 "copy lại backend\routes\congno.js" — không sập gì |
+
+### 49.12 🆕 v10.44 — Tên như trên điện thoại · tab Ưu tiên/Khác · link mở được · cuộc gọi đọc đúng · tệp gửi không hiện · nhóm không nhận ảnh · ↩️ Nhập lại hàng từ Zalo (Nguyen 1/12)
+
+**Cần `database\migration_v917.sql`** (4 cột mới ở `UserZaloThreads`: `TenZalo`, `LaBanBe`, `PhanLoai`, `NhanAnh` + dọn tin "chat.undo" lưu nhầm). Chưa chạy thì mọi thứ cũ vẫn chạy, chỉ các tính năng (1)(2)(6) báo "chưa chạy migration_v917" khi bấm.
+
+**(1) "Tên đang không đồng bộ với Zalo trên điện thoại."** Điện thoại hiện **biệt danh** (tên gợi nhớ) anh đặt cho từng người; QLNoiBo chỉ có **tên Zalo** của họ (`dName` của tin / `getUserInfo` / `getAllFriends`). zca-js có `api.getAliasList()` (đọc theo trang 100 người) ⇒ máy chủ nạp bản đồ *userId → biệt danh* vào RAM, **ghi đè `TenHienThi`** của hội thoại 1-1 bằng biệt danh, tên Zalo gốc giữ ở cột `TenZalo` (tìm được theo cả hai; bỏ biệt danh trên điện thoại thì trả về tên Zalo). Chạy: 12 giây sau khi nối, sau "Đồng bộ", sau đồng bộ điện thoại, và mỗi 6 giờ; hoặc bấm **🔄 Đồng bộ → 🏷️ Đồng bộ tên ngay**. Tên người gửi trong nhóm, danh bạ "Nhắn người mới", thông báo đẩy cũng theo biệt danh; khi biệt danh khác tên Zalo, danh sách hiện dòng nhỏ "Zalo: …". Tên **nhóm** vẫn là tên nhóm (như điện thoại).
+
+**(2) Tab Ưu tiên / Khác** (anh: *"phân loại như ở Zalo mobile"*, ảnh 15:14): hai tab ngay dưới ô tìm. **Ưu tiên** = nhóm + người trong danh bạ Zalo; **Khác** = người lạ (`LaBanBe` đồng bộ từ `getAllFriends`, theo lô 500 mã). Chưa biết (chưa đồng bộ / chưa chạy v917) thì xếp Ưu tiên — không giấu ai. Đầu cuộc chat có link *📤 chuyển sang Khác* / *📥 chuyển sang Ưu tiên* (`PhanLoai` tay — thắng máy). Đang gõ ô tìm thì tìm trong **cả hai** tab. Mỗi tab có bong bóng số hội thoại chưa đọc. Tab đang chọn nhớ ở trình duyệt.
+
+**(3) "Khách gửi link nhưng không mở được."** Hai dạng trong ảnh anh gửi: (a) URL gõ trong chữ (facebook.com/…) — nay **tự thành link** mở tab mới (`rel="noopener noreferrer"`, chỉ `http(s)://`, dấu câu cuối không ăn vào link); (b) **thẻ link** Zalo (Shopee…) — máy chủ đã lưu `href` ở `DinhKemUrl` nhưng màn chỉ vẽ tiêu đề; nay vẽ thành **thẻ bấm được** (ảnh xem trước chỉ khi ảnh nằm trên host Zalo — proxy từ chối host khác). Tin cũ vẽ y hệt, không sửa CSDL. ⚠️ Không dùng lookbehind trong regex — iPad/Safari cũ ném lỗi lúc parse là **sập cả file**.
+
+**(4) Cuộc gọi đọc đúng — nhờ `mau_tin_la.jsonl` anh gửi (10 mẫu).** Cấu trúc thật: `msgType "chat.recommended"`, `content.title "sendBubbleMessage"`, `action "recommened.calltime"` (có nói chuyện) | `"recommened.misscall"` (nhỡ) — Zalo viết sai chính tả, tôi so cả hai dạng; `params` là chuỗi JSON `{duration (GIÂY), isCaller (1 = tài khoản này gọi), reason, calltype (0 thoại / 1 video)}`. Chữ theo đúng Zalo điện thoại: **"📞 Cuộc gọi thoại đi · 1:27"**, **"📞 Cuộc gọi thoại đến · 0:14"**, **"📞 Cuộc gọi nhỡ (không trả lời)"**, **"📹 Cuộc gọi video nhỡ"**, gọi đi không thành: **"📞 Cuộc gọi thoại đi · không thành (bị từ chối)"**. 🔶 *Giả định từ 5 mẫu nhỡ, chưa có tài liệu Zalo:* `reason` 2 = không trả lời (thấy ở cuộc gọi đến anh không bắt), 3 = bị từ chối, 4 = người gọi huỷ (thấy ở cuộc gọi đi); `calltype 1` = video (1 mẫu). Mã lạ in "mã N" và vẫn ghi mẫu thô (`lyDo: cuoc-goi-ly-do-la`) — gặp thì gửi tôi. Chiều đi/đến lấy từ `isCaller`, không từ `isSelf`. Tin cuộc gọi cũ (trước v10.44) giữ chữ cũ.
+
+**(5) `chat.undo`** (3 mẫu "kieu-chua-biet" trong file anh gửi) là **thông báo thu hồi** của Zalo (`content.globalMsgId` = tin bị thu hồi), tới qua cả `message`/`old_messages`/đồng bộ chứ không chỉ sự kiện `undo` — từng bị lưu thành tin "[chat.undo]". Nay: đánh dấu `DaThuHoi` cho tin bị thu hồi (khớp `MsgID`, hoặc `CliMsgID` / `c<cliMsgId>` với tin đồng bộ), không lưu dòng mới; migration_v917 ẩn các dòng lưu nhầm; màn cũng không vẽ loại này.
+
+**(6) "Tải file lên không hiện lên."** Tôi không có F12 của anh nên vá **ba chỗ có thể gây ra**: (a) tin mình gửi qua API mà Zalo **vọng lại trước** (selfListen) ⇒ `luuTin` thấy trùng, trước đây trả `null` ⇒ màn không có gì để vẽ — nay trả đúng dòng đã có, và link **nội bộ** (`/api/zalocanhan/file/…`, không hết hạn) luôn thắng link CDN bất kể bên nào tới trước; (b) **chữ + tệp không phải ảnh** (chính là file công nợ v10.43!) zca-js gửi thành **hai tin Zalo** ⇒ trước đây lưu một dòng mang msgId của tin chữ, tin tệp vọng lại không khớp ⇒ hiện lệch/thiếu — nay lưu hai dòng đúng hai msgId; (c) màn: mọi đường gửi tệp (📎, ảnh phiếu BH, ảnh phiếu nhập lại) đi qua một hàm `guiTepLenHoiThoai` — thay/chèn tin trả về, **không có tin thì tải lại 40 tin cuối**, lỗi nói rõ "Không gửi được tệp: …", tệp sai loại chặn ngay ở trình duyệt. **Nếu sau bản này vẫn không hiện:** F12 → Network → bấm dòng `tep` → gửi tôi tab Response (và `pm2 logs` dòng `[zalo-ca-nhan]`).
+
+**(7) Nhóm "không nhận ảnh"** (anh: *"mặc định là nhận ảnh, có lựa chọn không nhận ảnh"*): đầu cuộc chat của **nhóm** có *🖼️ nhận ảnh* / *🚫 không nhận ảnh* (hỏi lại khi tắt). Tắt ⇒ ảnh/video nhóm đó **không tải về máy chủ** (đỡ đầy đĩa với nhóm hay rải ảnh), khung chat chỉ hiện dòng "🖼️ Ảnh (nhóm tắt nhận ảnh — bấm để xem)" mở link Zalo (có hạn), không tải qua proxy cho tới khi bấm; tệp PDF/Excel vẫn nhận bình thường; ảnh đã tải trước khi tắt vẫn hiện. Theo từng sale (cột ở `UserZaloThreads` của người đó). Bật lại bất cứ lúc nào (ảnh trong lúc tắt không tải lại).
+
+**(8) ↩️ Nhập lại hàng (khách trả) → gửi ảnh phiếu** (anh: *"gọi nguyên luồng phiếu nhập lại, khi xong gửi ảnh cho khách"*): nút ở khối 🏷️ Khách hàng (cột phải, khi đã gắn khách). Bấm ⇒ mở **đúng form** của Thẻ kho › Nhập lại (`module.nhaplai.js openForm`) với **khách chọn sẵn + phiếu xuất của khách đã nạp**; lưu ⇒ backend `nhaplai.js` ghi tồn + trừ công nợ như mọi khi ⇒ màn Zalo đọc lại phiếu, dựng ảnh từ **đúng HTML bản in** (`htmlPhieuNhapLaiDayDu` — bản in và ảnh dùng chung một thân) và gửi vào hội thoại kèm chữ "Phiếu nhập lại hàng (khách trả) số NL… — trừ công nợ … đ", rồi tính lại 💰 công nợ. Không có HTML phiếu thứ hai trong `module.zalo.js`. **Quyền:** cần quyền *Thêm* ở chức năng **Nhập lại** (KHOHANG/nhaplai) — thiếu thì nút vẫn hiện nhưng khoá và nói lý do (backend `/api/nhaplai` vẫn kiểm). Khách chưa có phiếu bán nào ⇒ form báo rõ, không đóng im. Chuyển hội thoại trong lúc lập phiếu ⇒ phiếu vẫn lưu, ảnh KHÔNG gửi (toast nói rõ, gửi tay sau).
+
+**Anh làm:** `sqlcmd … -i database\migration_v917.sql` (hoặc SSMS; chạy lại an toàn) → `cd /d D:\QLSX` → `node --check backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `frontend\js\module.zalo.js` · `frontend\js\module.nhaplai.js` → copy 4 file đó + `backend\utils\kiem_zalo_ca_nhan.js` + `frontend\index.html` + `frontend\m.html` (`module.zalo.js` và `module.nhaplai.js` → **`?v=10.44`**, cả hai file HTML) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5. Tên theo điện thoại tự đồng bộ ~12 giây sau khi Zalo nối lại (hoặc bấm Đồng bộ tên ngay).
+
+| Thử | Mong đợi |
+|---|---|
+| Nối Zalo, đợi 15 giây | Danh sách hội thoại hiện đúng tên như điện thoại; người có biệt danh khác tên Zalo có dòng nhỏ "Zalo: …"; tìm theo tên Zalo cũ vẫn ra |
+| Tab Khác | Chỉ người lạ (không trong danh bạ); nhóm luôn ở Ưu tiên; chuyển tay ở đầu chat thì sang tab kia ngay |
+| Khách gửi link Facebook / thẻ Shopee | Bấm mở tab mới đúng trang |
+| Gọi đi 14 giây / khách gọi đến / nhỡ | "📞 Cuộc gọi thoại đi · 0:14" / "… đến · m:ss" / "📞 Cuộc gọi nhỡ (không trả lời)" |
+| Khách thu hồi một tin | Tin đó đổi thành "Tin nhắn đã được thu hồi"; KHÔNG có bong bóng "[chat.undo]" |
+| 📎 gửi xlsx / 📊 gửi file công nợ kèm lời nhắn | Hiện lời nhắn + tệp (hai bong bóng), không mất, không nhân đôi |
+| Nhóm: 🚫 không nhận ảnh → thành viên gửi ảnh | Dòng "🖼️ Ảnh (nhóm tắt nhận ảnh — bấm để xem)", `zalo_files\<uid>\` không có file mới |
+| ↩️ Nhập lại hàng → lưu | Toast "Đã lưu phiếu NL…", ảnh phiếu nhập lại xuất hiện trong chat, 💰 công nợ giảm đúng số |
+| Chưa chạy v917, bấm 🚫 / chuyển tab | Toast "Chưa chạy database\migration_v917.sql" — không sập |
+
+🔶 **Chưa làm / biết trước (giả định của tôi):** tên **nhóm** không có biệt danh (Zalo không có); `getAliasList` có từ zca-js nào tôi chưa tra được phiên bản chính xác — thư viện cũ không có hàm thì bỏ qua (tên như cũ), **không lỗi**; "Khác" của Zalo còn gồm cả tin từ người lạ mà anh đã *trả lời* (Zalo vẫn để Khác cho tới khi kết bạn) — ở đây cũng vậy; quy tắc "không nhận ảnh" chỉ chặn ảnh/video, không chặn sticker/tệp.
+
+### 49.13 🆕 v10.45 — ĐỒNG BỘ TRẠNG THÁI NGUYÊN BẢN TỪ ZALO ĐIỆN THOẠI (Nguyen 1/12)
+
+Anh: *"Nên đồng bộ các trạng thái nguyên bản từ Zalo mobile như tắt thông báo, tên, phân loại ưu tiên hay khác. Khi Zalo mobile như nào đồng bộ sang như thế."*
+
+**Cần `database\migration_v919.sql`** (6 cột ở `UserZaloThreads`). Tôi tra `zca-js/src/apis.ts` (1/12) — **bốn trạng thái này Zalo CHO ĐỌC thật**, không phải đoán:
+
+| Trạng thái trên điện thoại | Hàm zca-js | QLNoiBo làm gì |
+|---|---|---|
+| **Tên gợi nhớ (biệt danh)** | `getAliasList` | đã làm ở v10.44 (§49.12) |
+| **🔕 Tắt thông báo** (cả "tắt vĩnh viễn" lẫn "tắt tới giờ X") | `getMute` | biểu tượng 🔕 cạnh tên + **QLNoiBo cũng không báo**: không thông báo Windows, không Web Push. Tin vẫn về, vẫn cộng số chưa đọc (xám) |
+| **📌 Ghim hội thoại** | `getPinConversations` | ghim lên **đầu danh sách** (máy chủ `ORDER BY DaGhim DESC`) |
+| **Phân loại (nhãn)** — Khách hàng / Gia đình / Trả lời sau… | `getLabels` | chip màu + emoji **đúng màu Zalo** dưới tên, ở cả danh sách lẫn đầu cuộc chat |
+| **🗄️ Lưu trữ** | `getArchivedChatList` | ẩn khỏi danh sách như Zalo; cuối danh sách có link *"🗄️ Hiện N hội thoại đã lưu trữ"* |
+
+🔴 **MỘT CHIỀU — Zalo điện thoại → QLNoiBo.** Thư viện *có* `setMute` / `setPinnedConversations` / `updateLabels` nhưng tôi **cố ý không dùng**: mỗi lệnh ghi lên tài khoản Zalo cá nhân là thêm rủi ro bị khoá, trong khi đổi trên điện thoại vừa nhanh vừa an toàn. Anh đổi trên điện thoại ⇒ QLNoiBo chép sang (tự động: 20 giây sau khi nối, mỗi 6 giờ, và khi bấm **🔄 Đồng bộ → 🏷️ Đồng bộ tên + trạng thái ngay**).
+
+**Về "Ưu tiên / Khác":** Zalo **không công bố** cách nó chia hai tab đó qua API nào (tôi đã rà hết 160 hàm của zca-js). Nên tab Ưu tiên/Khác vẫn theo luật v10.44 — nhóm + người trong danh bạ = Ưu tiên, người lạ = Khác, chuyển tay thì nhớ — chứ **không phải** chép từ điện thoại. Nếu anh thấy một hội thoại nằm khác với điện thoại thì bấm *📤 chuyển sang Khác* / *📥 chuyển sang Ưu tiên*, QLNoiBo nhớ theo người đó.
+
+**Chắc chắn / chưa chắc:** `getMute` **không có tài liệu đơn vị thời gian** (giây hay mili-giây) ⇒ tôi **không đoán**: so hạn bằng chính `currentTime`/`systemTime` mà Zalo trả trong cùng bản ghi, rồi mới quy ra mili-giây để lưu — sai đơn vị cũng không tính nhầm "còn tắt hay hết hạn". `getArchivedChatList` thì chính zca-js ghi *"items: unknown[] — @TODO check type"* ⇒ tôi chỉ nhận dạng đã biết (chuỗi id / `id` / `threadId` / `conversationId`); gặp dạng lạ thì **bỏ qua + ghi mẫu** vào `zalo_files\mau_tin_la.jsonl` (`"lyDo":"luu-tru-dang-la"`) — gặp thì gửi tôi. Thư viện cũ thiếu hàm nào thì **ba mục kia vẫn đồng bộ**, mục thiếu giữ nguyên giá trị cũ và nói ra ở toast.
+
+**Anh làm:** chạy `database\migration_v919.sql` (**-d QLNoiBo**) → `node --check backend\utils\zaloCaNhan.js` · `backend\routes\zalocanhan.js` · `frontend\js\module.zalo.js` → copy 3 file đó + `backend\utils\kiem_zalo_ca_nhan.js` + `frontend\index.html` + `frontend\m.html` (`module.zalo.js` → **`?v=10.45`**, cả hai HTML) → `node backend\utils\kiem_zalo_ca_nhan.js` → `pm2 restart all` → Ctrl+F5. Làm **cùng đợt với v917/v10.44** cũng được (cùng bộ file).
+
+| Thử | Mong đợi |
+|---|---|
+| Trên điện thoại: tắt thông báo một nhóm → đợi 6 giờ hoặc bấm Đồng bộ | Nhóm đó có 🔕; có tin mới thì **không** bật thông báo Windows, số chưa đọc vẫn tăng (màu xám) |
+| Ghim 2 hội thoại trên điện thoại | Hai hội thoại đó lên **đầu** danh sách, có 📌 |
+| Phân loại "Khách hàng" cho vài người | Chip màu đúng màu Zalo hiện dưới tên |
+| Lưu trữ một hội thoại | Biến khỏi danh sách; cuối danh sách có "🗄️ Hiện 1 hội thoại đã lưu trữ" |
+| Bỏ tắt thông báo trên điện thoại → Đồng bộ | 🔕 mất, thông báo chạy lại |
+| zca-js cũ (thiếu getLabels) | Toast nói rõ "Phần chưa lấy được: phân loại: …", ba mục kia vẫn đồng bộ |
+| Chưa chạy v919 | Toast "trạng thái: chưa chạy migration_v919"; mọi thứ khác như cũ |
+| Đang mở màn Zalo, máy chủ tự đồng bộ (20 giây sau khi nối) | Danh sách **tự** đổi theo (ghim/🔕/nhãn) — không phải F5 |
+
+---
+
+## 50. 🆕 v10.42 — QUỸ PHÉP NĂM · ĐƠN XIN NGHỈ TỰ PHỤC VỤ CÓ DUYỆT · PHÉP CÓ LƯƠNG (Nguyen 30/11/2026)
+
+Anh yêu cầu: *"Sửa nghỉ phép được hưởng nguyên lương cơ bản nếu vẫn còn phép năm. Khi làm đơn nghỉ phép check số phép năm còn được nghỉ. Viết chức năng tính nghỉ phép từng người. Mỗi năm tính lại phép không cộng dồn năm nay sang năm khác. Tính tự động & Cronjob … 1 ngày/tháng làm việc, tự động cộng dồn vào đầu mỗi tháng và tự khởi tạo quỹ phép đầu năm mới. Nhập tay & Điều chỉnh … Tích hợp Đơn xin nghỉ & Bảng lương."* Phiếu hỏi 30/11 anh chốt: mốc = **hết thử việc + 1** · vào giữa tháng ⇒ **tính từ tháng sau** · số dư ban đầu **HR nhập "còn X đến hết tháng T"** · duyệt = **HR hoặc quản lý trực tiếp** · vượt quỹ **cho gửi, ngày vượt không lương** · thâm niên **máy tự cộng đầu năm**.
+
+### 50.1 Luật (một chỗ: `backend/utils/phepNam.js`)
+
+| Việc | Luật |
+|---|---|
+| Mốc bắt đầu tính phép | `NgayHetThuViec` (hợp đồng, sớm nhất) + 1 → không có: hợp đồng loại *Thử việc* có Đến ngày + 1 → không có: `NhanVien.NgayVao` → không có gì: **không tính**, màn hình ⚠️ "khai Ngày vào" |
+| Tích luỹ | **1 ngày / tháng làm việc**, cộng **đầu tháng**. Tháng m được tính khi mốc ≤ ngày 1 tháng m (vào 16/3 ⇒ tháng 4 mới có; chính thức đúng 1/3 ⇒ tháng 3 có) và còn làm việc ngày 1 tháng m |
+| Thâm niên | Đủ mỗi **5 năm** làm việc (từ Ngày vào, kể cả thử việc) tính đến **1/1** ⇒ +1 ngày, cộng đầu năm (BLLĐ 2019 Đ.114). Vào 2/1/2021 ⇒ 1/1/2026 chưa tròn 5 ⇒ 2027 mới có |
+| Năm mới | Tính lại từ đầu — **không cộng dồn** phép chưa nghỉ sang năm sau |
+| Đầu kỳ (khi mới áp dụng) | HR nhập "còn **X** ngày đến hết tháng **T**" ⇒ máy chỉ cộng tháng từ T+1, chỉ trừ phép đã nghỉ từ T+1, **không cộng thâm niên năm đó** (coi như đã trong X). Mỗi người mỗi năm **một** dòng, nhập lại = ghi đè |
+| Thưởng / điều chỉnh | HR cộng phép thưởng (+) hoặc điều chỉnh (±) có lý do; tính vào năm ghi trên dòng, kể từ tháng ghi |
+| Đã dùng | Số ngày mã **P** trong `ChamCongNgay` — nguồn bảng lương đang đọc (giấy HR, đơn đã duyệt, sửa tay chấm công đều vào đây; cùng cách đếm `soNgayNghiCuaDong`: giấy nửa ngày 0,5) |
+| Vượt quỹ | Ngày P vượt tự thành **không lương** trên bảng lương; **thứ tự tháng** (tháng trước dùng trước) |
+| Bảng lương | Phép **trong quỹ** = lương CB ngày (kiểu Tháng: lương CB ÷ công chuẩn; kiểu Ngày: đơn giá ngày) × số ngày, **cộng vào "Lương theo ngày công"**. Lương cố định tháng: không cộng thêm. Chuyên cần / xăng / ăn ca / tỷ lệ công **không đổi** — phép vẫn là ngày nghỉ (luật v9.72–v9.79) |
+
+**Không có bảng lưu "số phép còn lại".** Mọi con số là hàm của (mốc, năm, tháng, bảng điều chỉnh, chấm công) ⇒ sửa ngày vào / ngày hết thử việc / giấy nghỉ là số đúng lại ngay, không có số chết. "Cron đầu tháng" anh yêu cầu vì vậy **không phải nơi sinh số**: lịch 00:15 ngày 1 hằng tháng (node-cron, giờ VN, khởi động từ `routes/payroll.js` — không sửa `server.js`) chỉ ghi log *"cộng phép tháng m cho N người"* và gửi thông báo trong phần mềm cho từng nhân viên có tài khoản ("Tháng m bạn được cộng 1 ngày phép — còn X"; tháng 1 nói thêm thâm niên và nhắc phép năm cũ không chuyển). pm2 restart giữa chừng, máy tắt ngày 1 — quỹ vẫn đúng.
+
+*Cách khác tôi đã cân nhắc và bỏ:* (a) bảng sổ cái cộng dồn từng tháng bằng cron — số lệch khi sửa ngày vào/hết thử việc lùi ngày, cron lỡ chạy là thiếu phép, phải viết thêm "tính lại sổ"; (b) trừ phép ngay lúc duyệt đơn vào một cột `PhepConLai` — sinh con số thứ hai lệch với chấm công (bài học v10.02: nguồn số là `ChamCongNgay`), sửa tay chấm công là lệch mà không ai biết.
+
+### 50.2 Đơn xin nghỉ tự phục vụ (MYPAY › **Nghỉ phép của tôi**, tab mới, tick sẵn)
+
+- Nhân viên thấy quỹ năm (được hưởng / đã nghỉ / còn / vượt, từng tháng, cách tính), gửi đơn **P** hoặc **KL** (TS/TN do HR lập), từ hôm nay trở đi, nửa ngày được; màn hình báo trước *"xin 3 ngày, quỹ còn 2 — 1 ngày vượt sẽ KHÔNG lương"* nhưng **vẫn gửi được**; rút đơn khi còn *Chờ duyệt*. Trùng khoảng với giấy đang chờ/đã duyệt thì chặn.
+- Đơn gửi = `PhieuNghi` trạng thái **Chờ duyệt**, `NguonTao = NV` — **chưa vào chấm công**. `apDungPhieuNghiThang` chỉ áp phiếu **Đã duyệt** (giấy HR tạo như cũ = Đã duyệt ngay; mọi giấy cũ nhận mặc định này nên không đổi nghĩa).
+- **Ai duyệt:** (1) HR = quyền **sửa** phân hệ Tính lương + chức năng *Giấy nghỉ phép* không bị tắt — thấy mọi đơn (ở tab *Giấy nghỉ phép* khối "đơn chờ duyệt", và ở MYPAY); (2) **quản lý trực tiếp** = người có tài khoản gắn hồ sơ nhân viên được khai ở **Nhân sự › Hồ sơ › Quản lý trực tiếp (duyệt đơn nghỉ)** (cột `NhanVien.QuanLyID` mới) — thấy đơn của người dưới quyền ở MYPAY. Máy chủ kiểm cả hai ở `quyenDuyetDon`.
+- Duyệt ⇒ kiểm quỹ lúc duyệt (số có thể đã đổi), ghi vào chấm công (`apVaDanhDauPhieuNghi` — máy thắng giấy như cũ, bảng lương tự tính lại), báo nhân viên (thông báo trong phần mềm + Web Push) kèm *"vượt quỹ x ngày — phần vượt không lương"* nếu có. Từ chối bắt buộc lý do, nhân viên thấy lý do. Gửi đơn thì quản lý trực tiếp được báo.
+- Đường **route** mới (`routes/payroll.js`, literal trước `:param`): `GET/POST /chamcong/phepnam[/cuatoi|/:nhanVienId|/dieuchinh]`, `GET/POST /chamcong/phieunghi/cuatoi`, `DELETE /chamcong/phieunghi/cuatoi/:id`, `GET /chamcong/phieunghi/choduyet`, `POST /chamcong/phieunghi/:id/duyet|tuchoi`.
+
+### 50.3 Màn HR
+
+- **Tính lương › Ngày nghỉ theo năm**: thêm 3 cột **Được hưởng / Còn lại / Vượt** (+ tổng), ⚠️ ai chưa có mốc; bấm số *Được hưởng* ⇒ hộp quỹ phép: từng khoản cấu thành, phép từng tháng (tháng trước mốc đầu kỳ xám), danh sách dòng đã nhập, form **Số dư đầu kỳ / Phép thưởng / Điều chỉnh** (quyền sửa). Ghi xong bảng lương tháng này được đánh dấu tính lại.
+- **Tính lương › Giấy nghỉ phép**: khối vàng "đơn nhân viên gửi đang chờ duyệt" (mọi tháng) với Duyệt / Từ chối; cột **Trạng thái** (HR tạo / NV gửi, người duyệt, lý do từ chối). Lưu giấy P báo luôn quỹ còn / vượt.
+- **Bảng lương**: cột Phép ghi *"3 (CL 2)"* + rê chuột thấy tiền; phiếu lương tách *Ngày phép có lương (trong quỹ năm)* / *Ngày phép không lương (vượt quỹ)* và dòng *trong đó: lương ngày phép có lương*; bản in cột Phép ghi "(CL x)". Excel 29 cột **không đổi** (tiền phép đã nằm trong cột Lương). Cột `BangLuongChiTiet.SoPhepCoLuong / LuongPhep` là ảnh chụp; bảng tính trước v916 in như cũ.
+
+### 50.4 Quyền
+
+| Ai | Cần |
+|---|---|
+| Nhân viên xem quỹ, gửi/rút đơn | tài khoản **gắn hồ sơ nhân viên** (MYPAY tự mở; chức năng *Nghỉ phép của tôi* tick sẵn, nằm trong danh sách trắng `loadUserContext.js`) |
+| Quản lý trực tiếp duyệt | như trên + được khai là *Quản lý trực tiếp* trên hồ sơ của nhân viên đó |
+| HR duyệt, tạo giấy, nhập đầu kỳ / thưởng | Tính lương **sửa** + chức năng *Giấy nghỉ phép* / *Ngày nghỉ theo năm* |
+
+### 50.5 Anh làm
+
+1. `database\migration_v916.sql` (tạo `PhepNamDieuChinh`; `PhieuNghi` + TrangThai/NguoiDuyetID/DuyetLuc/LyDoTuChoi/NguonTao; `NhanVien.QuanLyID`; `BangLuongChiTiet.SoPhepCoLuong/LuongPhep`; ChucNang `MYPAY/nghiphepcuatoi`). Không sửa dữ liệu cũ. Cuối file có câu liệt kê **người chưa có mốc** — HR khai Ngày vào cho họ.
+2. `cd /d D:\QLSX` → `node --check` 10 file: `backend\utils\phepNam.js` · `backend\utils\nghiPhep.js` · `backend\utils\luongCongNhat.js` · `backend\utils\loadUserContext.js` · `backend\routes\payroll.js` · `backend\routes\hrm.js` · `frontend\js\module.payroll.js` · `frontend\js\module.mypay.js` · `frontend\js\module.hrm.js` · `backend\utils\kiem_phep_nam.js`.
+   ⚠️ **`backend\routes\hrm.js` bản trên C: có MỘT byte NUL** (ripgrep báo "binary file", có từ TRƯỚC khi sửa hôm nay — không phải do lần sửa này). V8 chấp nhận NUL trong chuỗi/comment, ngoài đó là lỗi cú pháp. Nếu `node --check` đỏ: tìm và xoá bằng PowerShell  `$b=[IO.File]::ReadAllBytes('backend\routes\hrm.js'); $i=[Array]::IndexOf($b,[byte]0); $i; [Text.Encoding]::UTF8.GetString($b[([Math]::Max(0,$i-120))..($i+40)])`  (in vị trí + ngữ cảnh) rồi  `[IO.File]::WriteAllBytes('backend\routes\hrm.js',[byte[]]($b|?{$_ -ne 0}))`. `kiem_phep_nam.js` cũng in ⚠️ số byte NUL của từng file (chỉ báo, không tính sai).
+3. Copy 10 file trên + `frontend\index.html` + `frontend\m.html` (`module.payroll.js` / `module.mypay.js` / `module.hrm.js` → **`?v=10.42`**) + `database\tao_file_cai_dat.js` (thêm v910–v916 vào danh sách gộp).
+4. `node backend\utils\kiem_phep_nam.js` → `pm2 restart all` (mọi người đăng nhập lại để thấy tab MYPAY mới) → Ctrl+F5.
+5. HR: **Nhân sự › Hồ sơ** khai *Quản lý trực tiếp* cho từng người (hoặc để trống = chỉ HR duyệt); **Tính lương › Ngày nghỉ theo năm › bấm số Được hưởng** nhập *số dư đầu kỳ* "còn X đến hết tháng 11" cho người đang có phép tồn theo sổ cũ (năm 2026). Không nhập = máy tính thuần từ mốc (người cũ sẽ ra 11 ngày cho 2026 tới tháng 11 trừ P đã nghỉ cả năm).
+
+| Thử | Mong đợi |
+|---|---|
+| Ngày nghỉ theo năm 2026 | Người chính thức 16/3/2026, tới tháng 11: Được hưởng **8** (T4…T11); người vào 1/1/2021 có thêm thâm niên +1 |
+| Nhập đầu kỳ "còn 5 đến hết tháng 10" | Được hưởng = 5 + 1 (T11); Đã dùng chỉ đếm P tháng 11 |
+| Tài khoản nhân viên → MYPAY › Nghỉ phép của tôi → gửi đơn P 3 ngày khi còn 2 | Gửi được, báo "1 ngày vượt sẽ không lương"; đơn *Chờ duyệt*; chưa thấy P trong chấm công |
+| Quản lý trực tiếp (đã khai) đăng nhập → MYPAY › Nghỉ phép của tôi | Thấy khối "Đơn chờ tôi duyệt" → Duyệt → nhân viên nhận thông báo; chấm công có P; bảng lương tháng đó tự tính lại |
+| Bảng lương tháng có 3 P, quỹ còn 2 trước tháng | Cột Phép "3 (CL 2)"; Lương = lương CB/26 × (công + 2); phiếu lương 2 có lương / 1 không lương |
+| Chưa chạy v916 | Bảng lương cảnh báo "CHƯA chạy migration_v916 — phép không lương như cũ"; MYPAY báo chưa gửi đơn được; không có gì sập |
+
+### 50.6 Giả định của tôi (anh bác nếu sai)
+
+- Tháng nghỉ việc: tính nếu còn làm ngày 1 tháng đó (đối xứng với luật "vào giữa tháng tính tháng sau"). Phép chưa nghỉ khi thôi việc **không** thanh toán tiền ở đây (ngoài phạm vi).
+- Thâm niên tính từ `NgayVao` (kể cả thử việc) — luật tính "thời gian làm việc cho một NSDLĐ".
+- Người vào giữa tháng nhưng thử việc 2 tháng: mốc = ngày hết thử việc + 1; tháng chứa mốc có tính nếu mốc đúng ngày 1.
+- Đơn tự gửi chỉ cho ngày **từ hôm nay**; ngày đã qua HR tạo giấy (giữ kỷ luật chấm công như v9.55).
+
+**Chưa làm:** thanh toán phép tồn khi nghỉ việc · phép theo hợp đồng dưới 12 tháng (prorate ngoài luật tháng) · lịch tự động "cảnh báo sắp hết năm còn X ngày".
+
+---
+
+## 51. 🆕 v10.44 — ẢNH THEO MÀU CỦA LỆNH · MÃ/TÊN SẢN PHẨM ĐẶT Ở ĐƠN GIÁ CÔNG ĐOẠN MAY · NHẬP KHO / THẺ KHO TỰ NHẢY THEO LỆNH (Nguyen 1/12/2026)
+
+Anh yêu cầu (ba câu, 1/12): *"Ghi sản lượng theo lệnh: trường cập nhật ảnh thêm dấu +, thêm màu và tải ảnh theo từng màu lên, thêm được nhiều màu, tự tính số màu tải lên"* · *"Đơn giá công đoạn may thêm trường mã sản phẩm và tên sản phẩm — để áp dụng khi tạo thẻ kho lấy tên và mã SP ở đây luôn"* · *"Phiếu nhập kho hàng hóa khi gắn với lệnh sẽ tự nhảy tên SP, mã SP và ảnh sang theo màu, không phải tìm ảnh tải lên nữa; nếu thẻ kho chưa có mã vẫn tạo mã mới như luồng cũ."* Ba điều anh chốt khi tôi hỏi: **bảng mới `DonHangAnhMau`** (không chèn dòng vải rỗng vào `DonHangChiTietVai`); hai ô ở Đơn giá công đoạn may là **Tên sản phẩm trên tem** (`TenSanPhamTem`, lúc ra lệnh chưa đặt vì còn in/thêu) + **Mã sản phẩm** (`MaSanPham`) — **ghi ngược vào lệnh**, mã hàng thẻ kho = mã sản phẩm; nhập kho **SL để trống**, chỉ nhảy tên/mã/ảnh.
+
+**Cần `database\migration_v918.sql`** (bảng `DonHangAnhMau(DonHangID, MauSacID, LinkAnh, ThuTu)`, UNIQUE theo lệnh+màu, xoá lệnh thì xoá theo). Chưa chạy: mọi màn vẫn chạy, chỉ phần "ảnh theo màu" báo "chưa chạy migration_v918"; nhập kho/thẻ kho vẫn lấy được ảnh ở dòng vải cũ.
+
+### 51.1 Một công thức ảnh màu của lệnh — `backend/utils/anhMauLenh.js`
+Màu + ảnh của một lệnh = **HỢP hai nguồn**: `DonHangAnhMau` (ảnh sản phẩm theo màu, ghi từ màn Ghi sản lượng — ƯU TIÊN) ∪ `DonHangChiTietVai.AnhMau` của dòng vải **Chính** (ảnh ở form Ra lệnh SX, v5.2 — dự phòng). Màu có ở dòng vải mà chưa có ảnh vẫn liệt kê (để tải). Ba chỗ dùng: Ghi sản lượng (`GET/PUT /api/qlsx/donhang/:id/anhmau`), phiếu nhập kho (`GET /api/nhapkho/donhang/:id/goiy`), form thẻ kho (`GET /api/khohang/donhang/:id/goiy`, đã có từ v5.0 — nay màu kèm ảnh). Cột "Ảnh" của bảng sản lượng / lương CTV (`utils/anhLenhSX.js`) thêm bậc giữa: ảnh đại diện thẻ kho → **ảnh màu đầu tiên của lệnh** → ảnh lệnh.
+
+### 51.2 Ghi sản lượng theo lệnh — khối "🖼️ Ảnh sản phẩm theo màu của lệnh"
+Hiện khi đã chọn lệnh (ẩn khi tích "Làm lại mã cũ"). Mỗi màu một dòng: tên màu · ảnh nhỏ · ô chọn ảnh · ✕. **＋ Thêm màu** = dòng gõ tên màu (gợi ý từ danh mục, gõ tên mới thì máy chủ tạo màu, mã màu = chính tên — như phiếu nhập kho). Ảnh **tải lên ngay khi chọn** (nén 1600px như mọi ảnh), **bấm Lưu mới ghi vào lệnh** — ghi ảnh TRƯỚC, rồi mới ghi dòng sản lượng (ảnh là của lệnh, không phải của dòng sản lượng; lỗi ảnh thì dừng, chưa ghi sản lượng). Dòng chữ "— N màu có ảnh / M màu" = *"tự tính số màu tải lên"*. ✕ ở màu của dòng vải = bỏ ảnh (màu vẫn là màu của lệnh); ✕ ở màu thêm tay = bỏ dòng. Đổi lệnh khi đang sửa dở thì hỏi; huỷ thì quay lại lệnh cũ (không bao giờ ghi ảnh lệnh A vào lệnh B — có lưới chặn lần cuối lúc Lưu). Form "Sản lượng của tôi" ở MYPAY (thợ) **không** có khối này (giả định: ảnh là việc của người ghi sản lượng ở QLSX).
+
+### 51.3 Đơn giá công đoạn may **và Đơn giá giao gia công** — BA ô mới ở đầu hộp
+*(v10.44b: "thêm trường tên VAT, đồng bộ trường với danh mục hàng hóa" · v10.44c: "viết thêm sang đơn giá gia công vì lệnh sản xuất đi cả 2 bên")*
+
+🔴 **Khai ở hộp nào cũng được, cùng một chỗ lưu.** Lệnh may nội bộ thì khai ở **Đơn giá công đoạn may**, lệnh thuê ngoài thì khai ở **Đơn giá giao gia công** — cả hai ghi vào **cùng ba cột của lệnh**, mở hộp kia là thấy ngay. Backend dùng **một hàm** `ghiMaTenSPVaoLenh()` cho cả hai route (một nghiệp vụ = một luồng), frontend dùng **một khối ô** `oMaTenSPHtml()` — sửa luật sau này chỉ sửa một chỗ, hai hộp không bao giờ lệch nhau.
+
+Đúng **ba ô đầu của Danh mục › Hàng hóa (mã hàng)**, nhãn lấy y nguyên của danh mục để hai nơi không lệch chữ:
+
+| Ô ở Đơn giá công đoạn may | Lưu vào lệnh | Sang thẻ kho thành |
+|---|---|---|
+| **Mã hàng** (mã sản phẩm — tự viết hoa) | `DonHangSanXuat.MaSanPham` | `TheKhoHangHoa.MaHang` |
+| **Tên hàng (nội bộ)** = tên sản phẩm trên tem | `TenSanPhamTem` | `TenHang` (trống = tên lệnh) |
+| **Tên viết hóa đơn** (VAT — trống = lấy Tên hàng) | `TenHoaDonSP` *(cột mới, migration_v918)* | `TenHoaDon` (luật v7.46) |
+
+Bấm 💾 Lưu là ghi ngược vào lệnh — Danh sách lệnh, bản in, tem đều thấy ngay. Chỉ ghi ô nào hộp có gửi (bản JS cũ trong cache không gửi thì không đụng); gửi rỗng = xoá. **Mã trùng với lệnh khác KHÔNG chặn** (sản xuất lại cùng mã là chuyện thật — tồn cộng vào cùng thẻ kho là đúng), chỉ nhắc đỏ "mã này cũng là mã của lệnh X". Chưa chạy migration_v918 thì ô **Tên viết hóa đơn** bị khoá và nói rõ lý do, hai ô kia vẫn lưu bình thường. Khi nhập kho / tạo thẻ kho: mã **đã có** thẻ kho thì tên VAT **giữ của thẻ kho** (luật v6.99 — phiếu nhập không sửa mã đã có), mã mới thì lấy của lệnh.
+
+⚠️ Cột đặt tên `TenHoaDonSP` chứ không phải `TenHoaDon`: `TheKhoHangHoa` và `KhachHang` đều đã có cột tên đó, trùng tên là mọi câu JOIN không ghi bí danh thành "ambiguous column".
+
+### 51.4 Phiếu nhập kho hàng hóa — chọn lệnh là nhảy
+Loại nhập "Từ sản xuất" → chọn lệnh ⇒ **mỗi màu của lệnh một dòng**: mã hàng = Mã sản phẩm, tên = tên trên tem (thiếu thì tên lệnh), **ảnh màu** từ lệnh, ảnh đại diện = ảnh màu đầu tiên, **số lượng trống**. Thẻ kho đã có mã đó (hoặc thẻ kho đã gắn lệnh) ⇒ dùng ngay mã/tên/ĐVT/tỷ lệ của thẻ kho, ảnh màu đang có trong thẻ kho ưu tiên hơn ảnh lệnh (không ghi đè ảnh người ta đã chỉnh). Mã chưa có ⇒ dòng khai ĐVT/tỷ lệ mở như cũ, lưu phiếu **sinh mã như luồng cũ** (`timHoacTaoMaHang` không đổi). Lệnh chưa có Mã sản phẩm ⇒ báo rõ "đặt ở Đơn giá công đoạn may", gõ mã ở một dòng là các dòng còn lại theo. Chỉ khi **lập mới**; đang có dòng gõ dở thì hỏi trước khi thay. Form thẻ kho (＋ Tạo thẻ kho mới → chọn lệnh) cũng lấy mã = Mã sản phẩm (khi có), tên trên tem, và **màu kèm ảnh** điền sẵn.
+
+### 51.5 Anh làm
+🔴 **copy lại `database\migration_v918.sql`** (bản 1/12 lúc 16h — thêm cột `DonHangSanXuat.TenHoaDonSP` cho ô tên VAT; chạy lại an toàn nếu anh đã chạy bản trước). ⚠️ `backend\routes\tailieukythuat.js` và `frontend\js\module.tailieukythuat.js` cũng có bản mới hơn bản tôi đưa lúc đầu (v10.44c — thêm ba ô sang hộp **Đơn giá giao gia công**) ⇒ **copy lại hai file đó**; `backend\utils\kiem_don_gia_theo_giao_gia_cong.js` cũng sửa (bỏ ghim `?v=8.99` — nó sẽ báo đỏ oan).
+`sqlcmd … -d QLNoiBo -i database\migration_v918.sql` (nhớ **-d QLNoiBo** / chọn đúng CSDL — xem lỗi v914 anh gặp 1/12) → `cd /d D:\QLSX` → `node --check` 10 file: `backend\utils\anhMauLenh.js` · `backend\utils\anhLenhSX.js` · `backend\routes\qlsx.js` · `backend\routes\nhapkho.js` · `backend\routes\khohang.js` · `backend\routes\tailieukythuat.js` · `frontend\js\module.qlsx.js` · `frontend\js\module.nhapkho.js` · `frontend\js\module.khohang.js` · `frontend\js\module.tailieukythuat.js` → copy 10 file đó + `backend\utils\kiem_anh_mau_lenh.js` + `frontend\index.html` + `frontend\m.html` (bốn module → **`?v=10.44`**, cả hai file HTML) → `node backend\utils\kiem_anh_mau_lenh.js` → `pm2 restart all` → Ctrl+F5. ⚠️ `khohang.js`, `qlsx.js`, `nhapkho.js` là file đang chạy thật — chỉ **thêm** route/nhánh, luồng ghi tồn/giá không đổi; `node --check` xong mới copy.
+
+| Thử | Mong đợi |
+|---|---|
+| Ghi sản lượng → chọn lệnh có 2 màu vải | Khối ảnh hiện 2 dòng màu (ảnh dòng vải nếu có), "0 màu có ảnh / 2 màu" |
+| Tải ảnh cho 1 màu, ＋ Thêm màu "Hồng phấn" + ảnh, Lưu | Toast "…Ảnh theo màu: 2 màu."; mở lại lệnh thấy 2 ảnh; bảng sản lượng cột Ảnh hiện ảnh màu đầu |
+| Tài liệu KT › Đơn giá công đoạn may → gõ **Mã hàng** `BB1234`, **Tên hàng (nội bộ)**, **Tên viết hóa đơn**, Lưu | Danh sách lệnh / bản in lệnh hiện Mã hàng BB1234; gõ mã của lệnh khác thì vẫn lưu + nhắc đỏ |
+| Mở **Đơn giá giao gia công** của chính lệnh đó | Ba ô **đã điền sẵn** y như vừa gõ; sửa ở đây rồi mở lại hộp May cũng thấy (một chỗ lưu) |
+| Lệnh thuê ngoài: khai ba ô ở **Đơn giá giao gia công** rồi lập phiếu nhập kho | Nhảy mã/tên/tên VAT/ảnh y như lệnh may nội bộ |
+| Phiếu nhập kho → Từ sản xuất → chọn lệnh đó | 2 dòng, mã BB1234 (dòng khai ĐVT nếu mã mới), tên tem, **tên viết hóa đơn** điền sẵn, ảnh màu đã có, SL trống; điền SL, Lưu ⇒ thẻ kho BB1234 có 2 màu + ảnh + tên VAT |
+| Thẻ kho đã khai tên VAT khác với lệnh | Nhập kho / form thẻ kho giữ **tên VAT của thẻ kho** (mã đã có không bị lệnh ghi đè) |
+| Lệnh chưa có Mã SP | Toast đỏ "đặt ở Tài liệu KT › Đơn giá công đoạn may"; gõ mã ở dòng 1 ⇒ dòng 2 theo |
+| Chưa chạy v918 | Khối ảnh báo đỏ "Chưa chạy migration_v918", ghi sản lượng vẫn lưu; nhập kho vẫn nhảy mã/tên + ảnh dòng vải |
+
+### 51.6 Giả định của tôi (anh bác nếu sai)
+- Ảnh theo màu chỉ ghi từ màn **Ghi sản lượng** (QLSX); form Ra lệnh SX vẫn giữ ảnh dòng vải riêng, không đồng bộ ngược.
+- "Số màu tải lên" chỉ **hiện** trên form, không lưu thành cột.
+- Nhập kho: ảnh thẻ kho đang có thắng ảnh lệnh; SL trống (anh chọn).
+- Mã sản phẩm viết hoa (như mã hàng thẻ kho `timHoacTaoMaHang` vẫn `toUpperCase`).
+
+---
+
+## 52. 🆕 GỘP v910–v919 VÀO `CAI_DAT_DAY_DU.sql` + ĐẨY MÃ NGUỒN LÊN GITHUB (Nguyen 2/12/2026)
+
+Anh yêu cầu: *"viết các migration mới vào bản cài đặt đầy đủ và push lên github"*.
+
+### 52.1 Tình trạng hiện tại
+`database\CAI_DAT_DAY_DU.sql` — file **duy nhất** dựng lại được hệ thống trên máy mới — đang dừng ở **`[141/141] migration_v909.sql`**. Thiếu **10 file**: v910…v919 (tức là máy mới sẽ **không có**: chat nội bộ, Zalo bán hàng và toàn bộ trạng thái Zalo, quỹ phép năm, ảnh theo màu của lệnh + `TenHoaDonSP`). `migration_v906` và `migration_v528_rollback` **cố ý không gộp**.
+
+Danh sách `BO_SUNG` trong `database\tao_file_cai_dat.js` đã được bổ sung v910–v916 từ 30/11 **nhưng script chưa chạy lại** nên file vẫn ở v909 — và không có gì kêu lên cả. Bản 2/12 thêm lưới chặn chuyện đó tái diễn (52.3).
+
+### 52.2 🔴 Vì sao tôi không tự ghi vào file
+Hai việc này đều cần **cửa sổ lệnh trên máy anh**, mà phiên này không có (sandbox Linux của tôi hỏng mount cả phiên; `git push` còn cần thông tin đăng nhập GitHub trong Windows Credential Manager của máy anh). Tôi **không** chép tay 10 file SQL vào file 13.000 dòng — đó đúng là việc mà `tao_file_cai_dat.js` sinh ra để tránh (một lỗi âm thầm trong file cứu hộ thì chỉ phát hiện lúc cần dựng lại máy). Nên tôi gói lại thành **một file bấm đôi**.
+
+### 52.3 Sửa trong `database\tao_file_cai_dat.js`
+- `BO_SUNG` += `migration_v917/v918/v919` (sau v916 — thứ tự bắt buộc: **v917 trước v919**, hai bản cùng thêm cột vào `UserZaloThreads`).
+- `LOAI_BO_CO_Y` += `migration_v528_rollback.sql` (file **gỡ** của v528 — chạy trên máy mới là phá đúng thứ vừa dựng).
+- **MỚI — mục 0 "migration bơ vơ":** quét `database\migration_*.sql`, file nào **không** nằm trong `BO_SUNG`, **không** có sẵn trong file cài đặt, **không** được khai `LOAI_BO_CO_Y` ⇒ **dừng trước khi ghi** và nói rõ hai cách khai. Đây chính là lỗi vừa xảy ra. Muốn bỏ qua một lần: `--bo-qua-la`.
+- Mốc giờ ở đầu file gộp: bỏ `toISOString()` (trả giờ UTC, lệch 7 tiếng) → ghi theo giờ máy = giờ VN.
+
+### 52.3b 🔴 Rà soát chéo bắt được: suýt đẩy dữ liệu Zalo thật lên GitHub
+`backend\mau_tin_la.jsonl` — 15 mẫu tin anh gửi 1/12 để tôi đọc đúng cấu trúc cuộc gọi — **chưa bị `.gitignore` chặn**, nên `git add -A` sẽ đẩy nó lên kho. Trong đó có `uidFrom`/`idTo` thật, tên khách thật, `callId` + thời lượng cuộc gọi thật. **GitHub giữ mãi trong lịch sử; xoá file sau cũng vô ích.** Đã thêm `*.jsonl` vào `.gitignore` (kèm lý do). Kho là Private, nhưng dữ liệu khách không có lý do gì để nằm ở đó.
+⚠️ Nếu bước 2 của `.bat` **vẫn** hiện `mau_tin_la.jsonl` thì nghĩa là nó đã bị commit từ lần trước — **gõ phím khác để huỷ** và báo tôi, đừng push.
+
+### 52.4 Anh làm — bấm đôi `CAP_NHAT_CAI_DAT_VA_PUSH.bat` (ở thư mục gốc `QLNoiBo`)
+File `.bat` làm 3 bước, **dừng ngay nếu bước trước hỏng**: (1) `node database\tao_file_cai_dat.js`; (2) `git add -A` rồi **hiện `git status --short` cho anh soát** (không được có `.env`, `node_modules`, `uploads`, `zalo_files`, `*.bak`) — gõ `c` + Enter mới đi tiếp; (3) `git commit` + `git push`. Không có dấu tiếng Việt trong `.bat` (bài học v6.74.5 — cmd.exe đọc `.bat` theo bảng mã cũ).
+
+Làm tay cũng được: `node database\tao_file_cai_dat.js` → `git add -A` → `git status --porcelain` → `git commit -m "..."` → push bằng GitHub Desktop.
+
+| Thử | Mong đợi |
+|---|---|
+| Chạy xong bước 1 | `File hiện tại: 141 mục, mục cuối = migration_v909.sql` → `Sẽ nối thêm 10 file` → `✅ XONG, 151 mục` |
+| Mở `CAI_DAT_DAY_DU.sql`, tìm cuối file | Có `[151/151]  migration_v919.sql`; dòng `=== CAI DAT XONG` vẫn ở **cuối cùng** |
+| Tự kiểm của script | Đủ 151 mục · không lặp · `[n/N]` liền mạch 1..151 · nội dung từng migration **nguyên văn** · v906 không bị gộp |
+| Cố tình thêm `migration_v920.sql` rồi chạy | Dừng với `❌ 1 file migration chưa được khai ở đâu cả`, **không ghi gì** |
+| Sau khi push | GitHub `nvquangil/qlnoibo` nhánh `main` có commit mới; `CAI_DAT_DAY_DU.truoc_khi_gop.sql` **không** lên kho (đã `.gitignore`) |
+
+⚠️ Gộp vào file cài đặt **không** chạm vào CSDL đang chạy. Các migration v915 → v919 vẫn phải chạy tay trên `D:\QLSX` (`-d QLNoiBo`) theo §49.12, §49.13, §50.5, §51.5.
+
+**File đổi (3): `CAP_NHAT_CAI_DAT_VA_PUSH.bat` (MỚI, thư mục gốc) · `database\tao_file_cai_dat.js` · `.gitignore`.** Cả ba là **công cụ của máy làm việc (C:)** — **KHÔNG cần copy sang `D:\QLSX`**. File `database\CAI_DAT_DAY_DU.sql` do script tự ghi.
+
 ---
 
 ## 11. Nghiệm thu — rê chuột vào ảnh nhỏ là hiện to (v9.47)

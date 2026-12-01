@@ -65,11 +65,15 @@ const MANH = [
   'ISNULL(h.LoaiRi, 1) > 0',
   'THEN ISNULL(h.LoaiRi, 1) ELSE 1 END'
 ];
-/* ⚠️ KHONG dung boComment() cho qlsx.js: file 5000 dong co nhieu chuoi SQL chua `/*` tran, dau mo
-   do se bat cap voi `*/` cua mot comment that o xa va NUOT luon doan o giua (dung loi da mac o
-   v9.04: boComment nuot 43 dong). O day chi can tim mot doan cong thuc CO TON TAI => doc nguyen
-   van la dung nhat, khong co rui ro nuot.
-   Rieng phep "KHONG duoc chua X" o muc 3 thi van phai loc comment — xem ghi chu o do. */
+// ⚠️ KHONG dung boComment() cho qlsx.js: file 5000 dong co nhieu chuoi SQL chua dau MO comment
+// (gach cheo + sao) tran, dau mo do se bat cap voi dau DONG comment cua mot comment that o xa va
+// NUOT luon doan o giua (dung loi da mac o v9.04: boComment nuot 43 dong). O day chi can tim mot
+// doan cong thuc CO TON TAI => doc nguyen van la dung nhat, khong co rui ro nuot.
+// Rieng phep "KHONG duoc chua X" o muc 3 thi van phai loc comment — xem ghi chu o do.
+// 🔴 SUA 24/11: ban cu viet hai dau do NGUYEN VAN ben trong mot block comment /* ... */ => dau DONG
+//    nam giua cau da dong comment SOM, phan con lai thanh ma nguon, backtick trong do mo mot template
+//    literal keo dai toi chu `TOP` o muc 3 => "SyntaxError: Unexpected identifier 'TOP'". Bo kiem nay
+//    CHUA BAO GIO chay duoc. Dung dau // de khong con cap mo/dong nao trong chu.
 MANH.forEach(m => {
   kiem('util co manh: ' + m.slice(0, 42), src.util.includes(m));
   kiem('qlsx (tinhGiaThanh) con manh: ' + m.slice(0, 42), src.qlsx.includes(m),

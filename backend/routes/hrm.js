@@ -284,14 +284,16 @@ router.post('/nhanvien', requireAuth, requirePermission('HRM', 'create'), requir
     if (coAnh) reqDb.input('AnhDaiDien', sql.NVarChar, nn(b.anhDaiDien));
     const coQT = await coCotQuocTich(pool);                      // v8.82
     if (coQT) reqDb.input('QuocTich', sql.NVarChar, nn(b.quocTich));
+    const coQL = await coCotQuanLy(pool);                        // v10.42: quản lý trực tiếp
+    if (coQL) reqDb.input('QuanLyID', sql.Int, parseInt(b.quanLyId, 10) > 0 ? parseInt(b.quanLyId, 10) : null);
     const result = await reqDb.query(`
       INSERT INTO NhanVien (MaNhanVien, HoTen, BoPhanID, SDT, NgayVao, TrangThai, GhiChu,
         NgaySinh, GioiTinh, SoCCCD, NgayCapCCCD, NoiCapCCCD, Email, DiaChi, ChucVu, ChuyenMon,
-        TrangThaiLaoDong, SoNguoiPhuThuoc, SoTaiKhoanNH, TenNganHang, ChiNhanhNH, MaSoThueCaNhan, NgayCapMST, SoSoBHXH, MaChamCong${coAnh ? ', AnhDaiDien' : ''}${coQT ? ', QuocTich' : ''})
+        TrangThaiLaoDong, SoNguoiPhuThuoc, SoTaiKhoanNH, TenNganHang, ChiNhanhNH, MaSoThueCaNhan, NgayCapMST, SoSoBHXH, MaChamCong${coAnh ? ', AnhDaiDien' : ''}${coQT ? ', QuocTich' : ''}${coQL ? ', QuanLyID' : ''})
       OUTPUT INSERTED.NhanVienID
       VALUES (@MaNhanVien, @HoTen, @BoPhanID, @SDT, @NgayVao, @TrangThai, @GhiChu,
         @NgaySinh, @GioiTinh, @SoCCCD, @NgayCapCCCD, @NoiCapCCCD, @Email, @DiaChi, @ChucVu, @ChuyenMon,
-        @TrangThaiLaoDong, @SoNguoiPhuThuoc, @SoTaiKhoanNH, @TenNganHang, @ChiNhanhNH, @MaSoThueCaNhan, @NgayCapMST, @SoSoBHXH, @MaChamCong${coAnh ? ', @AnhDaiDien' : ''}${coQT ? ', @QuocTich' : ''})`);
+        @TrangThaiLaoDong, @SoNguoiPhuThuoc, @SoTaiKhoanNH, @TenNganHang, @ChiNhanhNH, @MaSoThueCaNhan, @NgayCapMST, @SoSoBHXH, @MaChamCong${coAnh ? ', @AnhDaiDien' : ''}${coQT ? ', @QuocTich' : ''}${coQL ? ', @QuanLyID' : ''})`);
     res.json({ success: true, data: { NhanVienID: result.recordset[0].NhanVienID, MaNhanVien: maNV } });
   } catch (err) {
     console.error(err);
@@ -336,6 +338,16 @@ router.put('/nhanvien/:id', requireAuth, requirePermission('HRM', 'edit'), requi
       reqDb.input('QuocTich', sql.NVarChar, coGuiQT ? nn(b.quocTich) : null);
       reqDb.input('GhiDeQT', sql.Bit, coGuiQT ? 1 : 0);
     }
+    /* v10.42: QuanLyID (quản lý trực tiếp — duyệt đơn xin nghỉ, migration_v916) — cùng luật "không gửi thì giữ nguyên".
+       Không cho tự làm quản lý của chính mình. */
+    const coQL = await coCotQuanLy(pool);
+    const coGuiQL = Object.prototype.hasOwnProperty.call(b, 'quanLyId');
+    if (coQL) {
+      const qlId = parseInt(b.quanLyId, 10);
+      if (coGuiQL && qlId && qlId === id) return res.status(400).json({ success: false, message: 'Quản lý trực tiếp không thể là chính người đó.' });
+      reqDb.input('QuanLyID', sql.Int, coGuiQL && qlId > 0 ? qlId : null);
+      reqDb.input('GhiDeQL', sql.Bit, coGuiQL ? 1 : 0);
+    }
     await reqDb.query(`
       UPDATE NhanVien SET
         MaNhanVien = ISNULL(@MaNhanVien, MaNhanVien),
@@ -347,6 +359,7 @@ router.put('/nhanvien/:id', requireAuth, requirePermission('HRM', 'edit'), requi
         MaChamCong = CASE WHEN @GhiDeMaCham = 1 THEN @MaChamCong ELSE MaChamCong END
         ${coAnh ? ', AnhDaiDien = CASE WHEN @GhiDeAnh = 1 THEN @AnhDaiDien ELSE AnhDaiDien END' : ''}
         ${coQT ? ', QuocTich = CASE WHEN @GhiDeQT = 1 THEN @QuocTich ELSE QuocTich END' : ''}
+        ${coQL ? ', QuanLyID = CASE WHEN @GhiDeQL = 1 THEN @QuanLyID ELSE QuanLyID END' : ''}
       WHERE NhanVienID=@id`);
     /* v9.53: so theo luật lọc của bảng lương (ISNULL(...) <> 'Đã nghỉ việc'): chỉ chuyển qua lại ranh giới
        "đã nghỉ việc" mới đổi danh sách người có lương; Thử việc ⇄ Chính thức không đánh dấu. */
@@ -1170,6 +1183,14 @@ async function coCotQuocTich(pool) {
     __coQuocTich = r.c != null;
   }
   return __coQuocTich;
+}
+/* v10.42: NhanVien.QuanLyID (migration_v916) — KHÔNG cache vĩnh viễn như QuocTich: migration chạy sau pm2 start thì lần
+   gọi sau phải thấy cột (nhớ kết quả "có" thôi, "chưa có" thì hỏi lại). */
+let __coQuanLy = false;
+async function coCotQuanLy(pool) {
+  if (__coQuanLy) return true;
+  try { const r = (await pool.request().query("SELECT COL_LENGTH('NhanVien','QuanLyID') AS c")).recordset[0] || {}; __coQuanLy = r.c != null; } catch (e) { __coQuanLy = false; }
+  return __coQuanLy;
 }
 
 // Danh sach hop dong (toan bo, hoac loc theo nhanVienId qua query string) + ten NV.

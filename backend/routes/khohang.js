@@ -169,26 +169,52 @@ router.get('/donhang/:donHangId/goiy', requireAuth, requirePermission('KHOHANG',
     const pool = await getPool();
     const donHangId = req.params.donHangId;
 
+    /* v10.44b: + TenHoaDonSP (ô "Tên viết hóa đơn" khai ở Đơn giá công đoạn may) — cột của migration_v918, chưa chạy thì NULL.
+       try/catch CÓ kiểm typeof: chưa copy utils/anhMauLenh.js thì gọi hàm undefined là NÉM ĐỒNG BỘ, .catch() không đỡ. */
+    let coHDSP = false;
+    try {
+      const am = require('../utils/anhMauLenh');
+      if (typeof am.coCotTenHoaDonSP === 'function') coHDSP = await am.coCotTenHoaDonSP(pool);
+    } catch (e) { coHDSP = false; }
     const dhResult = await pool.request().input('id', sql.Int, donHangId)
-      .query('SELECT DonHangID, MaDH, TenSanPham FROM DonHangSanXuat WHERE DonHangID=@id');
+      .query(`SELECT DonHangID, MaDH, TenSanPham, TenSanPhamTem, MaSanPham, ${coHDSP ? 'TenHoaDonSP' : 'CAST(NULL AS NVARCHAR(255)) AS TenHoaDonSP'} FROM DonHangSanXuat WHERE DonHangID=@id`);
     if (!dhResult.recordset.length) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng sản xuất.' });
     const donHang = dhResult.recordset[0];
 
-    const rapResult = await pool.request().input('id', sql.Int, donHangId).query(`
-      SELECT TOP 1 MaRap FROM TienDoSanXuat WHERE DonHangID=@id AND MaRap IS NOT NULL ORDER BY TienDoID DESC`);
-    const baseCode = (rapResult.recordset.length && rapResult.recordset[0].MaRap) ? rapResult.recordset[0].MaRap : donHang.MaDH;
-    const maHangGoiY = await generateUniqueMaHang(pool, baseCode);
+    /* v10.44 (Nguyen 1/12): mã hàng = DonHangSanXuat.MaSanPham (đặt ở Đơn giá công đoạn may) nếu có — chỉ khi mã đó CHƯA
+       có thẻ kho (form này là TẠO MỚI; mã đã có thì người dùng được hỏi "mã đã tồn tại" như cũ); không có thì sinh từ
+       mã rập / MaDH như trước. Tên = tên trên tem, thiếu thì tên lệnh. Màu kèm ẢNH theo màu của lệnh (utils/anhMauLenh). */
+    const maSP = String(donHang.MaSanPham || '').trim().toUpperCase();
+    let maHangGoiY = null;
+    if (maSP) maHangGoiY = maSP;
+    else {
+      const rapResult = await pool.request().input('id', sql.Int, donHangId).query(`
+        SELECT TOP 1 MaRap FROM TienDoSanXuat WHERE DonHangID=@id AND MaRap IS NOT NULL ORDER BY TienDoID DESC`);
+      const baseCode = (rapResult.recordset.length && rapResult.recordset[0].MaRap) ? rapResult.recordset[0].MaRap : donHang.MaDH;
+      maHangGoiY = await generateUniqueMaHang(pool, baseCode);
+    }
 
-    const mauChinhResult = await pool.request().input('id', sql.Int, donHangId).query(`
-      SELECT DISTINCT ms.MauSacID, ms.TenMau FROM DonHangChiTietVai ct
-      JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
-      WHERE ct.DonHangID=@id AND ct.Kieu=N'Chính'`);
+    let mauChinh = [];
+    let anhDaiDienGoiY = null;
+    try {
+      const am = await require('../utils/anhMauLenh').anhMauCuaLenh(pool, donHangId);
+      mauChinh = am.map(m => ({ MauSacID: m.MauSacID, TenMau: m.TenMau, LinkAnh: m.LinkAnh || null }));
+      anhDaiDienGoiY = (am.find(m => m.LinkAnh) || {}).LinkAnh || null;
+    } catch (e) {
+      /* util lỗi (chưa copy file?) thì vẫn trả màu như cũ, không ảnh */
+      const mauChinhResult = await pool.request().input('id', sql.Int, donHangId).query(`
+        SELECT DISTINCT ms.MauSacID, ms.TenMau FROM DonHangChiTietVai ct
+        JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
+        WHERE ct.DonHangID=@id AND ct.Kieu=N'Chính'`);
+      mauChinh = mauChinhResult.recordset.map(m => ({ MauSacID: m.MauSacID, TenMau: m.TenMau, LinkAnh: null }));
+    }
     const soCatTheoMau = await getSoCatTheoMau(pool, donHangId);
     const soNhapTheoMau = await getSoNhapTheoMau(pool, donHangId);
 
     res.json({
       success: true,
-      data: { tenHangGoiY: donHang.TenSanPham, maHangGoiY, mauChinh: mauChinhResult.recordset, soCatTheoMau, soNhapTheoMau }
+      data: { tenHangGoiY: String(donHang.TenSanPhamTem || '').trim() || donHang.TenSanPham, maHangGoiY, maHangTuLenh: !!maSP,
+              tenHoaDonGoiY: donHang.TenHoaDonSP || null, anhDaiDienGoiY, mauChinh, soCatTheoMau, soNhapTheoMau }
     });
   } catch (err) {
     console.error(err);
@@ -1304,11 +1330,18 @@ router.post('/orders', requireAuth, requirePermission('KHOHANG', 'create'), requ
     const coTenShopDon = (await pool.request().query(
       `SELECT COL_LENGTH('DonKhachDatHang','TenShop') AS c`)).recordset[0].c != null;
     const nvId = coShop && req.body.nhanVienId ? Number(req.body.nhanVienId) : null;
+    /* v10.36 — màn "Zalo bán hàng" cũng lên đơn qua ĐÚNG route này (một nghiệp vụ, một luồng — như
+       DMS v7.25), chỉ gắn thêm nguồn 'Zalo' để tab Đơn khách đặt biết đơn từ đâu tới. Danh sách trắng:
+       chỉ nhận 'Zalo'; giá trị lạ bỏ qua chứ không ghi. Dò cột trước — CSDL chưa có cột thì bỏ. */
+    const nguonDat = String(req.body.nguonDat || '') === 'Zalo' ? 'Zalo' : null;
+    const coCotNguon = nguonDat ? (await pool.request().query(
+      `SELECT COL_LENGTH('DonKhachDatHang','NguonDat') AS c`)).recordset[0].c != null : false;
     const donIDs = [];
     for (const { item, slGoc } of lineInfo) {
       const cot = ['TenKhach', 'MaHangID', 'MauSacID', 'SoLuongDat', 'DonVi', 'NguoiTaoID'];
       const val = ['@TenKhach', '@MaHangID', '@MauSacID', '@SoLuongDat', '@DonVi', '@NguoiTaoID'];
       if (coCotDaTruTon) { cot.push('DaTruTon'); val.push('0'); }
+      if (nguonDat && coCotNguon) { cot.push('NguonDat'); val.push("N'Zalo'"); }
       if (shopId) { cot.push('ShopID'); val.push('@ShopID'); }
       /* v7.28: snapshot ten shop de xoa shop ve sau van biet don nay lay o dau. */
       if (shopId && coTenShopDon) {
@@ -1344,7 +1377,9 @@ router.post('/orders', requireAuth, requirePermission('KHOHANG', 'create'), requ
        Nay đơn chỉ GIỮ hàng; tồn kho chỉ giảm khi xuất PHIẾU BÁN HÀNG (routes/banhang.js) — chỗ trừ
        tồn DUY NHẤT của hệ thống. Vì vậy DaTruTon để 0 (mặc định của cột) và các đường hủy/xóa đơn
        vẫn chạy đúng vì chúng chỉ hoàn tồn khi DaTruTon = 1 (đơn cũ trước v6.23). */
-    res.json({ success: true });
+    /* v10.36: trả luôn mã các dòng đơn vừa ghi — màn Zalo cần để dựng tin "chốt đơn" báo khách. Thêm
+       trường, không đổi trường cũ: mọi nơi đang gọi route này chỉ đọc `success`. */
+    res.json({ success: true, donIDs });
   } catch (err) {
     console.error(err);
     res.status(400).json({ success: false, message: 'Lỗi khi lên đơn: ' + err.message });

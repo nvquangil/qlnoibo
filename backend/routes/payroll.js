@@ -20,6 +20,8 @@ const { tongTamUngTheoThang, chiTietTamUng } = require('../utils/tamUngNhanVien'
 const { tinhLuongV945, gomChamCong, demKhongPhep, dsNgayLamViec, dsNgayKhongPhep, dsChuNhatTrongKhoang } = require('../utils/luongCongNhat');
 /* v9.55: lịch nghỉ lễ chung + phiếu nghỉ (phép / không lương / thai sản / tai nạn) → ChamCongNgay. Xem đầu file util. */
 const nghiPhep = require('../utils/nghiPhep');
+/* v10.42: quỹ phép năm (1 ngày/tháng từ hết thử việc, thâm niên, đầu kỳ/thưởng HR) — phép trong quỹ trả nguyên lương CB. Xem đầu file util. */
+const phepNam = require('../utils/phepNam');
 /* v9.53: bảng lương công nhật TỰ TÍNH LẠI khi có biến động — cờ bẩn + tính lúc xem, xem đầu file util.
    File util nạp payroll.js MUỘN (bên trong hàm) nên không vòng lặp require. */
 const bangLuongTuDong = require('../utils/bangLuongTuDong');
@@ -1087,10 +1089,10 @@ router.get('/chamcong/phieunghi', requireAuth, requirePermission('PAYROLL', 'vie
       dk.push('p.TuNgay <= @cuoi AND p.DenNgay >= @dau');
     }
     if (parseInt(req.query.nhanVienId, 10)) { rq.input('nv', sql.Int, parseInt(req.query.nhanVienId, 10)); dk.push('p.NhanVienID = @nv'); }
-    /* v9.73: + NuaNgay (migration_v899) — chưa có cột thì trả 0. */
-    const selPN = SELECT_PHIEU_NGHI.replace('p.SoNgay,', 'p.SoNgay,' + ((await coCotPhieuNghiNuaNgay(pool)) ? ' p.NuaNgay,' : ' CAST(0 AS BIT) AS NuaNgay,'));
+    /* v9.73: + NuaNgay (migration_v899) — chưa có cột thì trả 0. v10.42: + TrangThai/NguoiDuyetID… (migration_v916) qua selPhieuNghiDayDu. */
+    const { sel: selPN, coTT } = await selPhieuNghiDayDu(pool);
     const rows = (await rq.query(`${selPN} ${dk.length ? 'WHERE ' + dk.join(' AND ') : ''} ORDER BY p.TuNgay DESC, p.PhieuNghiID DESC`)).recordset;
-    res.json({ success: true, data: { rows, loai: nghiPhep.LOAI_NGHI } });
+    res.json({ success: true, data: { rows, loai: nghiPhep.LOAI_NGHI, coDuyet: coTT } });
   } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
 });
 /* Kiểm + chuẩn hóa thân phiếu; trả { loi } hoặc { nhanVienId, loai, tuNgay, denNgay, lyDo, nguoiDuyet, ghiChu, soNgay }. */
@@ -1145,15 +1147,25 @@ router.post('/chamcong/phieunghi', requireAuth, requirePermission('PAYROLL', 'ed
     if (p.loi) return res.status(400).json({ success: false, message: p.loi });
     const soPhieu = await nghiPhep.sinhSoPhieuNghi(pool);
     const coNua = await coCotPhieuNghiNuaNgay(pool);   // v9.73
+    const coTT = await nghiPhep.coCotTrangThai(pool);  // v10.42: giấy HR tạo = Đã duyệt ngay, ghi người duyệt + nguồn HR
     const r = await pool.request().input('so', sql.NVarChar(20), soPhieu).input('nv', sql.Int, p.nhanVienId).input('loai', sql.NVarChar(5), p.loai)
       .input('tu', sql.Date, p.tuNgay).input('den', sql.Date, p.denNgay).input('sn', sql.Decimal(5, 1), p.soNgay)
       .input('ly', sql.NVarChar(255), p.lyDo).input('nd', sql.NVarChar(100), p.nguoiDuyet).input('gc', sql.NVarChar(255), p.ghiChu)
-      .input('u', sql.Int, req.session.user.userId).input('nua', sql.Bit, p.nuaNgay ? 1 : 0)
-      .query(`INSERT INTO PhieuNghi (SoPhieu, NhanVienID, Loai, TuNgay, DenNgay, SoNgay, LyDo, NguoiDuyet, GhiChu, NguoiTaoID${coNua ? ', NuaNgay' : ''})
-              OUTPUT INSERTED.PhieuNghiID VALUES (@so, @nv, @loai, @tu, @den, @sn, @ly, @nd, @gc, @u${coNua ? ', @nua' : ''})`);
+      .input('u', sql.Int, req.session.user.userId).input('nua', sql.Bit, p.nuaNgay ? 1 : 0).input('tt', sql.NVarChar(20), nghiPhep.TT_DA_DUYET)
+      .query(`INSERT INTO PhieuNghi (SoPhieu, NhanVienID, Loai, TuNgay, DenNgay, SoNgay, LyDo, NguoiDuyet, GhiChu, NguoiTaoID${coNua ? ', NuaNgay' : ''}${coTT ? ', TrangThai, NguoiDuyetID, DuyetLuc, NguonTao' : ''})
+              OUTPUT INSERTED.PhieuNghiID VALUES (@so, @nv, @loai, @tu, @den, @sn, @ly, @nd, @gc, @u${coNua ? ', @nua' : ''}${coTT ? ", @tt, @u, SYSDATETIME(), N'HR'" : ''})`);
     const id = r.recordset[0].PhieuNghiID;
     await apVaDanhDauPhieuNghi(pool, [{ tu: p.tuNgay, den: p.denNgay }], `${nghiPhep.LOAI_NGHI[p.loai]} ${soPhieu} — ${p.hoTen}`);
-    res.json({ success: true, data: { PhieuNghiID: id, SoPhieu: soPhieu, SoNgay: p.soNgay } });
+    /* v10.42: giấy P — nói luôn quỹ còn / vượt để HR biết ngày nào sẽ không lương. Lỗi tính quỹ không chặn việc lưu giấy. */
+    let quyPhep = null;
+    if (p.loai === 'P') {
+      try {
+        const nam = Number(p.tuNgay.slice(0, 4));
+        const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId: p.nhanVienId, denThang: Math.max(Number(p.denNgay.slice(5, 7)), phepNam.denThangCua(nam, nghiPhep.homNayVN())) });
+        if (ds[0]) quyPhep = { conLai: ds[0].quy.conLai, vuot: ds[0].quy.vuot, duocHuong: ds[0].quy.duocHuong };
+      } catch (e) { quyPhep = null; }
+    }
+    res.json({ success: true, data: { PhieuNghiID: id, SoPhieu: soPhieu, SoNgay: p.soNgay, quyPhep } });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });
 router.put('/chamcong/phieunghi/:id', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'nghiphep'), async (req, res) => {
@@ -1402,6 +1414,295 @@ router.get('/chamcong/nghiphepnam/:nhanVienId', requireAuth, requirePermission('
   } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
 });
 
+/* ==================================================================================================
+   v10.42 — QUỸ PHÉP NĂM + ĐƠN XIN NGHỈ TỰ PHỤC VỤ CÓ DUYỆT (Nguyen 30/11/2026). Luật ở utils/phepNam.js.
+   --------------------------------------------------------------------------------------------------
+   · GET  /chamcong/phepnam?nam=            HR (PAYROLL xem + nghiphepnam): quỹ mọi người (được hưởng / đã dùng / còn / vượt)
+   · GET  /chamcong/phepnam/cuatoi?nam=     tự phục vụ (MYPAY/nghiphepcuatoi): quỹ của mình + đơn của mình + đơn chờ mình duyệt
+   · GET  /chamcong/phepnam/:nhanVienId     HR: chi tiết một người (đầu kỳ, thưởng, từng tháng)
+   · POST /chamcong/phepnam/dieuchinh       HR (PAYROLL sửa + nghiphepnam): DauKy / Thuong / DieuChinh
+   · DELETE /chamcong/phepnam/dieuchinh/:id
+   · GET/POST /chamcong/phieunghi/cuatoi    nhân viên gửi đơn (P / KL) — TrangThai 'Chờ duyệt', KHÔNG vào chấm công
+   · DELETE /chamcong/phieunghi/cuatoi/:id  rút đơn đang chờ
+   · GET  /chamcong/phieunghi/choduyet      đơn chờ tôi duyệt (HR: tất cả; quản lý: người có QuanLyID = tôi)
+   · POST /chamcong/phieunghi/:id/duyet | /tuchoi
+   ⚠️ Mọi đường literal /chamcong/phepnam/* và /chamcong/phieunghi/cuatoi|choduyet phải đứng TRƯỚC /chamcong/:nhanVienId.
+   Duyệt = HR (quyền sửa PAYROLL + chức năng nghiphep không bị tắt) HOẶC quản lý trực tiếp (NhanVien.QuanLyID
+   = nhân viên của tài khoản đang đăng nhập). Duyệt xong mới áp vào ChamCongNgay (apVaDanhDauPhieuNghi — bảng
+   lương tự tính lại); vượt quỹ vẫn duyệt được, phần vượt bảng lương tự để không lương (Nguyen chốt).
+   ================================================================================================== */
+function laHRDuyet(user) {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  const p = user.permissions && user.permissions.PAYROLL;
+  if (!(p && p.canEdit)) return false;
+  const cn = user.chucNangPerm && user.chucNangPerm['PAYROLL:nghiphep'];
+  return !(cn && cn.canEdit === false);   // không có dòng cấu hình = được (cùng luật requireChucNang)
+}
+async function nhanVienCuaPhien(pool, req) {
+  const u = (await pool.request().input('uid', sql.Int, req.session.user.userId).query('SELECT NhanVienID FROM Users WHERE UserID=@uid')).recordset[0];
+  return u && u.NhanVienID ? Number(u.NhanVienID) : null;
+}
+/* SELECT phiếu nghỉ có cột trạng thái (v916) hoặc giá trị giả khi chưa migration — dùng chung mọi route phiếu. */
+async function selPhieuNghiDayDu(pool) {
+  const coNua = await coCotPhieuNghiNuaNgay(pool);
+  const coTT = await nghiPhep.coCotTrangThai(pool);
+  let s = SELECT_PHIEU_NGHI.replace('p.SoNgay,', 'p.SoNgay,' + (coNua ? ' p.NuaNgay,' : ' CAST(0 AS BIT) AS NuaNgay,')
+    + (coTT ? ' p.TrangThai, p.NguoiDuyetID, CONVERT(varchar(16), p.DuyetLuc, 120) AS DuyetLuc, p.LyDoTuChoi, p.NguonTao, ud.HoTen AS TenNguoiDuyetTK,'
+      : ` N'${nghiPhep.TT_DA_DUYET}' AS TrangThai, CAST(NULL AS INT) AS NguoiDuyetID, CAST(NULL AS varchar(16)) AS DuyetLuc, CAST(NULL AS NVARCHAR(255)) AS LyDoTuChoi, CAST(NULL AS NVARCHAR(10)) AS NguonTao, CAST(NULL AS NVARCHAR(100)) AS TenNguoiDuyetTK,`));
+  if (coTT) s += '\n  LEFT JOIN Users ud ON ud.UserID = p.NguoiDuyetID';
+  return { sel: s, coTT, coNua };
+}
+async function thongBaoChoNhanVien(pool, nhanVienId, noiDung, url, tag) {
+  try {
+    const us = (await pool.request().input('nv', sql.Int, nhanVienId).query('SELECT UserID FROM Users WHERE NhanVienID=@nv')).recordset.map(r => r.UserID);
+    for (const uid of us) await pool.request().input('u', sql.Int, uid).input('nd', sql.NVarChar(500), String(noiDung).slice(0, 500)).query('INSERT INTO ThongBao (UserID, NoiDung) VALUES (@u, @nd)');
+    if (us.length) { try { await require('../utils/webpush').guiPush(pool, us, { title: 'Nghỉ phép', body: String(noiDung).slice(0, 160), url: url || '/#MYPAY/nghiphepcuatoi', tag: tag || 'phepnam' }); } catch (e) { /* push lỗi không chặn */ } }
+    return us.length;
+  } catch (e) { console.warn('[phep-nam] thông báo: ' + e.message); return 0; }
+}
+/* Quỹ MỌI người (HR). */
+router.get('/chamcong/phepnam', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'nghiphepnam'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const coBangDC = await phepNam.coBang(pool, 'PhepNamDieuChinh');
+    const ds = await phepNam.quyTheoNam(pool, nam, {});
+    res.json({ success: true, data: { nam, chuaMigration: !coBangDC, denThang: ds.length ? ds[0].denThang : phepNam.denThangCua(nam, phepNam.homNayVN()),
+      luat: { ngayMoiThang: phepNam.NGAY_PHEP_MOI_THANG, namMoiBacThamNien: phepNam.NAM_MOI_BAC_THAM_NIEN },
+      rows: ds.map(o => ({ NhanVienID: o.NhanVienID, MaNhanVien: o.MaNhanVien, HoTen: o.HoTen, TenBoPhan: o.TenBoPhan, NgayVao: o.NgayVao, moc: o.moc, nguonMoc: o.nguonMoc,
+        dauKy: o.dauKy, dieuChinh: o.dieuChinh, pTheoThang: o.pTheoThang, quy: o.quy })) } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+/* Quỹ + đơn CỦA TÔI (+ đơn chờ tôi duyệt). */
+router.get('/chamcong/phepnam/cuatoi', requireAuth, requireChucNang('MYPAY', 'nghiphepcuatoi', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const nvId = await nhanVienCuaPhien(pool, req);
+    const hr = laHRDuyet(req.session.user);
+    const { sel, coTT } = await selPhieuNghiDayDu(pool);
+    const duoiQuyen = nvId ? await phepNam.dsNguoiDuoiQuyen(pool, nvId) : [];
+    let quy = null, donCuaToi = [];
+    if (nvId) {
+      const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId: nvId });
+      const o = ds[0];
+      if (o) quy = { nam, denThang: o.denThang, moc: o.moc, nguonMoc: o.nguonMoc, dauKy: o.dauKy, dieuChinh: o.dieuChinh, pTheoThang: o.pTheoThang, q: o.quy };
+      donCuaToi = (await pool.request().input('nv', sql.Int, nvId).input('n', sql.Int, nam)
+        .query(`${sel} WHERE p.NhanVienID = @nv AND (YEAR(p.TuNgay) = @n OR YEAR(p.DenNgay) = @n) ORDER BY p.TuNgay DESC, p.PhieuNghiID DESC`)).recordset;
+    }
+    let choDuyet = [];
+    if (coTT && (hr || duoiQuyen.length)) {
+      const rq = pool.request();
+      let dk = `p.TrangThai = N'${nghiPhep.TT_CHO_DUYET}'`;
+      if (!hr) dk += ` AND p.NhanVienID IN (${duoiQuyen.map(x => Number(x.NhanVienID)).join(',') || '0'})`;
+      choDuyet = (await rq.query(`${sel} WHERE ${dk} ORDER BY p.CreatedAt`)).recordset;
+    }
+    res.json({ success: true, data: { linked: !!nvId, nam, quy, donCuaToi, choDuyet, laHR: hr, laQuanLy: duoiQuyen.length > 0, duoiQuyen, coDuyet: coTT, loai: nghiPhep.LOAI_NGHI } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+/* HR: điều chỉnh quỹ — DauKy ("còn X đến hết tháng T", mỗi năm một dòng), Thuong, DieuChinh. */
+router.post('/chamcong/phepnam/dieuchinh', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'nghiphepnam'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    if (!(await phepNam.coBang(pool, 'PhepNamDieuChinh'))) return res.status(400).json({ success: false, message: 'Chưa chạy database/migration_v916.sql — chưa có bảng điều chỉnh quỹ phép.' });
+    const b = req.body || {};
+    const nhanVienId = parseInt(b.nhanVienId, 10), nam = parseInt(b.nam, 10) || new Date().getFullYear();
+    const loai = String(b.loai || '').trim();
+    const soNgay = Number(b.soNgay);
+    if (!nhanVienId) return res.status(400).json({ success: false, message: 'Chọn nhân viên.' });
+    if (!phepNam.LOAI_DIEU_CHINH[loai]) return res.status(400).json({ success: false, message: 'Loại không hợp lệ (DauKy / Thuong / DieuChinh).' });
+    if (!Number.isFinite(soNgay) || Math.abs(soNgay) > 60) return res.status(400).json({ success: false, message: 'Số ngày không hợp lệ (tối đa 60).' });
+    if (loai !== 'DieuChinh' && soNgay < 0) return res.status(400).json({ success: false, message: 'Số dư đầu kỳ / phép thưởng không âm — dùng Điều chỉnh (−) nếu cần trừ.' });
+    const lyDo = String(b.lyDo || '').trim().slice(0, 255);
+    if (loai !== 'DauKy' && !lyDo) return res.status(400).json({ success: false, message: 'Ghi lý do (vì sao cộng / trừ).' });
+    let denHetThang = null;
+    if (loai === 'DauKy') {
+      denHetThang = parseInt(b.denHetThang, 10);
+      if (!(denHetThang >= 0 && denHetThang <= 12)) return res.status(400).json({ success: false, message: 'Số dư đầu kỳ phải ghi "đến hết tháng" (0–12; 0 = từ đầu năm máy tự cộng).' });
+      /* Một người một năm một dòng đầu kỳ: có rồi thì GHI ĐÈ (HR sửa số), không chèn thêm. */
+      await pool.request().input('nv', sql.Int, nhanVienId).input('n', sql.Int, nam).input('sn', sql.Decimal(5, 1), soNgay).input('t', sql.TinyInt, denHetThang)
+        .input('ly', sql.NVarChar(255), lyDo || null).input('u', sql.Int, req.session.user.userId).query(`
+        IF EXISTS (SELECT 1 FROM PhepNamDieuChinh WHERE NhanVienID=@nv AND Nam=@n AND Loai=N'DauKy')
+          UPDATE PhepNamDieuChinh SET SoNgay=@sn, DenHetThang=@t, LyDo=@ly, NguoiTaoID=@u, Ngay=CAST(SYSDATETIME() AS DATE) WHERE NhanVienID=@nv AND Nam=@n AND Loai=N'DauKy'
+        ELSE INSERT INTO PhepNamDieuChinh (NhanVienID, Nam, Loai, SoNgay, DenHetThang, LyDo, NguoiTaoID) VALUES (@nv, @n, N'DauKy', @sn, @t, @ly, @u)`);
+    } else {
+      await pool.request().input('nv', sql.Int, nhanVienId).input('n', sql.Int, nam).input('loai', sql.NVarChar(12), loai).input('sn', sql.Decimal(5, 1), soNgay)
+        .input('ly', sql.NVarChar(255), lyDo).input('u', sql.Int, req.session.user.userId)
+        .query('INSERT INTO PhepNamDieuChinh (NhanVienID, Nam, Loai, SoNgay, LyDo, NguoiTaoID) VALUES (@nv, @n, @loai, @sn, @ly, @u)');
+    }
+    /* Quỹ đổi ⇒ phần phép có lương của các tháng trong năm có thể đổi ⇒ đánh dấu bảng lương tháng này tính lại (v9.53). */
+    try { await bangLuongTuDong.danhDauGanDay(pool, `Điều chỉnh quỹ phép năm ${nam}: ${phepNam.LOAI_DIEU_CHINH[loai]} ${soNgay} ngày`); } catch (e) { /* bỏ qua */ }
+    const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId });
+    res.json({ success: true, data: { quy: ds[0] ? ds[0].quy : null } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+router.delete('/chamcong/phepnam/dieuchinh/:id', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'nghiphepnam'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    const cu = (await pool.request().input('id', sql.Int, id).query('SELECT ID, NhanVienID, Nam, Loai, SoNgay FROM PhepNamDieuChinh WHERE ID=@id')).recordset[0];
+    if (!cu) return res.status(404).json({ success: false, message: 'Không tìm thấy dòng điều chỉnh.' });
+    await pool.request().input('id', sql.Int, id).query('DELETE FROM PhepNamDieuChinh WHERE ID=@id');
+    try { await bangLuongTuDong.danhDauGanDay(pool, `Xoá điều chỉnh quỹ phép năm ${cu.Nam}: ${phepNam.LOAI_DIEU_CHINH[cu.Loai] || cu.Loai} ${cu.SoNgay} ngày`); } catch (e) { /* bỏ qua */ }
+    res.json({ success: true });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+/* HR: chi tiết một người. */
+router.get('/chamcong/phepnam/:nhanVienId', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'nghiphepnam'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const id = parseInt(req.params.nhanVienId, 10);
+    if (!id) return res.status(400).json({ success: false, message: 'Thiếu nhân viên.' });
+    const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId: id });
+    const o = ds[0];
+    if (!o) return res.status(404).json({ success: false, message: 'Không tìm thấy nhân viên.' });
+    const { sel } = await selPhieuNghiDayDu(pool);
+    const don = (await pool.request().input('nv', sql.Int, id).input('n', sql.Int, nam)
+      .query(`${sel} WHERE p.NhanVienID = @nv AND p.Loai = N'P' AND (YEAR(p.TuNgay) = @n OR YEAR(p.DenNgay) = @n) ORDER BY p.TuNgay DESC`)).recordset;
+    res.json({ success: true, data: { nam, nhanVien: { NhanVienID: o.NhanVienID, MaNhanVien: o.MaNhanVien, HoTen: o.HoTen, TenBoPhan: o.TenBoPhan, NgayVao: o.NgayVao, NgayHetThuViec: o.NgayHetThuViec, QuanLyID: o.QuanLyID },
+      moc: o.moc, nguonMoc: o.nguonMoc, denThang: o.denThang, dauKy: o.dauKy, dieuChinh: o.dieuChinh, pTheoThang: o.pTheoThang, quy: o.quy, don } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+/* Nhân viên gửi đơn (P / KL) — chờ duyệt. Vượt quỹ vẫn gửi, trả về số vượt để màn hình nói "x ngày sẽ không lương". */
+router.get('/chamcong/phieunghi/cuatoi', requireAuth, requireChucNang('MYPAY', 'nghiphepcuatoi', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nvId = await nhanVienCuaPhien(pool, req);
+    if (!nvId) return res.json({ success: true, data: { linked: false, rows: [] } });
+    const { sel } = await selPhieuNghiDayDu(pool);
+    const rows = (await pool.request().input('nv', sql.Int, nvId).query(`${sel} WHERE p.NhanVienID = @nv ORDER BY p.TuNgay DESC, p.PhieuNghiID DESC`)).recordset.slice(0, 200);
+    res.json({ success: true, data: { linked: true, rows, loai: nghiPhep.LOAI_NGHI } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+router.post('/chamcong/phieunghi/cuatoi', requireAuth, requireChucNang('MYPAY', 'nghiphepcuatoi'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    if (!(await nghiPhep.coCotTrangThai(pool))) return res.status(400).json({ success: false, message: 'Máy chủ chưa chạy migration_v916.sql — chưa gửi đơn xin nghỉ được. Báo HR tạo giấy giúp.' });
+    const nvId = await nhanVienCuaPhien(pool, req);
+    if (!nvId) return res.status(400).json({ success: false, message: 'Tài khoản chưa liên kết hồ sơ nhân viên — báo quản trị gắn (Quản lý User → Liên kết nhân viên).' });
+    const b = Object.assign({}, req.body || {}, { nhanVienId: nvId, nguoiDuyet: '' });
+    const loai = String(b.loai || 'P').trim().toUpperCase();
+    if (loai !== 'P' && loai !== 'KL') return res.status(400).json({ success: false, message: 'Nhân viên chỉ tự gửi đơn Nghỉ phép (P) hoặc Nghỉ không lương (KL); thai sản / tai nạn do HR lập.' });
+    b.loai = loai;
+    const p = await chuanHoaPhieuNghi(pool, b);
+    if (p.loi) return res.status(400).json({ success: false, message: p.loi });
+    const homNay = nghiPhep.homNayVN();
+    if (p.denNgay < homNay) return res.status(400).json({ success: false, message: 'Đơn tự gửi chỉ cho ngày nghỉ từ hôm nay trở đi — ngày đã qua thì báo HR tạo giấy.' });
+    /* Trùng đơn: cùng người, chạm khoảng, chưa bị từ chối / huỷ. */
+    const trung = (await pool.request().input('nv', sql.Int, nvId).input('tu', sql.Date, p.tuNgay).input('den', sql.Date, p.denNgay)
+      .query(`SELECT TOP 1 SoPhieu, TrangThai FROM PhieuNghi WHERE NhanVienID=@nv AND TuNgay <= @den AND DenNgay >= @tu AND TrangThai IN (N'${nghiPhep.TT_CHO_DUYET}', N'${nghiPhep.TT_DA_DUYET}')`)).recordset[0];
+    if (trung) return res.status(400).json({ success: false, message: `Đã có giấy ${trung.SoPhieu || ''} (${trung.TrangThai}) chạm khoảng ngày này.` });
+    /* Quỹ còn lại tính đến tháng CUỐI của đơn (phép tháng sau đã được cộng khi tới tháng đó). */
+    let vuot = 0, conLai = null;
+    if (loai === 'P') {
+      const nam = Number(p.tuNgay.slice(0, 4)), thangCuoi = Number(p.denNgay.slice(5, 7));
+      const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId: nvId, denThang: Math.max(thangCuoi, phepNam.denThangCua(nam, homNay)) });
+      const q = ds[0] && ds[0].quy;
+      if (q) { conLai = q.conLai; vuot = Math.max(0, Math.round((p.soNgay - q.conLai) * 10) / 10); }
+    }
+    const soPhieu = await nghiPhep.sinhSoPhieuNghi(pool);
+    const coNua = await coCotPhieuNghiNuaNgay(pool);
+    const r = await pool.request().input('so', sql.NVarChar(20), soPhieu).input('nv', sql.Int, nvId).input('loai', sql.NVarChar(5), loai)
+      .input('tu', sql.Date, p.tuNgay).input('den', sql.Date, p.denNgay).input('sn', sql.Decimal(5, 1), p.soNgay)
+      .input('ly', sql.NVarChar(255), p.lyDo).input('nd', sql.NVarChar(100), p.nguoiDuyet).input('u', sql.Int, req.session.user.userId).input('nua', sql.Bit, p.nuaNgay ? 1 : 0)
+      .input('tt', sql.NVarChar(20), nghiPhep.TT_CHO_DUYET)
+      .query(`INSERT INTO PhieuNghi (SoPhieu, NhanVienID, Loai, TuNgay, DenNgay, SoNgay, LyDo, NguoiDuyet, NguoiTaoID, TrangThai, NguonTao${coNua ? ', NuaNgay' : ''})
+              OUTPUT INSERTED.PhieuNghiID VALUES (@so, @nv, @loai, @tu, @den, @sn, @ly, @nd, @u, @tt, N'NV'${coNua ? ', @nua' : ''})`);
+    /* Báo quản lý trực tiếp (có tài khoản) — HR xem ở tab Giấy nghỉ phép. */
+    try {
+      if (await phepNam.coCot(pool, 'NhanVien', 'QuanLyID')) {
+        const ql = (await pool.request().input('nv', sql.Int, nvId).query('SELECT QuanLyID FROM NhanVien WHERE NhanVienID=@nv')).recordset[0];
+        if (ql && ql.QuanLyID) await thongBaoChoNhanVien(pool, ql.QuanLyID, `${p.hoTen} gửi đơn ${nghiPhep.LOAI_NGHI[loai].toLowerCase()} ${soPhieu}: ${p.tuNgay.split('-').reverse().join('/')} → ${p.denNgay.split('-').reverse().join('/')} (${p.soNgay} ngày) — chờ bạn duyệt.`, '/#MYPAY/nghiphepcuatoi', 'phep-duyet');
+      }
+    } catch (e) { /* bỏ qua */ }
+    res.json({ success: true, data: { PhieuNghiID: r.recordset[0].PhieuNghiID, SoPhieu: soPhieu, SoNgay: p.soNgay, conLai, vuot } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+/* Rút đơn = đổi trạng thái (không xoá dòng) ⇒ gác hành động 'edit' như lúc gửi — loadUserContext chỉ ép canView,
+   nhóm từng Lưu ma trận với ô Xoá bỏ tick mà để mặc định DELETE→canDelete là 403 oan. */
+router.delete('/chamcong/phieunghi/cuatoi/:id', requireAuth, requireChucNang('MYPAY', 'nghiphepcuatoi', 'edit'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nvId = await nhanVienCuaPhien(pool, req);
+    const id = parseInt(req.params.id, 10);
+    if (!nvId) return res.status(400).json({ success: false, message: 'Tài khoản chưa liên kết hồ sơ nhân viên.' });
+    const cu = (await pool.request().input('id', sql.Int, id).query('SELECT PhieuNghiID, NhanVienID, TrangThai, SoPhieu FROM PhieuNghi WHERE PhieuNghiID=@id')).recordset[0];
+    if (!cu || Number(cu.NhanVienID) !== nvId) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn của bạn.' });
+    if (cu.TrangThai !== nghiPhep.TT_CHO_DUYET) return res.status(400).json({ success: false, message: `Đơn đang "${cu.TrangThai}" — chỉ rút được đơn đang chờ duyệt; đã duyệt thì báo HR sửa giấy.` });
+    await pool.request().input('id', sql.Int, id).input('tt', sql.NVarChar(20), nghiPhep.TT_DA_HUY).query('UPDATE PhieuNghi SET TrangThai=@tt, UpdatedAt=SYSDATETIME() WHERE PhieuNghiID=@id');
+    res.json({ success: true });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+router.get('/chamcong/phieunghi/choduyet', requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    if (!(await nghiPhep.coCotTrangThai(pool))) return res.json({ success: true, data: { rows: [], coDuyet: false } });
+    const hr = laHRDuyet(req.session.user);
+    const nvId = await nhanVienCuaPhien(pool, req);
+    const duoiQuyen = nvId ? await phepNam.dsNguoiDuoiQuyen(pool, nvId) : [];
+    if (!hr && !duoiQuyen.length) return res.json({ success: true, data: { rows: [], coDuyet: true, laHR: false, laQuanLy: false } });
+    const { sel } = await selPhieuNghiDayDu(pool);
+    let dk = `p.TrangThai = N'${nghiPhep.TT_CHO_DUYET}'`;
+    if (!hr) dk += ` AND p.NhanVienID IN (${duoiQuyen.map(x => Number(x.NhanVienID)).join(',')})`;
+    const rows = (await pool.request().query(`${sel} WHERE ${dk} ORDER BY p.CreatedAt`)).recordset;
+    res.json({ success: true, data: { rows, coDuyet: true, laHR: hr, laQuanLy: duoiQuyen.length > 0 } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+async function quyenDuyetDon(pool, req, don) {
+  if (laHRDuyet(req.session.user)) return true;
+  const nvId = await nhanVienCuaPhien(pool, req);
+  if (!nvId) return false;
+  return (await phepNam.dsNguoiDuoiQuyen(pool, nvId)).some(x => Number(x.NhanVienID) === Number(don.NhanVienID));
+}
+router.post('/chamcong/phieunghi/:id/duyet', requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    if (!(await nghiPhep.coCotTrangThai(pool))) return res.status(400).json({ success: false, message: 'Chưa chạy migration_v916.sql.' });
+    const id = parseInt(req.params.id, 10);
+    const cu = (await pool.request().input('id', sql.Int, id).query(`SELECT p.PhieuNghiID, p.SoPhieu, p.NhanVienID, p.Loai, p.SoNgay, p.TrangThai,
+      CONVERT(varchar(10), p.TuNgay, 23) AS TuNgay, CONVERT(varchar(10), p.DenNgay, 23) AS DenNgay, nv.HoTen FROM PhieuNghi p JOIN NhanVien nv ON nv.NhanVienID = p.NhanVienID WHERE p.PhieuNghiID=@id`)).recordset[0];
+    if (!cu) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn.' });
+    if (cu.TrangThai !== nghiPhep.TT_CHO_DUYET) return res.status(400).json({ success: false, message: `Đơn đang "${cu.TrangThai}", không duyệt lại được.` });
+    if (!(await quyenDuyetDon(pool, req, cu))) return res.status(403).json({ success: false, message: 'Bạn không phải HR (Tính lương › Giấy nghỉ phép) và không phải quản lý trực tiếp của người này.' });
+    /* Kiểm quỹ LÚC DUYỆT (số có thể đã đổi từ lúc gửi) — vượt vẫn duyệt, nhưng NÓI rõ cho cả hai bên. */
+    let vuot = 0, conLai = null;
+    if (cu.Loai === 'P') {
+      const nam = Number(cu.TuNgay.slice(0, 4)), thangCuoi = Number(cu.DenNgay.slice(5, 7));
+      const ds = await phepNam.quyTheoNam(pool, nam, { nhanVienId: cu.NhanVienID, denThang: Math.max(thangCuoi, phepNam.denThangCua(nam, phepNam.homNayVN())) });
+      const q = ds[0] && ds[0].quy;
+      if (q) { conLai = q.conLai; vuot = Math.max(0, Math.round((Number(cu.SoNgay) - q.conLai) * 10) / 10); }
+    }
+    /* Người duyệt ký tên trên giấy in: tên người đang đăng nhập (ô NguoiDuyet là CHỮ, dùng cho bản in). */
+    const tenDuyet = String(req.session.user.hoTen || req.session.user.username || '').slice(0, 100);
+    await pool.request().input('id', sql.Int, id).input('u', sql.Int, req.session.user.userId).input('tt', sql.NVarChar(20), nghiPhep.TT_DA_DUYET).input('ten', sql.NVarChar(100), tenDuyet || null)
+      .query('UPDATE PhieuNghi SET TrangThai=@tt, NguoiDuyetID=@u, DuyetLuc=SYSDATETIME(), NguoiDuyet=ISNULL(NguoiDuyet, @ten), UpdatedAt=SYSDATETIME() WHERE PhieuNghiID=@id');
+    /* Duyệt xong MỚI vào chấm công (máy thắng giấy như cũ) + đánh dấu bảng lương tính lại. */
+    await apVaDanhDauPhieuNghi(pool, [{ tu: cu.TuNgay, den: cu.DenNgay }], `Duyệt ${(nghiPhep.LOAI_NGHI[cu.Loai] || 'giấy nghỉ').toLowerCase()} ${cu.SoPhieu || ('#' + id)} — ${cu.HoTen}`);
+    await thongBaoChoNhanVien(pool, cu.NhanVienID, `Đơn ${cu.SoPhieu || ''} (${cu.TuNgay.split('-').reverse().join('/')} → ${cu.DenNgay.split('-').reverse().join('/')}, ${Number(cu.SoNgay)} ngày) đã được DUYỆT.${vuot > 0 ? ` Lưu ý: vượt quỹ phép ${vuot} ngày — phần vượt KHÔNG lương.` : ''}`, '/#MYPAY/nghiphepcuatoi', 'phep-kq');
+    res.json({ success: true, data: { SoPhieu: cu.SoPhieu, SoNgay: Number(cu.SoNgay), conLai, vuot } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+router.post('/chamcong/phieunghi/:id/tuchoi', requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    if (!(await nghiPhep.coCotTrangThai(pool))) return res.status(400).json({ success: false, message: 'Chưa chạy migration_v916.sql.' });
+    const id = parseInt(req.params.id, 10);
+    const lyDo = String((req.body || {}).lyDo || '').trim().slice(0, 255);
+    if (!lyDo) return res.status(400).json({ success: false, message: 'Ghi lý do từ chối để nhân viên biết.' });
+    const cu = (await pool.request().input('id', sql.Int, id).query(`SELECT p.PhieuNghiID, p.SoPhieu, p.NhanVienID, p.TrangThai, CONVERT(varchar(10), p.TuNgay, 23) AS TuNgay, CONVERT(varchar(10), p.DenNgay, 23) AS DenNgay FROM PhieuNghi p WHERE p.PhieuNghiID=@id`)).recordset[0];
+    if (!cu) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn.' });
+    if (cu.TrangThai !== nghiPhep.TT_CHO_DUYET) return res.status(400).json({ success: false, message: `Đơn đang "${cu.TrangThai}".` });
+    if (!(await quyenDuyetDon(pool, req, cu))) return res.status(403).json({ success: false, message: 'Bạn không có quyền duyệt đơn của người này.' });
+    await pool.request().input('id', sql.Int, id).input('u', sql.Int, req.session.user.userId).input('tt', sql.NVarChar(20), nghiPhep.TT_TU_CHOI).input('ly', sql.NVarChar(255), lyDo)
+      .query('UPDATE PhieuNghi SET TrangThai=@tt, NguoiDuyetID=@u, DuyetLuc=SYSDATETIME(), LyDoTuChoi=@ly, UpdatedAt=SYSDATETIME() WHERE PhieuNghiID=@id');
+    await thongBaoChoNhanVien(pool, cu.NhanVienID, `Đơn ${cu.SoPhieu || ''} (${cu.TuNgay.split('-').reverse().join('/')} → ${cu.DenNgay.split('-').reverse().join('/')}) bị TỪ CHỐI: ${lyDo}`, '/#MYPAY/nghiphepcuatoi', 'phep-kq');
+    res.json({ success: true });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+/* === v10.42 PHEP NAM — KET THUC === */
+
 /* v9.69 (Nguyen 16/11: "Bảng lương của tôi thêm bảng chấm công của nhân viên đó bên cạnh — lấy bảng giờ vào giờ ra"):
    TỰ PHỤC VỤ, chỉ requireAuth, người = Users.NhanVienID của phiên (như /bangluong/cuatoi). Trả ngày/giờ dạng CHUỖI
    (CONVERT) — driver useUTC=true, trả Date là lệch +7 (bài học /chamcong/:id/excel). Đường literal /chamcong/cuatoi
@@ -1529,6 +1830,10 @@ async function tinhBangLuongThang(pool, nam, thang, userId) {
     const coV882 = (await pool.request().query("SELECT COL_LENGTH('HopDongLaoDong','QuyKPI') AS c")).recordset[0].c != null;
     const coBLv890 = (await pool.request().query("SELECT COL_LENGTH('BangLuongChiTiet','KieuLuong') AS c")).recordset[0].c != null;
     const coBLKhongPhep = (await pool.request().query("SELECT COL_LENGTH('BangLuongChiTiet','SoKhongPhep') AS c")).recordset[0].c != null;   // v9.55
+    /* v10.42: phép trong quỹ năm trả nguyên lương CB (migration_v916). Cột chưa có ⇒ tính như cũ (phép không lương) và nói. */
+    const coBLPhepCL = (await pool.request().query("SELECT COL_LENGTH('BangLuongChiTiet','SoPhepCoLuong') AS c")).recordset[0].c != null;
+    let quyPhepMap = new Map(), loiQuyPhep = null;
+    if (coBLPhepCL) { try { quyPhepMap = await phepNam.conTruocThang(pool, nam, thang); } catch (ePN) { console.warn('[payroll] quỹ phép năm: ' + ePN.message); quyPhepMap = new Map(); loiQuyPhep = ePN.message; } }
     /* v9.73: snapshot KieuThuong nhiều kiểu cần cột ≥ NVARCHAR(50) (migration_v899). Cột cũ 10 ký tự ⇒ ghi kiểu ĐẦU + cảnh báo,
        không để INSERT vỡ (tiền vẫn đúng — chỉ nhãn trên phiếu thiếu). */
     const doDaiBLKieu = (await pool.request().query("SELECT COL_LENGTH('BangLuongChiTiet','KieuThuong') AS c")).recordset[0].c;
@@ -1675,6 +1980,8 @@ async function tinhBangLuongThang(pool, nam, thang, userId) {
         ...ngayChuyenCanThang(nam, thang, ngayLeSet, ccTheoNV.get(e.NhanVienID) || [], e.ChuyenCanTinhCN !== false && Number(e.ChuyenCanTinhCN) !== 0),
         soKhongPhep: demKhongPhep({ nam, thang, homNay, ngayVao: e.NgayVao, ngayLe: ngayLeSet,
           dsNgayCoDong: (ccTheoNV.get(e.NhanVienID) || []).map(r => r.ngay) }),   // v9.55
+        /* v10.42: phép có lương = min(P tháng này, quỹ còn TRƯỚC tháng này) — thứ tự tháng, phepNam.conTruocThang. */
+        phepCoLuong: quyPhepMap.has(e.NhanVienID) ? phepNam.tachPhep(g.soPhep, quyPhepMap.get(e.NhanVienID).conTruoc).phepCoLuong : 0,
         tamUng: Number(tamUngMap.get(Number(e.NhanVienID))) || 0,
         dieuChinh: dc.dieuChinh
       });
@@ -1720,6 +2027,10 @@ async function tinhBangLuongThang(pool, nam, thang, userId) {
         rq.input('ThuongKPI', sql.Decimal(14, 2), Number(c.thuongKPI) || 0).input('ThuongSP', sql.Decimal(14, 2), Number(c.thuongSP) || 0).input('ThuongCC', sql.Decimal(14, 2), Number(c.thuongCC) || 0);
         cotThem += ',ThuongKPI,ThuongSP,ThuongCC'; giaTriThem += ',@ThuongKPI,@ThuongSP,@ThuongCC';
       }
+      if (coBLPhepCL) {   // v10.42 (migration_v916) — ảnh chụp phép có lương + tiền, phiếu lương tách dòng
+        rq.input('SoPhepCoLuong', sql.Decimal(6, 2), Number(c.phepCoLuong) || 0).input('LuongPhep', sql.Decimal(14, 2), Number(c.luongPhep) || 0);
+        cotThem += ',SoPhepCoLuong,LuongPhep'; giaTriThem += ',@SoPhepCoLuong,@LuongPhep';
+      }
       await rq.query(`INSERT INTO BangLuongChiTiet (BangLuongID,NhanVienID,Cong,LuongCoBan,LuongNgayCong,PcAnCa,PcTrangPhuc,PcXangXe,PcDienThoai,TangCa,Thuong,TnMienThue,TnChiuThue,BhxhNld,BhytNld,BhtnNld,TongBH,GiamTruBanThan,GiamTruNPT,TnTinhThue,ThueTNCN,TamUng,ThucLinh${cotThem})
           VALUES (@BangLuongID,@NhanVienID,@Cong,@LuongCoBan,@LuongNgayCong,@PcAnCa,@PcTrangPhuc,@PcXangXe,@PcDienThoai,@TangCa,@Thuong,@TnMienThue,@TnChiuThue,@BhxhNld,@BhytNld,@BhtnNld,@TongBH,@GiamTruBanThan,@GiamTruNPT,@TnTinhThue,@ThueTNCN,@TamUng,@ThucLinh${giaTriThem})`);
     }
@@ -1733,6 +2044,9 @@ async function tinhBangLuongThang(pool, nam, thang, userId) {
        cần / xăng (cột v8.82) VẪN tính. */
     if (!coV890) canhBao.unshift('🔴 Máy chủ CHƯA chạy migration_v890.sql: mọi người đang tính theo kiểu lương THÁNG, không BH, không thưởng KPI/SP, không tách thử việc; các cột mới KHÔNG được lưu. Chạy migration rồi tính lại.');
     if (!coBLKhongPhep) canhBao.push('Máy chủ CHƯA chạy migration_v892.sql: cột "Không phép" chưa lưu được; lịch nghỉ lễ / phiếu nghỉ / thưởng chuyên cần bậc thang chưa dùng được.');
+    if (!coBLPhepCL) canhBao.push('Máy chủ CHƯA chạy migration_v916.sql: phép năm đang tính KHÔNG LƯƠNG như cũ (chưa có quỹ phép / phép có lương).');
+    /* v10.42: tính quỹ lỗi ⇒ mọi ngày P tháng này thành KHÔNG lương — phải nói, không im (tiền thật). */
+    if (loiQuyPhep) canhBao.unshift(`🔴 Không tính được quỹ phép năm (${loiQuyPhep}) — tháng này MỌI ngày phép đang tính KHÔNG lương. Sửa lỗi rồi tính lại.`);
     /* v9.79 — xăng = đơn giá đ/NGÀY (hợp đồng) × ngày công thực tế. Hai dòng dưới là lưới chắn TIỀN THẬT:
        số tháng cũ chưa chia (540.000 × 27 = 14,58 triệu một người) đứng trước, vì sai kiểu đó tốn tiền ngay. */
     if (nghiXangSoThang.length) canhBao.unshift(`🔴 TRẢ THỪA: ${nghiXangSoThang.length} hợp đồng khai xăng ≥ 100.000 đ/NGÀY — gần như chắc đang là SỐ THÁNG kiểu cũ (≤ v9.68). Chạy database\\sua_phu_cap_xang_xe_theo_ngay_v972.sql (hoặc sửa tay về đơn giá ngày) rồi tính lại. ${nghiXangSoThang.join('; ')}`);
@@ -2805,7 +3119,553 @@ router.post('/luongtraivaicat/cauhinh', requireAuth, requirePermission('PAYROLL'
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu cấu hình lương cắt: ' + err.message }); }
 });
 
+/* ==================================================================================================
+   🔴 v10.10 — BẢNG LƯƠNG TỔNG HỢP CẢ CÔNG TY + FILE CHUYỂN KHOẢN MẪU TECHCOMBANK (migration_v910)
+
+   Nguyen 24/11/2026: *"Thêm bảng lương tổng hợp của cả công ty bỏ qua GC/in thêu, CTV thiết kế.
+   Xuất ra file CK theo mẫu của Techcombank (tên người thụ hưởng không dấu)."*
+
+   ----------------------------------------------------------------------------------------------
+   GỒM ĐÚNG BỐN NGUỒN (Nguyen chốt 24/11 qua câu hỏi chọn phương án):
+       1. Lương công nhật      — `BangLuongChiTiet.ThucLinh` của bảng lương tháng đó
+       2. Lương khoán may      — loadLuongKhoanMay + tongHopKhoanMay
+       3. Lương là / đóng gói  — loadLuongLaDongGoi + tongHopKhoanMay
+       4. Lương trải vải cắt   — loadSoDoCat + loadGioCongCat + tongHopLuongCat
+   ⛔ KHÔNG gồm **Lương GC / In thêu** và **Lương CTV thiết kế**: hai khoản đó trả cho BÊN NGOÀI
+      (nhà gia công, nhà in thêu, cộng tác viên), không phải nhân viên công ty — gộp vào file chuyển
+      lương là chuyển nhầm đối tượng. Hai tab đó vẫn giữ nguyên, xem riêng.
+
+   🔴 KHÔNG CỘNG THÊM "THƯỞNG THEO SẢN PHẨM" (SL × đơn giá). Nó ĐÃ nằm trong cột Thưởng của lương
+   công nhật từ v9.67 (xem `thuongSanPham` trong tinhBangLuongThang) ⇒ cộng lần nữa là TRẢ GẤP ĐÔI.
+   Nguyen xác nhận 24/11: *"tôi nhầm, vậy bỏ qua"*. Ai định thêm cột "theo sản phẩm" vào bảng này
+   thì dừng lại — nó là CHI TIẾT của cột lương công nhật, không phải khoản thứ năm.
+
+   ⚠️ LƯƠNG CÔNG NHẬT LÀ SỐ **THỰC LĨNH** (đã trừ BH, thuế, tạm ứng, đã cộng điều chỉnh tay); ba
+   khoản khoán là tiền **CHƯA trừ gì** (vốn trả bằng phiếu chi). Vì vậy TỔNG = thực lĩnh + 3 khoản
+   khoán, và đây đúng là số phải chuyển cho người lao động trong tháng. Đừng "chuẩn hoá" bằng cách
+   trừ thêm lần nữa ở đây.
+
+   ⚠️ Chưa bấm "Tính lương" tháng đó ⇒ không có bảng công nhật ⇒ cột 1 = 0 cho mọi người, KHÔNG
+   phải lỗi. Route nói rõ bằng cờ `coBangCongNhat` để màn hình cảnh báo, không im lặng trả 0.
+   ================================================================================================== */
+/* Chuẩn hoá tên ngân hàng để khớp danh mục mã: bỏ dấu, thường hoá, bỏ mọi ký tự không phải chữ/số.
+   Nhờ vậy "MB", "mb bank", "MBBank", "Quân Đội" khai một dòng là khớp được nhiều cách gõ. */
+function khoaNganHang(s) {
+  return khongDau(String(s || '')).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+/* Ba điều khiến một dòng ĐI VÀO FILE CK SẼ BỊ NGÂN HÀNG TRẢ VỀ.
+   🔴 v10.11 (Nguyen: *"Không ràng buộc"*): đây là **CẢNH BÁO**, KHÔNG phải điều kiện loại. Trước đó
+   (v10.10) phần mềm tự loại ba nhóm này khỏi file — nay người dùng tick ai thì xuất người đó, phần
+   mềm chỉ nói trước "dòng này ngân hàng sẽ trả về" rồi để người quyết định.
+   Tách thành hàm THUẦN để bộ tự kiểm chạy thật được và để màn hình + 2 file Excel dùng CHUNG một luật. */
+function canhBaoCK(r) {
+  if (!(Number(r.Tong) > 0)) return 'Tổng = 0 (hoặc âm do tạm ứng nhiều hơn lương)';
+  if (!String(r.SoTaiKhoanNH || '').trim()) return 'Chưa khai số tài khoản ở hồ sơ nhân sự';
+  if (!String(r.MaNganHang || '').trim()) return `Chưa khai mã ngân hàng cho "${r.TenNganHang || '(trống)'}"`;
+  return '';
+}
+/* ==================================================================================================
+   v10.12 — CÁC Ô CỦA MỘT TÀI KHOẢN NHẬN LƯƠNG, thêm dần qua migration v911 + v912.
+   🔴 Dò cột CÓ THẬT trước khi SELECT / UPDATE: máy thật có thể mới chạy tới v911, hoặc chạy v912 mà
+   chưa v911 — chạy thiếu một cái thì phần còn lại VẪN phải xem và lưu được, không trắng cả bảng
+   tiền chỉ vì một cột phụ. Danh sách là HẰNG SỐ trong mã (danh sách trắng), không nhận từ người
+   dùng, nên ghép thẳng vào câu SQL là an toàn.
+   ================================================================================================== */
+const COT_NH_TUY_CHON = ['HinhThucTraLuong', 'TenChuTaiKhoan', 'TinhThanhNH', 'MaNganHangNV'];
+const _cacheCot = new Map();   // bang|cot -> có / không; hết phiên pm2 là quên, đủ để khỏi hỏi lại mỗi lần vẽ bảng
+async function cotCoThat(pool, bang, ds) {
+  const chuaBiet = ds.filter(c => !_cacheCot.has(bang + '|' + c));
+  if (chuaBiet.length) {
+    try {
+      const co = new Set((await pool.request().query(
+        `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = '${bang}'`)).recordset
+        .map(r => String(r.COLUMN_NAME)));
+      chuaBiet.forEach(c => _cacheCot.set(bang + '|' + c, co.has(c)));
+    } catch (e) { chuaBiet.forEach(c => _cacheCot.set(bang + '|' + c, false)); }
+  }
+  return ds.filter(c => _cacheCot.get(bang + '|' + c));
+}
+/* v10.11 — tên hiển thị của hình thức trả lương. Chỉ hai giá trị + "chưa khai"; chưa khai KHÔNG phải
+   lỗi (migration_v911 cố ý không DEFAULT, không CHECK — "không ràng buộc"). */
+const HINH_THUC = { CK: 'Chuyển khoản', TM: 'Tiền mặt' };
+function tenHinhThuc(v) { return HINH_THUC[String(v || '').trim().toUpperCase()] || '(chưa khai)'; }
+/* MỘT dòng của file CK Techcombank — ĐÚNG thứ tự tám cột của mẫu. Thuần, không CSDL, để bộ tự kiểm
+   khẳng định được hai điều nguy hiểm nhất: cột D không dấu, cột E/G giữ nguyên chuỗi. */
+function dongCKTechcombank(r, cfg) {
+  const c = cfg || {};
+  return [
+    c.soThamChieu || '',                       // A Reference number
+    c.tkCongTy || '',                          // B From Account
+    round0(r.Tong),                            // C Amount (VND) — kiểu SỐ
+    tenThuHuong(r),                            // D Beneficiary name — KHÔNG DẤU, tên trên TÀI KHOẢN
+    String(r.SoTaiKhoanNH || '').trim(),       // E Beneficiary Account — CHUỖI
+    c.dienGiai || '',                          // F Description
+    String(r.MaNganHang || '').trim(),         // G Beneficiary Bank code — CHUỖI
+    r.TenNganHangCK || r.TenNganHang || ''     // H Beneficiary Bank name
+  ];
+}
+/* 🔴 v10.12 — TÊN NGƯỜI THỤ HƯỞNG = tên trên TÀI KHOẢN, không phải tên trong hồ sơ.
+   `TenChuTaiKhoan` (migration_v912) có thì dùng; để trống mới lùi về `HoTen` như cũ. Sai tên là
+   ngân hàng TRẢ VỀ dòng đó — mà tên hồ sơ khác tên tài khoản là chuyện thường (đổi tên sau khi lấy
+   chồng, tên gọi khác giấy tờ, nhận lương qua tài khoản người thân).
+   Bỏ dấu + viết thường ở ĐÂY, không bắt kế toán gõ sẵn không dấu khi khai hồ sơ. */
+function tenThuHuong(r) {
+  const ten = String((r && r.TenChuTaiKhoan) || '').trim() || String((r && r.HoTen) || '').trim();
+  return khongDau(ten).toLowerCase();
+}
+async function loadMaNganHang(pool) {
+  const map = new Map();
+  try {
+    (await pool.request().query('SELECT TenNganHang, MaNganHang, TenNganHangCK FROM DanhMucMaNganHang')).recordset
+      .forEach(r => map.set(khoaNganHang(r.TenNganHang), { ma: String(r.MaNganHang || '').trim(), tenCK: r.TenNganHangCK || '' }));
+  } catch (e) { /* chưa chạy migration_v910 ⇒ map rỗng, màn hình báo "chưa khai mã ngân hàng" */ }
+  return map;
+}
+
+/* MỘT nguồn số cho cả màn hình LẪN file CK — gọi lại ĐÚNG các loader của từng tab, không viết câu
+   SQL thứ hai (bài học "ba màn chép tay ba câu SQL"). */
+async function loadLuongTongHop(pool, nam, thang) {
+  const bl = await loadBangLuong(pool, nam, thang);
+  const khoanMay = tongHopKhoanMay(await loadLuongKhoanMay(pool, nam, thang));
+  const laDG = tongHopKhoanMay(await loadLuongLaDongGoi(pool, nam, thang));
+  const cfgCat = await getCauHinhLuongCat(pool);
+  const thCat = tongHopLuongCat(await loadSoDoCat(pool, nam, thang, cfgCat.donGia),
+                                await loadGioCongCat(pool, nam, thang));
+
+  const m = new Map();
+  const lay = (nvId, hoTen, maNV) => {
+    const k = Number(nvId);
+    if (!m.has(k)) m.set(k, { NhanVienID: k, MaNhanVien: maNV || '', HoTen: hoTen || '',
+      SoTaiKhoanNH: '', TenNganHang: '', ChiNhanhNH: '', HinhThucTraLuong: '',
+      TenChuTaiKhoan: '', TinhThanhNH: '', MaNganHangNV: '',   // v10.12
+      CongNhat: 0, KhoanMay: 0, LaDongGoi: 0, TraiVaiCat: 0, Tong: 0 });
+    const r = m.get(k);
+    if (!r.HoTen && hoTen) r.HoTen = hoTen;
+    if (!r.MaNhanVien && maNV) r.MaNhanVien = maNV;
+    return r;
+  };
+  (bl ? bl.rows : []).forEach(r => {
+    const x = lay(r.NhanVienID, r.HoTen, r.MaNhanVien);
+    x.CongNhat = Number(r.ThucLinh) || 0;
+    x.SoTaiKhoanNH = r.SoTaiKhoanNH || '';
+    x.TenNganHang = r.TenNganHang || '';
+  });
+  khoanMay.forEach(r => { lay(r.NhanVienID, r.HoTen, r.MaNhanVien).KhoanMay = Number(r.ThanhTien) || 0; });
+  laDG.forEach(r => { lay(r.NhanVienID, r.HoTen, r.MaNhanVien).LaDongGoi = Number(r.ThanhTien) || 0; });
+  (thCat.nhanVien || []).forEach(r => { lay(r.NhanVienID, r.HoTen, r.MaNhanVien).TraiVaiCat = Number(r.ThanhTien) || 0; });
+
+  /* Đọc hồ sơ nhân viên cho MỌI người trong bảng (v10.11), không chỉ người thiếu số tài khoản:
+       · người CHỈ có lương khoán không nằm trong bảng công nhật ⇒ số tài khoản phải đọc bù, nếu
+         không thì họ rơi khỏi file CK mà không ai biết;
+       · `HinhThucTraLuong` (v10.11 — CK / TM / chưa khai) và `ChiNhanhNH` chỉ có ở hồ sơ.
+     🔴 `HinhThucTraLuong` đọc bằng khối try riêng: chưa chạy migration_v911 thì cột không tồn tại,
+     cả câu SELECT sẽ lỗi và bảng lương TRẮNG — một cột phụ không được phép làm hỏng bảng tiền. */
+  const dsId = [...m.values()].map(r => r.NhanVienID).filter(Number.isInteger);
+  if (dsId.length) {
+    /* v10.12: DÒ cột có thật rồi mới dựng SELECT, thay cho try/catch hai câu của v10.11 — chạy
+       migration_v911 mà chưa v912 (hoặc ngược lại) vẫn đọc được đúng phần có. */
+    const coCot = await cotCoThat(pool, 'NhanVien', COT_NH_TUY_CHON);
+    const theM = coCot.length ? ', ' + coCot.join(', ') : '';
+    (await pool.request().query(
+      `SELECT NhanVienID, MaNhanVien, HoTen, SoTaiKhoanNH, TenNganHang, ChiNhanhNH${theM}
+         FROM NhanVien WHERE NhanVienID IN (${dsId.join(',')})`)).recordset
+      .forEach(nv => {
+        const r = m.get(Number(nv.NhanVienID));
+        if (!r) return;
+        r.SoTaiKhoanNH = r.SoTaiKhoanNH || nv.SoTaiKhoanNH || '';
+        r.TenNganHang = r.TenNganHang || nv.TenNganHang || '';
+        r.ChiNhanhNH = nv.ChiNhanhNH || '';
+        r.HinhThucTraLuong = nv.HinhThucTraLuong || '';     // v10.11
+        r.TenChuTaiKhoan = nv.TenChuTaiKhoan || '';         // v10.12
+        r.TinhThanhNH = nv.TinhThanhNH || '';               // v10.12
+        r.MaNganHangNV = nv.MaNganHangNV || '';             // v10.12
+        if (!r.HoTen) r.HoTen = nv.HoTen || '';
+        if (!r.MaNhanVien) r.MaNhanVien = nv.MaNhanVien || '';
+      });
+  }
+
+  const maNH = await loadMaNganHang(pool);
+  /* 🔴 BỎ người KHÔNG CÓ KHOẢN NÀO trong tháng (cả bốn cột đều 0). `loadGioCongCat` trả về MỌI nhân
+     viên bộ phận Cắt kể cả người không có giờ công nào, nên nếu giữ lại thì bảng đầy dòng 0 đ và
+     băng cảnh báo réo "n người sẽ không có trong file CK" cho những người vốn chẳng phải trả đồng
+     nào — báo động giả làm kế toán bỏ qua cảnh báo thật. Vẫn GIỮ dòng có tổng ÂM (tạm ứng nhiều hơn
+     lương) vì đó là việc phải xử lý, và đếm số dòng đã bỏ để không giấu. */
+  const toanBo = [...m.values()];
+  const boQua = toanBo.filter(r => !r.CongNhat && !r.KhoanMay && !r.LaDongGoi && !r.TraiVaiCat).length;
+  const rows = toanBo.filter(r => r.CongNhat || r.KhoanMay || r.LaDongGoi || r.TraiVaiCat).map(r => {
+    r.Tong = r.CongNhat + r.KhoanMay + r.LaDongGoi + r.TraiVaiCat;
+    const hit = maNH.get(khoaNganHang(r.TenNganHang));
+    /* v10.12 — mã khai RIÊNG cho người này đè lên mã tra theo tên ngân hàng: ai gõ tên ngân hàng lạ
+       quá thì khai thẳng mã cho người đó, khỏi phải đi sửa danh mục. Nói rõ mã lấy từ đâu để lúc
+       đối chiếu không phải đoán. */
+    r.MaNganHang = String(r.MaNganHangNV || '').trim() || (hit ? hit.ma : '');
+    r.NguonMaNH = String(r.MaNganHangNV || '').trim() ? 'nv' : (hit && hit.ma ? 'dm' : '');
+    r.TenNganHangCK = hit ? hit.tenCK : '';
+    r.TenThuHuongCK = tenThuHuong(r);   // tên sẽ in vào cột D của file CK, để màn hình soi trước
+    r.CanhBaoCK = canhBaoCK(r);   // một luật dùng chung cho màn hình + 2 file Excel
+    /* v10.11 — GỢI Ý tick sẵn, KHÔNG phải luật chặn: trả lương tiền mặt hoặc tổng ≤ 0 thì bỏ tick,
+       còn lại tick sẵn. Người dùng tick/bỏ tick tuỳ ý, kể cả người ghi "Tiền mặt" (Nguyen: "không
+       ràng buộc"). Thiếu số tài khoản / thiếu mã ngân hàng VẪN tick sẵn — chỉ cảnh báo, vì bỏ tick
+       hộ là lại rơi về đúng cái "tự loại người ra khỏi file" mà anh không muốn. */
+    r.MacDinhChon = r.HinhThucTraLuong !== 'TM' && r.Tong > 0;
+    return r;
+  }).sort((a, b) => String(a.HoTen).localeCompare(String(b.HoTen), 'vi'));
+
+  const tong = rows.reduce((s, r) => ({
+    CongNhat: s.CongNhat + r.CongNhat, KhoanMay: s.KhoanMay + r.KhoanMay,
+    LaDongGoi: s.LaDongGoi + r.LaDongGoi, TraiVaiCat: s.TraiVaiCat + r.TraiVaiCat, Tong: s.Tong + r.Tong
+  }), { CongNhat: 0, KhoanMay: 0, LaDongGoi: 0, TraiVaiCat: 0, Tong: 0 });
+  return { nam, thang, rows, tong, coBangCongNhat: !!bl, soNguoiKhongCoKhoanNao: boQua,
+    soCanhBao: rows.filter(r => r.CanhBaoCK).length,
+    soTienMat: rows.filter(r => r.HinhThucTraLuong === 'TM').length,
+    soChuaKhaiHinhThuc: rows.filter(r => !r.HinhThucTraLuong).length };
+}
+
+router.get('/tonghop', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const cfg = await getConfig(pool);
+    res.json({ success: true, data: Object.assign(d, {
+      ck: { taiKhoanCongTy: cfg.CKTaiKhoanCongTy || '', soThamChieu: cfg.CKSoThamChieu || '', dienGiai: cfg.CKDienGiai || '' }
+    }) });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+
+/* ==================================================================================================
+   FILE CHUYỂN KHOẢN — ĐÚNG MẪU TECHCOMBANK (ảnh mẫu Nguyen gửi 24/11).
+   Tám cột, tiêu đề hai dòng Anh/Việt ở DÒNG 1, dữ liệu từ DÒNG 2:
+     A Reference number / Số tham chiếu          — hằng số của lô (cấu hình, mẫu ghi "AX04")
+     B From Account / Tài khoản chuyển tiền      — tài khoản công ty (cấu hình), tối đa 14 ký tự số
+     C Amount (VND) / Số tiền                    — CHỈ ký tự số ⇒ ghi kiểu SỐ, không định dạng tiền tệ
+     D Beneficiary name / Tên người thụ hưởng    — 🔴 KHÔNG DẤU (yêu cầu của Nguyen + của ngân hàng)
+     E Beneficiary Account / Tài khoản đích      — 🔴 kiểu CHUỖI: số TK bắt đầu bằng 0 mà ghi kiểu số
+                                                   là mất số 0 đầu ⇒ sai tài khoản
+     F Description / Diễn giải                   — mẫu ghi "T9" ⇒ mặc định "T<tháng>"
+     G Beneficiary Bank code / Mã ngân hàng hưởng— 8 ký tự số, lấy từ DanhMucMaNganHang (CHUỖI)
+     H Beneficiary Bank name / Tên ngân hàng hưởng— không bắt buộc
+   ⚠️ Mẫu KHÔNG có cột Validation/Province/Branch như file CK cũ (/bangluong/ck) — giữ nguyên route
+   cũ, KHÔNG sửa đè: hai ngân hàng hai mẫu, đè nhau là tháng sau không xuất được cho bên kia.
+
+   🔴 v10.11 — NGƯỜI DÙNG CHỌN AI VÀO FILE, PHẦN MỀM KHÔNG TỰ LOẠI AI (Nguyen: *"Xuất file CK chọn
+   người xuất file chứ không xuất hết… Không ràng buộc"*):
+     · `?ids=1,2,3` ⇒ xuất **đúng** những người đó, theo đúng thứ tự của bảng. Thiếu số tài khoản hay
+       thiếu mã ngân hàng thì ô đó **để trống** chứ không bỏ dòng — màn hình đã hỏi trước khi tải.
+     · Không truyền `ids` (gọi thẳng URL) ⇒ lùi về mặc định an toàn: mọi người **không** có cảnh báo
+       và **không** ghi "trả tiền mặt".
+     · Thiếu Số tham chiếu / Tài khoản công ty ⇒ **vẫn xuất**, để trống hai ô đó và ghi cảnh báo
+       trong file (v10.10 chặn 400, nay bỏ chặn theo yêu cầu "không ràng buộc"; màn hình vẫn hỏi
+       một câu trước khi tải để không ai lỡ tay).
+   🔴 DÒNG NÀO SẼ BỊ NGÂN HÀNG TRẢ VỀ THÌ PHẢI NÓI RA (bài học v9.32) — ghi ngay dưới bảng, trong
+   chính file, kèm lý do từng người; nhưng **vẫn nằm trong file** nếu người dùng đã chọn.
+   ================================================================================================== */
+router.get('/tonghop/ck-techcombank', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const cfg = await getConfig(pool);
+    const soThamChieu = String(cfg.CKSoThamChieu || '').trim();
+    const tkCongTy = String(cfg.CKTaiKhoanCongTy || '').trim();
+    const dienGiai = String(cfg.CKDienGiai || '').trim().replace(/\{thang\}/gi, String(thang)).replace(/\{nam\}/gi, String(nam))
+      || ('T' + thang);
+    /* v10.11: KHÔNG chặn nữa (Nguyen: "không ràng buộc"). Thiếu cấu hình thì vẫn xuất, để trống ô đó
+       và ghi cảnh báo trong file; màn hình đã hỏi một câu trước khi tải nên không ai lỡ tay. */
+    const thieuCauHinh = [!soThamChieu ? 'Số tham chiếu (cột A)' : null,
+      !tkCongTy ? 'Tài khoản chuyển tiền của công ty (cột B)' : null].filter(Boolean);
+    /* ids = đúng những người người dùng đã tick trên màn hình. Lọc theo DANH SÁCH đã tải (d.rows)
+       chứ không truy vấn riêng theo id — cùng một nguồn số, không có đường thứ hai. */
+    const chon = String(req.query.ids || '').split(',').map(x => parseInt(x, 10)).filter(Number.isInteger);
+    const dsXuat = chon.length
+      ? d.rows.filter(r => chon.indexOf(Number(r.NhanVienID)) !== -1)
+      : d.rows.filter(r => !r.CanhBaoCK && r.HinhThucTraLuong !== 'TM');
+    if (!dsXuat.length) {
+      return res.status(400).json({ success: false, message: 'Không có người nào để xuất — chưa tick ai, hoặc những người đã tick không còn trong bảng của kỳ này.' });
+    }
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Sheet1');
+    const td = ws.addRow([
+      'Reference number\nSố tham chiếu\n(Nhập ký tự số/chữ. Tránh các ký tự đặc biệt)',
+      'From Account\nTài khoản chuyển tiền\n(Nhập tối đa 14 ký tự số)',
+      'Amount (VND)\nSố tiền\n(Chỉ nhập ký tự số)',
+      'Beneficiary name\nTên người thụ hưởng\n(Nhập ký tự số và chữ)',
+      'Beneficiary Account\nTài khoản đích\n(Nhập ký tự số và chữ)',
+      'Description\nDiễn giải\n(Nhập tối đa 100 ký tự. Tránh các ký tự đặc biệt)',
+      'Beneficiary Bank code\nMã ngân hàng hưởng\n(Nhập 8 ký tự số)',
+      'Beneficiary Bank name\nTên ngân hàng hưởng\n(Không bắt buộc nhập)'
+    ]);
+    td.font = { bold: true };
+    td.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+    ws.getRow(1).height = 52;
+    /* v10.11: MỌI người đã chọn đều có dòng trong file — kể cả người đang thiếu thông tin (ô đó để
+       trống). Cái danh sách dưới bảng đổi nghĩa: từ "những người BỊ LOẠI" thành "những dòng NGÂN
+       HÀNG SẼ TRẢ VỀ, sửa rồi xuất lại". */
+    const canhBao = [];
+    dsXuat.forEach(r => {
+      if (r.CanhBaoCK) {
+        canhBao.push(`${r.MaNhanVien || ''} ${r.HoTen} — ${r.CanhBaoCK}`
+          + (r.Tong ? ` (tổng ${Math.round(r.Tong).toLocaleString('vi-VN')}đ)` : ''));
+      }
+      const dong = ws.addRow(dongCKTechcombank(r, { soThamChieu, tkCongTy, dienGiai }));
+      /* Ép CHUỖI cho B / E / G — Excel tự nuốt số 0 đầu nếu để kiểu số, và ngân hàng đọc ra sai
+         tài khoản / sai mã. Đây là lỗi im lặng nhất của mọi file CK. */
+      ['B', 'E', 'G'].forEach(c => { dong.getCell(c).numFmt = '@'; });
+      dong.getCell('C').numFmt = '#,##0';
+      /* Dòng thiếu thông tin tô đỏ nhạt ngay trong file — mở ra là thấy, khỏi dò theo tên. */
+      if (r.CanhBaoCK) dong.eachCell(c => { c.font = { color: { argb: 'FFC00000' } }; });
+    });
+    if (thieuCauHinh.length) {
+      ws.addRow([]);
+      const h0 = ws.addRow(['⚠️ CHƯA KHAI: ' + thieuCauHinh.join(' và ')
+        + ' — các ô đó đang TRỐNG. Khai ở Tính lương → Lương tổng hợp → "Cấu hình chuyển khoản" rồi xuất lại.']);
+      h0.font = { bold: true, color: { argb: 'FFC00000' } };
+    }
+    if (canhBao.length) {
+      ws.addRow([]);
+      const h = ws.addRow(['⚠️ ' + canhBao.length + ' dòng THIẾU THÔNG TIN, ngân hàng sẽ trả về — sửa rồi xuất lại:']);
+      h.font = { bold: true, color: { argb: 'FFC00000' } };
+      canhBao.forEach(x => ws.addRow(['', x]));
+    }
+    ws.addRow([]);
+    ws.addRow(['', `Đã xuất ${dsXuat.length} người · tổng ${Math.round(dsXuat.reduce((s, r) => s + Number(r.Tong || 0), 0)).toLocaleString('vi-VN')}đ · kỳ lương T${thang}/${nam}`]);
+    [18, 20, 16, 28, 24, 16, 20, 34].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="CK_Techcombank_T${thang}_${nam}.xlsx"`);
+    res.end(Buffer.from(buf));
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+
+/* Excel của chính bảng tổng hợp đang xem (để lưu / đối chiếu, KHÔNG phải file gửi ngân hàng). */
+router.get('/tonghop/excel', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(`Luong tong hop T${thang}`);
+    ws.addRow([`BẢNG LƯƠNG TỔNG HỢP THÁNG ${thang}/${nam} — không gồm GC/In thêu và CTV thiết kế`]).font = { bold: true, size: 13 };
+    ws.addRow([]);
+    ws.addRow(['STT', 'Mã NV', 'Họ tên', 'Lương công nhật (thực lĩnh)', 'Khoán may', 'Là / đóng gói',
+      'Trải vải cắt', 'TỔNG PHẢI TRẢ', 'Hình thức', 'Tên thụ hưởng (in vào file CK)', 'Số tài khoản',
+      'Ngân hàng', 'Chi nhánh', 'Mã NH', 'Ghi chú']).font = { bold: true };
+    d.rows.forEach((r, i) => {
+      const dong = ws.addRow([i + 1, r.MaNhanVien, r.HoTen, round0(r.CongNhat), round0(r.KhoanMay),
+        round0(r.LaDongGoi), round0(r.TraiVaiCat), round0(r.Tong), tenHinhThuc(r.HinhThucTraLuong),
+        r.TenThuHuongCK || '', String(r.SoTaiKhoanNH || ''), r.TenNganHang || '', r.ChiNhanhNH || '',
+        String(r.MaNganHang || ''), r.CanhBaoCK || '']);
+      ['K', 'N'].forEach(c => { dong.getCell(c).numFmt = '@'; });
+      if (r.CanhBaoCK) dong.getCell('O').font = { color: { argb: 'FFC00000' } };
+    });
+    const t = ws.addRow(['', '', 'TỔNG CỘNG', round0(d.tong.CongNhat), round0(d.tong.KhoanMay),
+      round0(d.tong.LaDongGoi), round0(d.tong.TraiVaiCat), round0(d.tong.Tong), '', '', '', '', '', '', '']);
+    t.font = { bold: true };
+    ['D', 'E', 'F', 'G', 'H'].forEach(c => { ws.getColumn(c).numFmt = '#,##0'; });
+    [6, 12, 26, 20, 14, 14, 14, 18, 14, 26, 20, 26, 20, 12, 40].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    const buf = await wb.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="Luong_tong_hop_T${thang}_${nam}.xlsx"`);
+    res.end(Buffer.from(buf));
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+
+/* ---------------- Cấu hình chuyển khoản (3 ô) ---------------- */
+router.put('/tonghop/cauhinh-ck', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const b = req.body || {};
+    await pool.request()
+      .input('tk', sql.VarChar(20), nn(String(b.taiKhoanCongTy || '').trim()))
+      .input('tc', sql.NVarChar(50), nn(String(b.soThamChieu || '').trim()))
+      .input('dg', sql.NVarChar(100), nn(String(b.dienGiai || '').trim()))
+      .query('UPDATE CauHinhLuong SET CKTaiKhoanCongTy=@tk, CKSoThamChieu=@tc, CKDienGiai=@dg, UpdatedAt=SYSDATETIME() WHERE ID=1');
+    res.json({ success: true });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu cấu hình chuyển khoản: ' + err.message }); }
+});
+
+/* ==================================================================================================
+   v10.11 — ĐẶT HÌNH THỨC TRẢ LƯƠNG HÀNG LOẠT + BỔ SUNG THÔNG TIN NGÂN HÀNG NGAY TRÊN MÀN LƯƠNG
+   Nguyen 24/11: *"Tạo được nhóm người kiểu trả lương tài khoản hay tiền mặt. Chọn người và bổ sung
+   thông tin. Không ràng buộc."*
+
+   🔴 Hai route này GHI VÀO HỒ SƠ NHÂN SỰ (`NhanVien`) từ phân hệ Tính lương. Cố ý giới hạn đúng các
+   cột của MỘT TÀI KHOẢN NHẬN LƯƠNG — `SoTaiKhoanNH`, `TenNganHang`, `ChiNhanhNH`, `HinhThucTraLuong`
+   (v911), `TenChuTaiKhoan`, `TinhThanhNH`, `MaNganHangNV` (v912).
+   KHÔNG đụng lương, bộ phận, trạng thái lao động: người làm lương không nên sửa được hợp đồng của
+   người khác chỉ vì đang ở màn này. Ai muốn sửa phần còn lại thì vào Nhân sự như cũ.
+   ================================================================================================== */
+router.put('/tonghop/hinhthuc', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const b = req.body || {};
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => parseInt(x, 10)).filter(Number.isInteger);
+    if (!ids.length) return res.status(400).json({ success: false, message: 'Chưa chọn người nào.' });
+    /* '' (rỗng) = XOÁ hình thức, trả về "chưa khai" — phải cho đường lùi, lỡ tay đặt nhầm cả nhóm
+       thì còn gỡ ra được. */
+    const ht = String(b.hinhThuc || '').trim().toUpperCase();
+    if (ht && !HINH_THUC[ht]) return res.status(400).json({ success: false, message: 'Hình thức không hợp lệ (chỉ CK / TM / để trống).' });
+    const r = await pool.request().input('ht', sql.VarChar(10), nn(ht))
+      .query(`UPDATE NhanVien SET HinhThucTraLuong = @ht WHERE NhanVienID IN (${ids.join(',')})`);
+    res.json({ success: true, data: { capNhat: r.rowsAffected && r.rowsAffected[0] ? r.rowsAffected[0] : ids.length, hinhThuc: ht } });
+  } catch (err) {
+    console.error(err);
+    /* Chưa chạy migration_v911 thì nói thẳng tên file, đừng để người dùng đoán "sao bấm không ăn". */
+    const thieuCot = /HinhThucTraLuong/i.test(String(err.message || ''));
+    res.status(400).json({ success: false, message: thieuCot
+      ? 'Chưa có cột NhanVien.HinhThucTraLuong — chạy database\\migration_v911.sql rồi pm2 restart.'
+      : 'Lỗi khi đặt hình thức trả lương: ' + err.message });
+  }
+});
+router.put('/tonghop/nhanvien/:id', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ success: false, message: 'Thiếu mã nhân viên.' });
+    const b = req.body || {};
+    const ht = String(b.hinhThucTraLuong || '').trim().toUpperCase();
+    if (ht && !HINH_THUC[ht]) return res.status(400).json({ success: false, message: 'Hình thức không hợp lệ (chỉ CK / TM / để trống).' });
+    /* ⛔ KHÔNG kiểm "số tài khoản phải toàn số" / "phải đủ n chữ số": Nguyen chốt KHÔNG RÀNG BUỘC.
+       Số tài khoản vài ngân hàng có chữ, có gạch; chặn ở đây là lại không nhập được. Sai thì file CK
+       báo ở cột cảnh báo. Chỉ cắt khoảng trắng thừa. */
+    const chuoi = (v) => String(v == null ? '' : v).trim();
+    /* v10.12 — ĐỦ các ô của một tài khoản nhận lương. Ba ô đầu có từ lâu; bốn ô sau là cột THÊM DẦN
+       (v911, v912) nên chỉ ghi khi CSDL thật đã có cột — máy mới chạy tới v911 vẫn lưu được phần của
+       nó, không vỡ cả nút Lưu vì một cột chưa kịp thêm. */
+    const dat = {
+      SoTaiKhoanNH:     { kieu: sql.NVarChar(50), gt: chuoi(b.soTaiKhoanNH) },
+      TenNganHang:      { kieu: sql.NVarChar(200), gt: chuoi(b.tenNganHang) },
+      ChiNhanhNH:       { kieu: sql.NVarChar(200), gt: chuoi(b.chiNhanhNH) },
+      HinhThucTraLuong: { kieu: sql.VarChar(10), gt: ht, tuyChon: true },
+      TenChuTaiKhoan:   { kieu: sql.NVarChar(200), gt: chuoi(b.tenChuTaiKhoan), tuyChon: true },
+      TinhThanhNH:      { kieu: sql.NVarChar(200), gt: chuoi(b.tinhThanhNH), tuyChon: true },
+      MaNganHangNV:     { kieu: sql.VarChar(20), gt: chuoi(b.maNganHangNV), tuyChon: true }
+    };
+    const coCot = await cotCoThat(pool, 'NhanVien', COT_NH_TUY_CHON);
+    const ghi = Object.keys(dat).filter(c => !dat[c].tuyChon || coCot.indexOf(c) !== -1);
+    const rq = pool.request().input('id', sql.Int, id);
+    ghi.forEach((c, i) => rq.input('p' + i, dat[c].kieu, nn(dat[c].gt)));
+    await rq.query(`UPDATE NhanVien SET ${ghi.map((c, i) => c + '=@p' + i).join(', ')} WHERE NhanVienID=@id`);
+    /* Trả về cột nào CHƯA có để màn hình nói thẳng tên file migration còn thiếu, thay vì im lặng
+       nuốt mất ô người dùng vừa gõ. */
+    res.json({ success: true, data: { thieuCot: COT_NH_TUY_CHON.filter(c => coCot.indexOf(c) === -1) } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu thông tin ngân hàng: ' + err.message }); }
+});
+
+/* ---------------- Danh mục MÃ NGÂN HÀNG ----------------
+   🔴 Mã 8 số là dữ liệu của ngân hàng — phần mềm KHÔNG đoán. Hai đường khai:
+     · gõ tay từng dòng
+     · "Nhập từ file CK cũ": đọc đúng hai cột G (mã) + H (tên ngân hàng) của chính file mẫu
+       Techcombank, ghép với tên ngân hàng đang gõ trong hồ sơ nhân viên. Không transcribe bằng tay
+       ⇒ không sai một chữ số nào. */
+router.get('/manganhang', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const rows = (await pool.request().query(
+      'SELECT ID, TenNganHang, MaNganHang, TenNganHangCK, GhiChu FROM DanhMucMaNganHang ORDER BY TenNganHang')).recordset;
+    /* Kèm danh sách tên ngân hàng ĐANG DÙNG trong hồ sơ nhân viên mà CHƯA có mã — đó chính là việc
+       còn phải làm, hiện ngay cạnh bảng thay vì bắt người dùng tự đối chiếu 47 hồ sơ. */
+    const dangDung = (await pool.request().query(
+      `SELECT TenNganHang, COUNT(*) AS SoNV FROM NhanVien
+        WHERE ISNULL(LTRIM(RTRIM(TenNganHang)), N'') <> N''
+          AND ISNULL(TrangThaiLaoDong, N'') <> N'Đã nghỉ việc'
+        GROUP BY TenNganHang ORDER BY COUNT(*) DESC`)).recordset;
+    const co = new Set(rows.map(r => khoaNganHang(r.TenNganHang)));
+    res.json({ success: true, data: { rows, chuaCoMa: dangDung.filter(x => !co.has(khoaNganHang(x.TenNganHang))) } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+router.put('/manganhang', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const ds = Array.isArray(req.body && req.body.rows) ? req.body.rows : [];
+    let luu = 0;
+    for (const r of ds) {
+      const ten = String(r.tenNganHang || '').trim();
+      const ma = String(r.maNganHang || '').trim();
+      if (!ten || !ma) continue;
+      /* MERGE theo TÊN (có UNIQUE index) — gửi lại cùng tên là SỬA, không đẻ dòng thứ hai. */
+      await pool.request()
+        .input('ten', sql.NVarChar(200), ten).input('ma', sql.VarChar(20), ma)
+        .input('tenCK', sql.NVarChar(200), nn(String(r.tenNganHangCK || '').trim()))
+        .input('gc', sql.NVarChar(255), nn(String(r.ghiChu || '').trim()))
+        .query(`MERGE DanhMucMaNganHang AS t USING (SELECT @ten AS TenNganHang) AS s ON t.TenNganHang = s.TenNganHang
+                WHEN MATCHED THEN UPDATE SET MaNganHang=@ma, TenNganHangCK=@tenCK, GhiChu=@gc
+                WHEN NOT MATCHED THEN INSERT (TenNganHang, MaNganHang, TenNganHangCK, GhiChu)
+                     VALUES (@ten, @ma, @tenCK, @gc);`);
+      luu++;
+    }
+    res.json({ success: true, data: { luu } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu mã ngân hàng: ' + err.message }); }
+});
+router.delete('/manganhang/:id', requireAuth, requirePermission('PAYROLL', 'delete'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    await pool.request().input('id', sql.Int, req.params.id).query('DELETE FROM DanhMucMaNganHang WHERE ID=@id');
+    res.json({ success: true });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+/* Đọc hai cột G + H của một file CK Techcombank CŨ (file mẫu kế toán đang dùng) rồi ghép vào tên
+   ngân hàng của nhân viên — XEM TRƯỚC, chưa ghi. Người dùng đối chiếu rồi bấm Lưu (PUT ở trên). */
+router.post('/manganhang/doc-file-ck', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop', 'view'),
+  upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Chưa chọn file.' });
+    const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    if (!ws) return res.status(400).json({ success: false, message: 'File không có sheet nào.' });
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: false, blankrows: false });
+    /* Cột G = chỉ số 6, H = 7 theo đúng mẫu. Bỏ dòng tiêu đề (chứa chữ "Bank code"). */
+    const cap = new Map();
+    aoa.forEach(row => {
+      const r = row || [];
+      const ma = String(r[6] == null ? '' : r[6]).trim();
+      const ten = String(r[7] == null ? '' : r[7]).trim();
+      if (!/^\d{6,12}$/.test(ma)) return;          // chỉ nhận ô mã toàn chữ số
+      if (!ten) return;
+      if (!cap.has(ma)) cap.set(ma, ten);
+    });
+    const pool = await getPool();
+    const dangDung = (await pool.request().query(
+      `SELECT TenNganHang, COUNT(*) AS SoNV FROM NhanVien
+        WHERE ISNULL(LTRIM(RTRIM(TenNganHang)), N'') <> N''
+          AND ISNULL(TrangThaiLaoDong, N'') <> N'Đã nghỉ việc'
+        GROUP BY TenNganHang`)).recordset;
+    /* Ghép tên ngân hàng trong hồ sơ với tên trong file theo TỪ KHOÁ viết tắt trong ngoặc (BIDV, VCB,
+       MB...) hoặc theo chuỗi đã chuẩn hoá chứa nhau. KHÔNG tự lưu: chỉ gợi ý để người dùng xác nhận —
+       ghép nhầm ngân hàng là chuyển tiền sai, phải có người nhìn. */
+    const goiY = dangDung.map(nv => {
+      const k = khoaNganHang(nv.TenNganHang);
+      let hit = null;
+      cap.forEach((tenFile, ma) => {
+        if (hit) return;
+        const kf = khoaNganHang(tenFile);
+        const vietTat = (String(tenFile).match(/\(([^)]+)\)/) || [])[1];
+        const kvt = vietTat ? khoaNganHang(vietTat) : '';
+        if ((kvt && (k === kvt || k.includes(kvt) || kvt.includes(k))) || kf.includes(k) || k.includes(kf)) {
+          hit = { ma, tenFile };
+        }
+      });
+      return { tenNganHang: nv.TenNganHang, soNV: Number(nv.SoNV) || 0,
+               maNganHang: hit ? hit.ma : '', tenNganHangCK: hit ? hit.tenFile : '' };
+    });
+    res.json({ success: true, data: { soCapTrongFile: cap.size,
+      capTrongFile: [...cap.entries()].map(([ma, ten]) => ({ ma, ten })), goiY } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi đọc file CK: ' + err.message }); }
+});
+
 module.exports = router;
+/* v10.42: lịch 00:15 ngày 1 hằng tháng báo "đã cộng phép tháng này" (utils/phepNam.js batDauLich) — khởi động từ đây,
+   KHÔNG sửa server.js. Quỹ vẫn tự tính khi xem; lịch chỉ ghi log + thông báo. Chờ 10 giây cho pool CSDL sẵn sàng.
+   KHÔNG đặt lịch khi tiến trình là bộ kiểm (kiem_*.js require payroll.js thật): node-cron giữ event loop ⇒ bộ kiểm chạy quá 10 giây sẽ treo. */
+try {
+  if (!/kiem_/i.test(String(process.argv[1] || ''))) {
+    const henPhep = setTimeout(() => { try { phepNam.batDauLich(); } catch (e) { console.warn('[phep-nam] ' + e.message); } }, 10000);
+    if (henPhep.unref) henPhep.unref();
+  }
+} catch (e) { console.warn('[phep-nam] không đặt được lịch: ' + (e && e.message)); }
 /* v9.49: cho utils/lichChamCong.js dùng lại đúng hàm của nút "Kéo dữ liệu" + "Tổng hợp" — một nghiệp vụ,
    một luồng. Gắn lên router (export mặc định vẫn là router nên server.js không đổi). */
 router.keoDuLieuMay = keoDuLieuMay;
@@ -2813,3 +3673,7 @@ router.tongHopChamCongThang = tongHopChamCongThang;
 router.getCauHinhChamCongTuDong = getCauHinhChamCongTuDong;
 /* v9.53: cho utils/bangLuongTuDong.js gọi đúng hàm của nút "Tính lương" khi có biến động. */
 router.tinhBangLuongThang = tinhBangLuongThang;
+/* v10.10: cho bộ tự kiểm chạy THẬT các hàm thuần của bảng lương tổng hợp / file CK Techcombank
+   (chuẩn hoá tên ngân hàng · cảnh báo chuyển khoản · một dòng tám cột của file CK).
+   v10.11: + tenHinhThuc (CK / TM / chưa khai). */
+router.__kiemThu = Object.assign(router.__kiemThu || {}, { khoaNganHang, canhBaoCK, dongCKTechcombank, tenHinhThuc, tenThuHuong });

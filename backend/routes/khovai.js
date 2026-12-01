@@ -13,6 +13,18 @@ const { bieuThucTienCay, coCotDonViTinhGia, chuanDonViTinhGia,
         coCotPhiVanChuyen, coCotPhiVCNhaCungCap, phiVCTheoNCC,
         chuanPhiVC } = require('../utils/tienVaiNhap');                        // v9.36
 const { coCotAnhMau, coCotAnhCay, bieuThucAnhCay, ganAnhMauTheoVai, ganAnhTheoCay } = require('../utils/anhMau');   // v8.94 / v8.96
+/* v10.06: cây vải CHƯA CÓ ĐƠN GIÁ — xuất Excel từng cây, tải file đã điền lên, xem trước rồi ghi.
+   Toàn bộ luật (không ghi đè, chặn giá thấp, báo công nợ NCC tăng, backup, transaction) ở util. */
+const giaCayExcel = require('../utils/giaCayVaiExcel');
+const multer = require('multer');
+const nhanFileGiaCay = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+function nhanFileExcelGiaCay(req, res, next) {
+  nhanFileGiaCay.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ success: false, message: 'File quá lớn (giới hạn 10 MB).' });
+    return res.status(400).json({ success: false, message: 'Lỗi khi nhận file: ' + err.message });
+  });
+}
 const net = require('net'); // v5.45: gửi lệnh in tem tới máy in mạng qua socket raw (cổng 9100).
 const fs = require('fs');   // v5.45.7: kiểm tra file font khi render tem thành ảnh.
 
@@ -299,6 +311,111 @@ router.get('/phieunhap/:id/cay', requireAuth, requirePermission('KHOVAI', 'view'
     WHERE vc.PhieuNhapID = @id AND ${conHangSQL('t')}
     ORDER BY t.MaCay`)).recordset;
   res.json({ success: true, data: await ganAnhTheoCay(pool, rs) });   // v8.96
+});
+
+/* ==================================================================================================
+   v10.06 — CÂY VẢI CHƯA CÓ ĐƠN GIÁ: xuất Excel → điền giá → tải lên XEM TRƯỚC → GHI
+   Nguyen 24/11: "Rà soát các cây vải còn chưa có giá tiền để xuất ra excel xong cập nhật lại"
+
+   Bốn route, đặt TRƯỚC các route /cay/:cayId/... (route literal đứng trước :param — bài học v5.59):
+     GET  /cay/chuagia           danh sách + tóm tắt (màn hình)            — quyền xem, chức năng Nhập kho
+     GET  /cay/chuagia/excel     file Excel từng cây, cột giá để trống     — như trên
+     POST /cay/chuagia/xemtruoc  tải file đã điền lên, CHỈ phân loại       — xem (không ghi gì)
+     POST /cay/chuagia/ghi       tải file lên, phân loại rồi GHI           — quyền SỬA phiếu nhập
+   ?nhom= tatca | conton | concc | khongncc (lọc danh sách/file xuất). Người dùng gửi lại CHÍNH file
+   đó ở bước Ghi — máy chủ không giữ trạng thái giữa hai bước, nên không có chuyện ghi theo một bản
+   xem trước đã cũ.
+   🔴 Ghi giá = công nợ phải trả NCC tăng (cây thuộc phiếu CÓ NCC) + giá thành các lệnh đã dùng cây
+   đó đổi theo + giá trị tồn kho đổi theo. Bản xem trước in số tiền tăng theo từng NCC; màn hình
+   bắt xác nhận lại con số đó trước khi gọi /ghi.
+   ================================================================================================== */
+router.get('/cay/chuagia', requireAuth, requirePermission('KHOVAI', 'view'), requireChucNang('KHOVAI', 'nhap'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const rows = await giaCayExcel.dsCayChuaGia(pool, sql, req.query.nhom);
+    res.json({ success: true, data: { rows, tongHop: giaCayExcel.tongHopCayChuaGia(rows),
+      nhom: giaCayExcel.NHOM_HOP_LE.includes(req.query.nhom) ? req.query.nhom : 'tatca',
+      nguongGiaThap: giaCayExcel.NGUONG_GIA_THAP } });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi liệt kê cây chưa có giá: ' + err.message });
+  }
+});
+
+router.get('/cay/chuagia/excel', requireAuth, requirePermission('KHOVAI', 'view'), requireChucNang('KHOVAI', 'nhap'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const rows = await giaCayExcel.dsCayChuaGia(pool, sql, req.query.nhom);
+    const wb = giaCayExcel.taoWorkbookCayChuaGia(rows, { nhom: req.query.nhom });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${giaCayExcel.tenFileXuat(req.query.nhom)}"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi xuất Excel cây chưa có giá: ' + err.message });
+  }
+});
+
+/* Đọc file tải lên + tra kho + phân loại. Dùng chung cho xem trước và ghi — hai bước ra CÙNG kết quả
+   với cùng một file. Trả null khi đã gửi lỗi về cho client. */
+async function phanLoaiFileGiaCay(req, res) {
+  if (!req.file || !req.file.buffer || !req.file.buffer.length) {
+    res.status(400).json({ success: false, message: 'Chưa chọn file Excel.' });
+    return null;
+  }
+  let docDuoc;
+  try {
+    docDuoc = giaCayExcel.docFileGia(req.file.buffer);
+  } catch (e) {
+    res.status(400).json({ success: false, message: e.khongDoDuoc ? e.message : 'Không đọc được file Excel: ' + e.message });
+    return null;
+  }
+  const choGiaThap = ['1', 'true', 'on'].includes(String((req.body && req.body.choGiaThap) || req.query.chogiathap || '').toLowerCase());
+  const pool = await getPool();
+  const mapCay = await giaCayExcel.layCayTheoMa(pool, sql, docDuoc.dong.map(d => d.maCay));
+  const kq = giaCayExcel.phanLoai(docDuoc.dong, mapCay, { choGiaThap });
+  return Object.assign(kq, {
+    file: { ten: req.file.originalname || '', sheet: docDuoc.sheet, dongTieuDe: docDuoc.dongTieuDe, tenCot: docDuoc.tenCot },
+    choGiaThap, nguongGiaThap: giaCayExcel.NGUONG_GIA_THAP
+  });
+}
+
+router.post('/cay/chuagia/xemtruoc', requireAuth, requirePermission('KHOVAI', 'view'), requireChucNang('KHOVAI', 'nhap', 'view'),
+  nhanFileExcelGiaCay, async (req, res) => {
+  try {
+    const kq = await phanLoaiFileGiaCay(req, res);
+    if (!kq) return;
+    res.json({ success: true, data: kq });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi xem trước file giá: ' + err.message });
+  }
+});
+
+router.post('/cay/chuagia/ghi', requireAuth, requirePermission('KHOVAI', 'edit'), requireChucNang('KHOVAI', 'nhap', 'edit'),
+  nhanFileExcelGiaCay, async (req, res) => {
+  try {
+    const kq = await phanLoaiFileGiaCay(req, res);
+    if (!kq) return;
+    if (!kq.seGhi.length) {
+      return res.status(400).json({ success: false, message: 'Không có cây nào để ghi — '
+        + (kq.loi.length ? kq.loi.length + ' dòng lỗi, ' : '') + kq.tongHop.soChuaDien + ' dòng chưa điền giá, '
+        + kq.tongHop.soDaCoGia + ' cây đã có giá (không ghi đè).', data: kq });
+    }
+    const pool = await getPool();
+    const u = req.session.user || {};
+    const ghi = await giaCayExcel.ghiGia(pool, sql, kq.seGhi, { nguoiDung: u.hoTen || u.username || ('user#' + u.userId), tenFile: kq.file.ten });
+    /* Nhật ký: số này đổi công nợ NCC và giá thành — pm2 logs phải tra được ai, lúc nào, bao nhiêu. */
+    console.log(`[v10.06] ${u.hoTen || u.username || u.userId} ĐIỀN GIÁ ${ghi.daGhi} cây vải từ Excel "${kq.file.ten}"`
+      + ` — công nợ NCC tăng ${Math.round(kq.tongHop.tienTangCongNo).toLocaleString('vi-VN')} đ`
+      + ` (${kq.tongHop.soCayCoNCC} cây có NCC, ${kq.tongHop.soCayKhongNCC} cây không NCC)`
+      + (ghi.backup ? `; hoàn tác: ${ghi.backup.sql}` : ''));
+    res.json({ success: true, data: Object.assign({ daGhi: ghi.daGhi, lech: ghi.lech, backup: ghi.backup }, kq) });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi ghi giá cây vải: ' + err.message });
+  }
 });
 
 /* ==================================================================================================

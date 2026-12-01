@@ -177,9 +177,18 @@ console.log('\n=== 1. BIEN DICH ===');
     /selNam = parseInt\(e\.target\.value, 10\); veLai\(\);/.test(fmSach) && /selThang = parseInt\(e\.target\.value, 10\); veLai\(\);/.test(fmSach));
   /* Trang phieu luong KHONG duoc goi lai route cham cong, va khong con cot phai. Da LOC COMMENT
      (fmSach) truoc khi khang dinh "KHONG chua X" — bai hoc da vap 3 lan. */
+  /* 🔴 SỬA 24/11 — ĐỎ OAN DO CHÍNH TÔI: trước đây cắt từ draw() tới HẾT FILE, nên nó quét luôn
+     veLenhDangMay / moAiDaLamLenh / moFormCongDoanMayCuaToi nằm phía sau — mấy hàm đó GỌI THẬT
+     /congdoanmay/cuatoi/:id (sửa, xóa, ghi) nên phép "draw() KHÔNG còn gọi" luôn báo sai.
+     Phải cắt ĐÚNG THÂN draw(): từ đầu draw() tới khai báo hàm kế tiếp. */
   const iDrawSach = fmSach.indexOf('  async function draw() {');
-  kiem('cat duoc than draw()', iDrawSach > 0);
-  const thanDraw = iDrawSach > 0 ? fmSach.slice(iDrawSach) : '';
+  const iSauDraw = (() => {
+    if (iDrawSach < 0) return -1;
+    const m = /\n  (?:async )?function \w/.exec(fmSach.slice(iDrawSach + 10));
+    return m ? iDrawSach + 10 + m.index : fmSach.length;
+  })();
+  kiem('cat duoc than draw() (va chi THAN draw, khong tran sang ham sau)', iDrawSach > 0 && iSauDraw > iDrawSach, { iDrawSach, iSauDraw });
+  const thanDraw = iDrawSach > 0 ? fmSach.slice(iDrawSach, iSauDraw) : '';
   kiem('draw() KHONG con goi /chamcong/cuatoi', !!thanDraw && !/chamcong\/cuatoi/.test(thanDraw));
   kiem('draw() KHONG con cot phai phanChamCong(cc)', !/phanChamCong\(cc\)/.test(thanDraw) && !/flex:1 1 420px/.test(fmSach));
   kiem('draw() KHONG con goi /congdoanmay/cuatoi', !!thanDraw && !/congdoanmay\/cuatoi/.test(thanDraw));

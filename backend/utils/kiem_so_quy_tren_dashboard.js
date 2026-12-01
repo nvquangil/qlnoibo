@@ -44,7 +44,14 @@ if (sDash.indexOf(RETURN_GOC) > 0) {
   const fmtTien = (n) => Number(n || 0).toLocaleString('vi-VN');
   const win = {};
   /* document gia: getElementById tra ve o co du 3 thu taiSoLieu can (innerHTML / value). */
-  const oGia = { innerHTML: '', value: '2026-09-01', querySelectorAll: () => [], addEventListener: () => { } };
+  /* SỬA 24/11: v9.77/v9.87 cho taiSoLieu() gọi thêm body.querySelector(...) (ô lọc nhóm khách + băng
+     "đang lọc N/M khách" + nút bỏ lọc) — stub cũ chỉ có querySelectorAll ⇒ "body.querySelector is not
+     a function", hai phép chạy thật vỡ. querySelector trả lại CHÍNH stub để chuỗi .value/.addEventListener
+     phía sau không vỡ; style/classList/dataset/hidden thêm cho đủ bộ phần tử giả. */
+  const oGia = { innerHTML: '', value: '2026-09-01', hidden: false, style: {}, dataset: {},
+    classList: { add() { }, remove() { }, toggle() { }, contains: () => false },
+    querySelectorAll: () => [], addEventListener: () => { } };
+  oGia.querySelector = () => oGia;
   const docGia = { getElementById: () => oGia, querySelectorAll: () => [], addEventListener: () => { } };
   try {
     /* themOTimTuDong: o tim dung chung v9.05 (common.js) — module.dashboard.js goi sau khi ve bang;

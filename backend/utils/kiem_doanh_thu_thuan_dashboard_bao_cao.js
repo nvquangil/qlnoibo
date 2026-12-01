@@ -151,7 +151,8 @@ const goi = async (h, req) => { const res = { code: 200, body: null, headers: {}
      (THIEU `− TraLai` cho toi v9.86). Khoa ca ba o day — lech lan nua la do bo kiem nay khong bat.
      ============================================================================================ */
   console.log('\n=== v9.86 — phai thu khach: BA man phai cung mot cong thuc ===');
-  const fBC = boComment(doc('backend', 'routes', 'baocao.js'));
+  /* SỬA 24/11: `fBC` đã khai ở mục v9.63 phía trên cùng khối ⇒ khai lại là SyntaxError, CẢ BỘ KHÔNG CHẠY
+     (đỏ từ khi thêm mục v9.86 ngày 19/11 mà không ai thấy vì chưa chạy đủ bộ). Dùng lại biến cũ. */
   const fCN = boComment(doc('backend', 'routes', 'congno.js'));
   const fDB = boComment(doc('backend', 'routes', 'dashboard.js'));
   kiem('baocao.js muc B: CO doc PhieuNhapLai (gac bang OBJECT_ID) va TRU TraLai khoi phai thu',

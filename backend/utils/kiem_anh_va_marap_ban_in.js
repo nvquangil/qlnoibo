@@ -355,7 +355,9 @@ function poolGia(traVe, ghiCau) {
 
   kiem(/async function orderChoBanIn\(pool, maDH\)/.test(sRoute),
     'co ham dung chung orderChoBanIn() de moi route lay dau phieu mot loi');
-  kiem(/SELECT DonHangID, MaDH, MaSanPham, TenSanPham, AnhSanPham FROM DonHangSanXuat/.test(sRoute),
+  /* v10.44/v10.44b: câu này thêm cột (TenSanPhamTem, TenHoaDonSP, CoTenHoaDonSP) và xuống dòng — đừng ghim
+     NGUYÊN chuỗi (bài học "ghim ?v= / số cột = đỏ oan"); chỉ cần: cùng một câu SELECT đó CÓ AnhSanPham. */
+  kiem(/SELECT DonHangID, MaDH, MaSanPham, TenSanPham,[\s\S]{0,300}\bAnhSanPham\b[\s\S]{0,300}FROM DonHangSanXuat/.test(sRoute),
     'getOrderBasic lay LUON AnhSanPham cua lenh SX');
   kiem(/SELECT d\.DonHangID, d\.MaDH, d\.MaSanPham, d\.TenSanPham, d\.AnhSanPham,/.test(sRoute),
     'danh sach don (/orders) cung lay AnhSanPham — de ban in Chi dinh NPL co anh');

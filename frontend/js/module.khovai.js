@@ -439,7 +439,7 @@ window.ModuleKhoVai = (function () {
       ${/* v9.01 (Nguyen 2026-10-24): ô tìm ký tự bất kỳ dùng chung wireTableSearch — lọc trong bảng đã
            tải, tách từ khớp hết. Cột Thao tác gắn data-notim để chữ trên nút không lọt vào chuỗi tìm.
            Dòng TỔNG ở tfoot: không bị ẩn, vẫn là tổng của cả danh sách. */''}
-      <div class="toolbar">${searchBoxHtml('kvNhapTim', '🔍 Gõ để tìm trong bảng (số phiếu, NCC, số HĐ, người tạo, ghi chú...)')}<span id="kvNhapTimInfo" class="empty-hint" style="padding:0;"></span>${perm.canCreate ? '<button class="btn" id="btnAddNhap" style="margin-left:auto;">+ Tạo phiếu nhập kho</button>' : ''}</div>
+      <div class="toolbar">${searchBoxHtml('kvNhapTim', '🔍 Gõ để tìm trong bảng (số phiếu, NCC, số HĐ, người tạo, ghi chú...)')}<span id="kvNhapTimInfo" class="empty-hint" style="padding:0;"></span>${/* v10.06: rà cây chưa có đơn giá — xuất Excel, điền, tải lên ghi lại */''}<button type="button" class="btn small secondary" id="kvBtnCayChuaGia" title="Liệt kê cây vải chưa có đơn giá nhập; xuất Excel để điền giá rồi tải lên cập nhật lại">💰 Cây chưa có giá</button>${perm.canCreate ? '<button class="btn" id="btnAddNhap" style="margin-left:auto;">+ Tạo phiếu nhập kho</button>' : ''}</div>
       ${/* v7.61: + cột TỔNG TIỀN. Số này = ĐÚNG số mà công nợ nhà cung cấp ghi nợ cho phiếu đó
            (cùng biểu thức, backend/utils/tienVaiNhap.js) — mở sổ công nợ đối chiếu phải khớp. */''}
       <table><thead><tr><th>Số phiếu</th><th>Ngày nhập</th><th>Nhà cung cấp</th><th>Số hóa đơn</th><th>Số cây</th><th>Tổng KG</th><th>Tổng mét</th><th>Tổng tiền</th><th>Người tạo</th><th>Ghi chú</th><th style="width:190px">Thao tác</th></tr></thead>
@@ -469,6 +469,8 @@ window.ModuleKhoVai = (function () {
       </table>`;
 
     if (perm.canCreate) document.getElementById('btnAddNhap').addEventListener('click', () => openNhapCreateModal());
+    const btnCayChuaGia = document.getElementById('kvBtnCayChuaGia');   // v10.06
+    if (btnCayChuaGia) btnCayChuaGia.addEventListener('click', () => moCayChuaGia(perm));
     wireTableSearch(body, 'kvNhapTim', { infoId: 'kvNhapTimInfo' });   // v9.01
     body.querySelectorAll('.act-view').forEach(btn => btn.addEventListener('click', () => openNhapDetailModal(btn.dataset.id)));
     ganBamDongXemChiTiet(body);   // v6.66.1: bấm cả dòng cũng mở chi tiết
@@ -481,6 +483,178 @@ window.ModuleKhoVai = (function () {
       try { await apiDelete('/api/khovai/nhap/' + btn.dataset.id); toast('Đã xóa.', 'success'); render(container, currentUser); }
       catch (err) { toast(err.message, 'error'); }
     }));
+  }
+
+  /* ================================================================================================
+     v10.06 — CÂY VẢI CHƯA CÓ ĐƠN GIÁ (Nguyen 24/11: "Rà soát các cây vải còn chưa có giá tiền để
+     xuất ra excel xong cập nhật lại").
+     Ba bước trong MỘT cửa sổ: (1) danh sách + Xuất Excel theo lọc; (2) tải file đã điền lên → máy
+     chủ XEM TRƯỚC, chưa ghi gì; (3) bấm Ghi — hỏi lại kèm số tiền công nợ NCC sẽ tăng.
+     Luật (không ghi đè, chặn giá thấp, công nợ theo NCC) nằm ở backend/utils/giaCayVaiExcel.js;
+     màn hình chỉ hiện đúng những gì máy chủ trả về, không tự tính lại. Khối tiêu đề + nút bọc
+     .toolbar để đứng yên khi cuộn trong cửa sổ (luật 23/11). Bước Ghi gửi lại CHÍNH file đã xem
+     trước — máy chủ không giữ trạng thái giữa hai bước.
+     ================================================================================================ */
+  async function moCayChuaGia(perm) {
+    let nhom = 'tatca';
+    let fileDaChon = null;
+    const modal = openModal(`
+      <div class="toolbar" style="display:block;">
+        <h3 style="margin:0 0 4px;">💰 Cây vải chưa có đơn giá</h3>
+        <div id="kvCgTomTat" class="empty-hint" style="padding:0;">Đang tải…</div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+          <label style="display:flex;align-items:center;gap:4px;margin:0;">Lọc
+            <select id="kvCgNhom" data-nosearch>
+              <option value="tatca">Tất cả cây chưa có giá</option>
+              <option value="conton">Chỉ cây còn tồn</option>
+              <option value="concc">Chỉ cây thuộc phiếu CÓ nhà cung cấp</option>
+              <option value="khongncc">Chỉ cây thuộc phiếu KHÔNG gắn NCC</option>
+            </select></label>
+          <a class="btn small secondary" id="kvCgXuat" href="/api/khovai/cay/chuagia/excel?nhom=tatca">⬇️ Xuất Excel (theo lọc)</a>
+          <span style="flex:1;"></span>
+          <label class="btn small" style="cursor:pointer;margin:0;" title="Chọn file Excel đã điền cột 'Đơn giá điền vào' — phần mềm xem trước trước, chưa ghi gì">⬆️ Tải file đã điền giá lên<input type="file" id="kvCgFile" accept=".xlsx,.xls" style="display:none;"></label>
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;margin:0;" title="Giá dưới 10.000 bị chặn vì nghi gõ thiếu số 0 — tick nếu giá đó đúng thật (vải lót rẻ tính theo mét...)"><input type="checkbox" id="kvCgGiaThap"> Cho phép giá dưới 10.000</label>
+        </div>
+      </div>
+      <div id="kvCgKetQua"></div>
+      <div id="kvCgBang" class="empty-hint">Đang tải danh sách…</div>`);
+    modal.querySelector('.modal').style.maxWidth = 'min(1240px, 96vw)';
+    const oTomTat = modal.querySelector('#kvCgTomTat');
+    const oBang = modal.querySelector('#kvCgBang');
+    const oKetQua = modal.querySelector('#kvCgKetQua');
+    const oNhom = modal.querySelector('#kvCgNhom');
+    const oXuat = modal.querySelector('#kvCgXuat');
+    const oFile = modal.querySelector('#kvCgFile');
+    const oGiaThap = modal.querySelector('#kvCgGiaThap');
+    const TOI_DA_HIEN = 400;
+
+    async function taiDanhSach() {
+      oBang.className = 'empty-hint';
+      oBang.textContent = 'Đang tải danh sách…';
+      oXuat.href = '/api/khovai/cay/chuagia/excel?nhom=' + encodeURIComponent(nhom);
+      let d;
+      try { d = (await apiGet('/api/khovai/cay/chuagia?nhom=' + encodeURIComponent(nhom))).data; }
+      catch (err) { oBang.textContent = 'Không tải được: ' + err.message; return; }
+      const t = d.tongHop || {};
+      oTomTat.innerHTML = `<b>${fmtNumber(t.tong)}</b> cây chưa có đơn giá`
+        + ` — <span style="color:#c62828;">${fmtNumber(t.coNCC)} cây thuộc phiếu CÓ nhà cung cấp</span> (điền giá là công nợ phải trả NCC <b>tăng</b> ngay)`
+        + `, ${fmtNumber(t.khongNCC)} cây thuộc phiếu không gắn NCC (tồn đầu kỳ — không đụng công nợ)`
+        + `, ${fmtNumber(t.conTon)} cây còn tồn.`
+        + (t.theoNCC && t.theoNCC.length ? ` Theo NCC: ${t.theoNCC.slice(0, 6).map(x => escapeHtml(x.TenNCC) + ' ' + fmtNumber(x.soCay)).join(' · ')}${t.theoNCC.length > 6 ? ' · …' : ''}` : '');
+      const rows = d.rows || [];
+      if (!rows.length) { oBang.textContent = 'Không có cây nào theo lọc này — mọi cây đều đã có đơn giá.'; return; }
+      oBang.className = '';
+      const hien = rows.slice(0, TOI_DA_HIEN);
+      oBang.innerHTML = `
+        ${rows.length > TOI_DA_HIEN ? `<div class="empty-hint" style="padding:4px 0;">Hiện ${TOI_DA_HIEN}/${fmtNumber(rows.length)} cây đầu — danh sách đủ nằm trong file Excel xuất ra.</div>` : ''}
+        <table><thead><tr><th>STT</th><th>Mã cây</th><th>Mã vải</th><th>Loại vải</th><th>Màu</th><th>Phiếu nhập</th><th>Ngày nhập</th><th>Nhà cung cấp</th><th>Giá theo</th><th>KG nhập</th><th>Số mét</th><th>Trạng thái</th><th>Giá gần nhất cùng mã vải</th></tr></thead>
+        <tbody>${hien.map((r, i) => `<tr>
+          <td>${i + 1}</td><td>${maCayLinkHtml(r)}</td><td>${escapeHtml(r.MaVai)}</td><td>${escapeHtml(r.TenLoaiVai)}</td><td>${escapeHtml(r.TenMau)}</td>
+          <td>NKV-${String(r.PhieuNhapID || '').padStart(5, '0')}</td><td>${fmtDate(r.NgayNhap)}</td>
+          <td>${r.NCC_ID == null ? '<span class="empty-hint" style="padding:0;">(không gắn NCC)</span>' : escapeHtml(r.TenNCC)}</td>
+          <td>đ/${escapeHtml(nhanDonViGia(r.DonViTinhGia))}</td><td>${fmtNumber(r.KGNhap)}</td><td>${r.SoMet != null ? fmtNumber(r.SoMet) : ''}</td>
+          <td>${statusBadge(r.TrangThai)}</td>
+          <td>${Number(r.GiaThamKhao) > 0 ? fmtTien(r.GiaThamKhao) + ' đ/' + escapeHtml(nhanDonViGia(r.DVTThamKhao)) + (r.NgayThamKhao ? ' <span class="empty-hint" style="padding:0;">(' + fmtDate(r.NgayThamKhao) + ')</span>' : '') : ''}</td>
+        </tr>`).join('')}</tbody></table>`;
+      wireMaCayLink(oBang);   // v6.13: bấm Mã cây -> lịch sử cây
+    }
+
+    function bangDongLoi(ds) {
+      if (!ds.length) return '';
+      return `<table style="margin-top:6px;"><thead><tr><th>Dòng Excel</th><th>Mã cây</th><th>Lý do</th></tr></thead>
+        <tbody>${ds.slice(0, 300).map(x => `<tr><td>${x.dong}</td><td>${escapeHtml(x.maCay)}</td><td>${escapeHtml(x.lyDo)}</td></tr>`).join('')}</tbody></table>
+        ${ds.length > 300 ? `<div class="empty-hint" style="padding:4px 0;">… và ${ds.length - 300} dòng nữa</div>` : ''}`;
+    }
+
+    function veXemTruoc(kq, daGhi) {
+      const t = kq.tongHop;
+      const daCoGia = kq.boQua.filter(x => x.loai === 'daCoGia');
+      const trung = kq.boQua.filter(x => x.loai === 'trung');
+      oKetQua.innerHTML = `
+        <div style="border:1px solid ${daGhi ? '#2e7d32' : '#dadce0'};border-radius:8px;padding:10px 12px;margin:10px 0;background:${daGhi ? '#f1f8e9' : '#fafafa'};">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <b>${daGhi ? '✅ ĐÃ GHI' : 'Xem trước'} file "${escapeHtml(kq.file.ten)}"</b>
+            <span class="empty-hint" style="padding:0;">sheet "${escapeHtml(kq.file.sheet)}", tiêu đề ở dòng ${kq.file.dongTieuDe}, cột mã "${escapeHtml(kq.file.tenCot.maCay)}", cột giá "${escapeHtml(kq.file.tenCot.donGia)}"</span>
+            <span style="flex:1;"></span>
+            ${daGhi ? '' : `<button type="button" class="btn secondary small" id="kvCgHuyXemTruoc">Bỏ file này</button>`}
+          </div>
+          ${daGhi ? `<div style="margin-top:6px;font-size:15px;"><b>Đã cập nhật đơn giá cho ${fmtNumber(daGhi.daGhi)} cây.</b>${daGhi.lech ? ` <span style="color:#c62828;">(xem trước là ${fmtNumber(t.soGhi)} — có cây vừa được người khác điền giá trong lúc đó, không ghi đè)</span>` : ''}
+              ${daGhi.backup ? `<div class="empty-hint" style="padding:2px 0 0;">Hoàn tác nếu sai: chạy file <code>${escapeHtml(daGhi.backup.sql)}</code> trên máy chủ.</div>` : ''}</div>`
+            : `<div style="margin-top:6px;font-size:15px;">Sẽ ghi giá cho <b>${fmtNumber(t.soGhi)}</b> cây.
+              Bỏ qua: ${fmtNumber(t.soChuaDien)} dòng chưa điền giá, <b>${fmtNumber(t.soDaCoGia)}</b> cây đã có giá (không ghi đè), ${fmtNumber(t.soTrung)} dòng trùng.
+              ${t.soLoi ? `<span style="color:#c62828;"><b>${fmtNumber(t.soLoi)} dòng lỗi</b> — không ghi, xem bảng dưới.</span>` : ''}</div>`}
+          ${t.soCayCoNCC ? `<div style="margin-top:6px;color:#c62828;"><b>🔴 Công nợ phải trả nhà cung cấp ${daGhi ? 'đã' : 'sẽ'} TĂNG ${fmtTien(t.tienTangCongNo)} đ</b> (${fmtNumber(t.soCayCoNCC)} cây thuộc phiếu có NCC — nợ phát sinh theo ngày của phiếu nhập):
+              ${t.theoNCC.map(x => escapeHtml(x.TenNCC || '?') + ': ' + fmtNumber(x.soCay) + ' cây, +' + fmtTien(x.tien) + ' đ').join(' · ')}</div>` : ''}
+          ${t.soCayKhongNCC ? `<div style="margin-top:4px;">✓ ${fmtNumber(t.soCayKhongNCC)} cây thuộc phiếu không gắn NCC (${fmtTien(t.tienKhongNCC)} đ) — không đụng công nợ, chỉ vào giá thành / giá trị tồn.</div>` : ''}
+          ${t.soCanhBao ? `<div style="margin-top:4px;color:#b26a00;">⚠️ ${fmtNumber(t.soCanhBao)} cây có số lượng ở đơn vị tính giá = 0 ⇒ thành tiền 0 — xem cột Cảnh báo.</div>` : ''}
+          ${!daGhi && t.soGhi ? `<div style="margin-top:10px;">
+              ${perm.canEdit ? `<button type="button" class="btn" id="kvCgGhi">Ghi giá cho ${fmtNumber(t.soGhi)} cây</button>`
+                : '<span class="empty-hint" style="padding:0;">Tài khoản của bạn chỉ xem được — cần quyền SỬA Kho vải để ghi.</span>'}
+            </div>` : ''}
+          ${kq.loi.length ? `<details style="margin-top:8px;" open><summary style="cursor:pointer;color:#c62828;">Dòng lỗi (${kq.loi.length}) — sửa file rồi tải lại</summary>${bangDongLoi(kq.loi)}</details>` : ''}
+          ${kq.seGhi.length ? `<details style="margin-top:8px;"><summary style="cursor:pointer;">Cây ${daGhi ? 'đã' : 'sẽ'} ghi (${kq.seGhi.length})</summary>
+            <table style="margin-top:6px;"><thead><tr><th>Dòng</th><th>Mã cây</th><th>Mã vải</th><th>Màu</th><th>NCC</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th><th>Cảnh báo</th></tr></thead>
+            <tbody>${kq.seGhi.slice(0, 300).map(x => `<tr><td>${x.dong}</td><td>${escapeHtml(x.MaCay)}</td><td>${escapeHtml(x.MaVai)}</td><td>${escapeHtml(x.TenMau)}</td>
+              <td>${x.NCC_ID == null ? '<span class="empty-hint" style="padding:0;">(không NCC)</span>' : escapeHtml(x.TenNCC)}</td>
+              <td>${fmtNumber(x.soLuong)} ${escapeHtml(x.donVi)}</td><td style="text-align:right;">${fmtTien(x.gia)} đ/${escapeHtml(x.donVi)}</td><td style="text-align:right;">${fmtTien(x.thanhTien)}</td>
+              <td style="color:#b26a00;">${escapeHtml(x.canhBao)}</td></tr>`).join('')}</tbody></table>
+            ${kq.seGhi.length > 300 ? `<div class="empty-hint" style="padding:4px 0;">… và ${kq.seGhi.length - 300} cây nữa</div>` : ''}</details>` : ''}
+          ${daCoGia.length ? `<details style="margin-top:8px;"><summary style="cursor:pointer;">Cây đã có giá, không ghi đè (${daCoGia.length})</summary>${bangDongLoi(daCoGia)}</details>` : ''}
+          ${trung.length ? `<details style="margin-top:8px;"><summary style="cursor:pointer;">Dòng trùng (${trung.length})</summary>${bangDongLoi(trung)}</details>` : ''}
+        </div>`;
+      const btnHuy = oKetQua.querySelector('#kvCgHuyXemTruoc');
+      if (btnHuy) btnHuy.addEventListener('click', () => { fileDaChon = null; oKetQua.innerHTML = ''; });
+      const btnGhi = oKetQua.querySelector('#kvCgGhi');
+      if (btnGhi) btnGhi.addEventListener('click', () => ghiGia(kq));
+    }
+
+    async function guiFile(duongDan) {
+      const fd = new FormData();
+      fd.append('file', fileDaChon);
+      fd.append('choGiaThap', oGiaThap.checked ? '1' : '0');
+      return apiFetch(duongDan, { method: 'POST', body: fd });
+    }
+
+    oFile.addEventListener('change', async () => {
+      const f = oFile.files && oFile.files[0];
+      oFile.value = '';
+      if (!f) return;
+      fileDaChon = f;
+      oKetQua.innerHTML = '<div class="empty-hint">Đang đọc file và đối chiếu với kho…</div>';
+      try {
+        const res = await guiFile('/api/khovai/cay/chuagia/xemtruoc');
+        veXemTruoc(res.data, null);
+      } catch (err) {
+        fileDaChon = null;
+        oKetQua.innerHTML = `<div style="color:#c62828;margin:10px 0;">❌ ${escapeHtml(err.message)}</div>`;
+      }
+    });
+
+    async function ghiGia(kq) {
+      if (!fileDaChon) { toast('Chọn lại file — bản xem trước đã bị bỏ.', 'error'); return; }
+      const t = kq.tongHop;
+      const cau = `Ghi đơn giá cho ${t.soGhi} cây vải?\n\n`
+        + (t.soCayCoNCC ? `🔴 CÔNG NỢ PHẢI TRẢ NHÀ CUNG CẤP SẼ TĂNG ${fmtTien(t.tienTangCongNo)} đ (${t.soCayCoNCC} cây thuộc phiếu có NCC).\n` : 'Không cây nào thuộc phiếu có NCC — công nợ không đổi.\n')
+        + (t.soLoi ? `${t.soLoi} dòng lỗi sẽ KHÔNG được ghi.\n` : '')
+        + `\nGiá thành các lệnh đã dùng những cây này và giá trị tồn kho sẽ tính lại theo giá mới. Có file hoàn tác trên máy chủ.`;
+      if (!confirm(cau)) return;
+      const btn = oKetQua.querySelector('#kvCgGhi');
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang ghi…'; }
+      try {
+        const res = await guiFile('/api/khovai/cay/chuagia/ghi');
+        fileDaChon = null;
+        veXemTruoc(res.data, { daGhi: res.data.daGhi, lech: res.data.lech, backup: res.data.backup });
+        toast(`Đã cập nhật đơn giá cho ${res.data.daGhi} cây vải.`, 'success');
+        await taiDanhSach();
+        if (activeTab === 'nhap') renderNhap(perm);   // cột Tổng tiền của danh sách phiếu nhập đổi theo
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = `Ghi giá cho ${fmtNumber(t.soGhi)} cây`; }
+        toast('Không ghi được: ' + err.message, 'error', 8000);
+      }
+    }
+
+    oNhom.addEventListener('change', () => { nhom = oNhom.value; taiDanhSach(); });
+    await taiDanhSach();
   }
 
   // v5.4: rebuild dung theo mau_phieu.docx - tach dong Ngay/So/Don vi ban hang/Ngay hoa don rieng

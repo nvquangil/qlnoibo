@@ -225,6 +225,10 @@ window.ModuleHRM = (function () {
   async function openNhanVienForm(id) {
     let nv = {};
     if (id) { try { nv = (await apiGet('/api/hrm/nhanvien/' + id)).data || {}; } catch (e) { toast(e.message, 'error'); return; } }
+    /* v10.42: danh sách người đang làm để chọn Quản lý trực tiếp (tải lỗi thì ô chọn chỉ có "Không"). */
+    let dsQuanLy = [];
+    try { dsQuanLy = ((await apiGet('/api/hrm/nhanvien')).data || []).filter(x => String(x.TrangThaiLaoDong || '') !== 'Đã nghỉ việc').sort((a, b) => String(a.HoTen || '').localeCompare(String(b.HoTen || ''), 'vi')); }
+    catch (e) { dsQuanLy = []; }
     const grp = (title, inner) => `<fieldset style="border:1px solid #e0e0e0;border-radius:8px;padding:12px 14px;margin:0 0 12px;">
       <legend style="font-weight:600;padding:0 6px;color:#1a73e8;">${title}</legend>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;">${inner}</div></fieldset>`;
@@ -277,6 +281,9 @@ window.ModuleHRM = (function () {
               title="Tự đếm theo danh sách Người phụ thuộc bên dưới"
               style="background:#f1f3f4;cursor:not-allowed;">`)}
           ${f('Mã chấm công (trên máy)', `<input id="f_maChamCong" value="${escapeHtml(nv.MaChamCong || '')}" placeholder="VD: 5 — ID của người này trên máy chấm công">`)}
+          ${/* v10.42: quản lý trực tiếp — người có tài khoản gắn hồ sơ này DUYỆT được đơn xin nghỉ của nhân viên (MYPAY › Nghỉ phép của tôi).
+               HR (Tính lương › Giấy nghỉ phép) duyệt được mọi đơn, không cần khai ở đây. */''}
+          ${f('Quản lý trực tiếp (duyệt đơn nghỉ)', `<select id="f_quanLy"><option value="">-- Không / chỉ HR duyệt --</option>${dsQuanLy.filter(x => String(x.NhanVienID) !== String(id || '')).map(x => `<option value="${x.NhanVienID}" ${String(nv.QuanLyID || '') === String(x.NhanVienID) ? 'selected' : ''}>${escapeHtml((x.MaNhanVien ? x.MaNhanVien + ' - ' : '') + x.HoTen + (x.TenBoPhan ? ' (' + x.TenBoPhan + ')' : ''))}</option>`).join('')}</select>`)}
         `)}
         ${grp('Thông tin tài khoản / thuế / BHXH', `
           ${f('Số tài khoản ngân hàng', `<input id="f_stk" value="${escapeHtml(nv.SoTaiKhoanNH || '')}">`)}
@@ -369,7 +376,8 @@ window.ModuleHRM = (function () {
         soSoBHXH: val(modal, 'f_bhxh'), ghiChu: val(modal, 'f_ghiChu'),
         maChamCong: val(modal, 'f_maChamCong'),   // v5.59: gán mã trên máy chấm công ngay từ hồ sơ
         anhDaiDien: elAnh.value || null,          // v8.80: TÊN LƯU trong uploads_hr, không phải đường dẫn
-        quocTich: val(modal, 'f_quocTich')        // v8.82: in trên HĐLĐ
+        quocTich: val(modal, 'f_quocTich'),       // v8.82: in trên HĐLĐ
+        quanLyId: val(modal, 'f_quanLy') || null  // v10.42: quản lý trực tiếp duyệt đơn nghỉ
       };
       try {
         if (id) {

@@ -1308,6 +1308,47 @@ window.ModuleTaiLieuKyThuat = (function () {
     return `<div class="form-row" style="margin-bottom:8px;"><label>Tên bản</label>
       <input name="tenBan" value="${escapeHtml(tenPhieu || '')}" placeholder="VD: Áo / Quần / Đợt 1 (để trống nếu chỉ 1 bản)" ${perm.canEdit ? '' : 'disabled'}></div>`;
   }
+
+  /* ================================================================================================
+     v10.44 (Nguyen 1/12): "Đơn giá công đoạn may thêm trường mã sản phẩm và tên sản phẩm — để áp dụng khi tạo thẻ kho".
+     Lúc ra lệnh chưa đặt tên (còn tuỳ in/thêu, đổi trong lúc SX) nên khai Ở ĐÂY và GHI NGƯỢC vào lệnh:
+     DonHangSanXuat.MaSanPham (= mã hàng thẻ kho) + TenSanPhamTem (tên trên tem = tên hàng thẻ kho).
+     v10.44b ("thêm trường tên VAT, đồng bộ trường với danh mục hàng hóa"): + TenHoaDonSP ⇒ ĐÚNG BA Ô ĐẦU của
+     Danh mục › Hàng hóa, nhãn lấy y nguyên của danh mục để hai nơi không lệch chữ.
+     v10.44c ("viết thêm sang đơn giá gia công vì lệnh sản xuất đi cả 2 bên"): MỘT khối HTML dùng cho CẢ HAI hộp
+     (Đơn giá công đoạn may = may nội bộ · Đơn giá giao gia công = thuê ngoài) — khai ở hộp nào cũng ghi vào cùng
+     ba cột của lệnh, mở hộp kia thấy ngay. Đọc payload bằng docMaTenSP() để hai nơi không bao giờ gửi khác nhau.
+     ================================================================================================ */
+  function oMaTenSPHtml(od) {
+    const o = od || {};
+    return `<div class="form-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div style="flex:1;min-width:170px;"><label>Mã hàng <span style="font-weight:400;color:#5f6368;">(mã sản phẩm — dùng làm mã thẻ kho)</span></label>
+            <input name="maSanPham" data-goc="${escapeHtml(o.MaSanPham || '')}" value="${escapeHtml(o.MaSanPham || '')}" maxlength="50" placeholder="VD: BB1234" style="text-transform:uppercase;" ${perm.canEdit ? '' : 'disabled'}></div>
+          <div style="flex:2;min-width:230px;"><label>Tên hàng (nội bộ) <span style="font-weight:400;color:#5f6368;">= tên sản phẩm trên tem</span></label>
+            <input name="tenSanPhamTem" data-goc="${escapeHtml(o.TenSanPhamTem || '')}" value="${escapeHtml(o.TenSanPhamTem || '')}" maxlength="255" placeholder="${escapeHtml(o.TenSanPham ? 'Để trống = dùng tên lệnh: ' + o.TenSanPham : 'Tên in lên nhãn / tem sản phẩm')}" ${perm.canEdit ? '' : 'disabled'}></div>
+          <div style="flex:2;min-width:230px;"><label>Tên viết hóa đơn <span style="font-weight:400;color:#5f6368;">(VAT — trống = lấy Tên hàng)</span></label>
+            <input name="tenHoaDon" data-goc="${escapeHtml(o.TenHoaDonSP || '')}" value="${escapeHtml(o.TenHoaDonSP || '')}" maxlength="255" placeholder="${o.CoTenHoaDonSP === false ? 'Cần chạy migration_v918 mới lưu được ô này' : 'Tên ghi trên hóa đơn GTGT'}" ${(perm.canEdit && o.CoTenHoaDonSP !== false) ? '' : 'disabled'}></div>
+        </div>`;
+  }
+  /* Đọc ba ô đó ra payload. Ô tên VAT chỉ gửi khi CÒN DÙNG ĐƯỢC (chưa chạy migration thì ô bị khoá — gửi lên là
+     backend từ chối cả lần lưu). Hộp nào không có khối này (form cũ) thì trả {} — backend không đụng ba cột. */
+  function docMaTenSP(modal) {
+    const oMa = modal.querySelector('[name="maSanPham"]');
+    if (!oMa) return {};
+    const than = { maSanPham: (oMa.value || '').trim().toUpperCase(), tenSanPhamTem: (modal.querySelector('[name="tenSanPhamTem"]').value || '').trim() };
+    const oHD = modal.querySelector('[name="tenHoaDon"]');
+    if (oHD && !oHD.disabled) than.tenHoaDon = (oHD.value || '').trim();
+    return than;
+  }
+  /* Lưu xong: CHỈ nói "đã ghi vào lệnh" khi người dùng THỰC SỰ sửa ba ô đó (so với `data-goc` lúc mở hộp) —
+     không thì mỗi lần sửa đơn giá cũng hiện thêm một toast thừa. Mã trùng lệnh khác thì luôn nhắc (backend
+     trả canhBao, KHÔNG chặn — sản xuất lại cùng mã là chuyện thật). */
+  function baoLuuMaTenSP(kq, modal, maDH) {
+    const oDoi = Array.from(modal.querySelectorAll('[name="maSanPham"], [name="tenSanPhamTem"], [name="tenHoaDon"]'))
+      .some(el => String(el.value || '').trim() !== String(el.dataset.goc || '').trim());
+    if (oDoi) toast(`Mã / tên hàng / tên hóa đơn đã ghi vào lệnh ${maDH}.`, 'success');
+    if (kq && kq.canhBao) toast(kq.canhBao, 'error', 9000);
+  }
   async function openDonGiaMayEditor(maDH, tenPhieu, onDone) {
     tenPhieu = tenPhieu || '';
     const res = await apiGet('/api/tailieukythuat/dongiamay/' + maDH + '?ten=' + encodeURIComponent(tenPhieu));
@@ -1318,8 +1359,11 @@ window.ModuleTaiLieuKyThuat = (function () {
     let rows = (res.data || []).map(r => ({ id: r.ID, tenCongDoan: r.TenCongDoan || '', giayGio: r.GiayGio != null ? r.GiayGio : '', heSoCongDoan: r.HeSoCongDoan != null ? r.HeSoCongDoan : '', heSoCongNhan: r.HeSoCongNhan != null ? r.HeSoCongNhan : 4 }));
     if (!rows.length) rows = [{ id: null, tenCongDoan: '', giayGio: '', heSoCongDoan: '', heSoCongNhan: 4 }];
     const tt = r => (Number(r.giayGio) || 0) * (Number(r.heSoCongDoan) || 0) * (Number(r.heSoCongNhan) || 0);
+    const od = res.order || {};
     const modal = openModal(`<h3>Đơn giá công đoạn may — ${escapeHtml(maDH)}${tenPhieu ? ' · Bản: ' + escapeHtml(tenPhieu) : ''}${orderInfoSuffix(res.order)}</h3>
-      <form id="dgmForm">${tenBanRowHtml(tenPhieu)}<div id="dgmBox"></div>
+      <form id="dgmForm">${tenBanRowHtml(tenPhieu)}
+        ${oMaTenSPHtml(od)}
+        <div id="dgmBox"></div>
         <div class="modal-actions">
           <button type="button" class="btn secondary" id="btnPrintDgm">🖨️ In</button>
           <button type="button" class="btn secondary" id="btnCancelDgm">${perm.canEdit ? 'Hủy' : 'Đóng'}</button>
@@ -1360,9 +1404,12 @@ window.ModuleTaiLieuKyThuat = (function () {
     modal.querySelector('#dgmForm').addEventListener('submit', async (e) => {
       e.preventDefault(); if (!perm.canEdit) return; sync();
       const ten = (modal.querySelector('[name="tenBan"]').value || '').trim();
+      const spThan = docMaTenSP(modal);   // v10.44/v10.44c: ba ô mã / tên hàng / tên VAT — dùng chung với Đơn giá giao gia công
       try {
-        await apiPost('/api/tailieukythuat/dongiamay/' + maDH, { rows: rows.filter(r => (r.tenCongDoan || '').trim()), ten, oldTen: tenPhieu });
+        const than = Object.assign({ rows: rows.filter(r => (r.tenCongDoan || '').trim()), ten, oldTen: tenPhieu }, spThan);
+        const kqLuu = await apiPost('/api/tailieukythuat/dongiamay/' + maDH, than);
         closeModal(); toast('Đã lưu đơn giá công đoạn may.', 'success');
+        baoLuuMaTenSP(kqLuu, modal, maDH);
         if (onDone) onDone(); else renderOrderList();
       } catch (err) { toast(err.message, 'error'); }
     });
@@ -1382,7 +1429,9 @@ window.ModuleTaiLieuKyThuat = (function () {
     let rows = (res.chosen || []).map(c => ({ hangMucGiaCongId: c.HangMucGiaCongID, donGia: c.DonGia != null ? c.DonGia : '', daiSizeId: c.DaiSizeID || '' }));
     if (!rows.length) rows = [{ hangMucGiaCongId: '', donGia: '', daiSizeId: '' }];
     const modal = openModal(`<h3>Đơn giá giao gia công — ${escapeHtml(maDH)}${tenPhieu ? ' · Bản: ' + escapeHtml(tenPhieu) : ''}${orderInfoSuffix(res.order)}</h3>
-      <form id="dggForm">${tenBanRowHtml(tenPhieu)}<div id="dggBox"></div>
+      ${/* v10.44c (Nguyen 1/12: "lệnh sản xuất đi cả 2 bên"): khai Mã hàng / Tên hàng / Tên viết hóa đơn ở ĐÂY cũng được —
+           cùng ba cột của lệnh với hộp Đơn giá công đoạn may, khai bên nào mở bên kia cũng thấy. */''}
+      <form id="dggForm">${tenBanRowHtml(tenPhieu)}${oMaTenSPHtml(res.order)}<div id="dggBox"></div>
         <div class="toolbar" style="margin-top:6px;"><button type="button" class="btn small secondary" id="dggAddRow">+ Thêm hạng mục</button><button type="button" class="btn small secondary" id="dggNew">+ Mới (danh mục)</button></div>
         <div class="modal-actions">
           <button type="button" class="btn secondary" id="btnPrintDgg">🖨️ In</button>
@@ -1428,9 +1477,11 @@ window.ModuleTaiLieuKyThuat = (function () {
       // v8.60: kèm daiSizeId — rỗng = "áp cho mọi dải" (y hệt cách dữ liệu cũ đang có nghĩa).
       const items = rows.filter(r => r.hangMucGiaCongId).map(r => ({ hangMucGiaCongId: r.hangMucGiaCongId, donGia: r.donGia || 0, daiSizeId: r.daiSizeId || null }));
       const ten = (modal.querySelector('[name="tenBan"]').value || '').trim();
+      const spThan = docMaTenSP(modal);   // v10.44c: cùng ba ô với Đơn giá công đoạn may
       try {
-        await apiPost('/api/tailieukythuat/dongiagiacong/' + maDH, { items, ten, oldTen: tenPhieu });
+        const kqLuu = await apiPost('/api/tailieukythuat/dongiagiacong/' + maDH, Object.assign({ items, ten, oldTen: tenPhieu }, spThan));
         closeModal(); toast('Đã lưu đơn giá giao gia công.', 'success');
+        baoLuuMaTenSP(kqLuu, modal, maDH);
         if (onDone) onDone(); else renderOrderList();
       } catch (err) { toast(err.message, 'error'); }
     });

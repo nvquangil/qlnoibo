@@ -63,7 +63,11 @@ kiem(/const coCua = \(co\) => co != null && !Number\(co\);/.test(fnRow), 'coCua:
 kiem(/o\.DaCo && activeChild === 'dongiamay' && coCua\(o\.DaGiaoNhaLam\)/.test(fnRow) && /o\.DaCo && activeChild === 'dongiagiacong' && coCua\(o\.DaGiaoGiaCong\)/.test(fnRow),
   'nhan "chua tick" chi khi DA CO don gia va dung co cua tab do');
 kiem(/⚠ \$\{nhanChuaGiao\}/.test(fnRow), 'nhan ve trong o Trang thai');
-kiem(/module\.tailieukythuat\.js\?v=8\.99/.test(sIndex), 'index.html: module.tailieukythuat.js?v=8.99');
+/* ⚠️ ĐỪNG GHIM SỐ `?v=` (bài học "ghim ?v= = đỏ oan" 24/11): mỗi lần sửa file là số đổi. Cái PHẢI đúng là
+   index.html và m.html mang CÙNG một số (nếu lệch thì bản /m chạy mã cũ mà không ai biết). */
+const sMHtml = doc('../frontend/m.html');
+const layV = (html) => { const m = html.match(/<script src="\/js\/module\.tailieukythuat\.js\?v=([\d.]+)"/); return m ? m[1] : null; };
+kiem(!!layV(sIndex) && layV(sIndex) === layV(sMHtml), 'module.tailieukythuat.js co o CA index.html va m.html, CUNG ?v= (' + layV(sIndex) + ' / ' + layV(sMHtml) + ')');
 
 console.log('\n=== 3. KY TU DIEU KHIEN TRONG FILE NGUON (canh bao, khong tinh sai) ===');
 /* ripgrep bao module.tailieukythuat.js la "binary" (co byte NUL) tu truoc v8.99. Node van parse duoc

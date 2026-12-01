@@ -17,7 +17,9 @@ const fs = require('fs');
 const path = require('path');
 const doc = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let dat = 0, truot = 0;
-const kiem = (ok, ten, them) => { if (ok) { dat++; console.log('   ✓ ' + ten); } else { truot++; console.log('   ✗ ' + ten + (them ? '  → ' + them : '')); } };
+/* SỬA 24/11: phép đỏ in bằng "❌" (không phải "✗") để kiem_tat_ca.js đếm và in ra được — trước đây bộ này đỏ 12 phép mà
+   runner chỉ hiện 2 dòng ✓. */
+const kiem = (ok, ten, them) => { if (ok) { dat++; console.log('   ✓ ' + ten); } else { truot++; console.log('  ❌ ' + ten + (them ? '  → ' + them : '')); } };
 
 const sBe = doc('routes/qlsx.js');
 const sFe = doc('../frontend/js/module.mypay.js');
@@ -70,15 +72,25 @@ kiem(/coQuyenChucNang\(req\.session\.user, 'MYPAY', 'congdoanmaytatca'\)/.test(b
   'dùng coQuyenChucNang (không-cấu-hình = KHÔNG có quyền), không dùng requireChucNang (thiếu = cho qua)');
 const getBody = (beSach.match(/router\.get\('\/congdoanmay\/cuatoi',[\s\S]*?\n\}\);/) || [''])[0];
 kiem(/\$\{tatCa \? '' : 'AND p\.NhanVienID = @nv'\}/.test(getBody), 'không có quyền xem hết ⇒ câu SQL lọc AND p.NhanVienID = @nv');
-/* Xem ≠ sửa: tổ trưởng thấy hết nhưng không xóa được dòng người khác. */
+/* Xem ≠ sửa (v9.90) → v9.95 chốt lại: thợ thường chỉ xóa/sửa dòng của MÌNH; tổ trưởng (tick) xóa/sửa được của mọi người, có nhật ký. */
 const delBody = (beSach.match(/router\.delete\('\/congdoanmay\/cuatoi\/:id'[\s\S]*?\n\}\);/) || [''])[0];
-kiem(/Number\(cu\.NhanVienID\) !== t\.nv/.test(delBody), 'DELETE chỉ cho xóa dòng của CHÍNH MÌNH');
-kiem(!/congdoanmaytatca/.test(delBody), 'quyền "xem hết" KHÔNG mở đường xóa dòng người khác');
+/* SỬA 24/11: v9.95 (Nguyen chốt "mình sửa của mình; tổ trưởng sửa của mọi người") dời BA CỔNG vào hàm chung
+   dongMayDuocSua(): dòng người khác ⇒ 403 TRỪ KHI là tổ trưởng (tick congdoanmaytatca), và lệnh phải còn ở May.
+   Phép cũ bắt chuỗi "Number(cu.NhanVienID) !== t.nv" NGAY TRONG route DELETE nên đỏ oan; luật "xem hết không mở đường
+   xóa" cũng đã đổi có chủ ý (tổ trưởng xóa được, có nhật ký — mục 14). Kiểm đúng luật hiện tại. */
+const cuaSuaSom = (beSach.match(/async function dongMayDuocSua[\s\S]*?\n\}/) || [''])[0];
+kiem(/const x = await dongMayDuocSua\(pool, req, res\);/.test(delBody) && /if \(!x\) return;/.test(delBody),
+  'DELETE đi qua dongMayDuocSua (ba cổng dùng chung với PUT)');
+kiem(/if \(Number\(cu\.NhanVienID\) !== t\.nv && !toTruong\) \{[\s\S]*?res\.status\(403\)/.test(cuaSuaSom),
+  'dòng của NGƯỜI KHÁC bị 403 — chỉ tổ trưởng (tick congdoanmaytatca) mới xóa/sửa được, thợ thường chỉ dòng của mình');
+kiem(/XOA dong cong doan may cua/.test(delBody), 'tổ trưởng xóa dòng người khác thì có nhật ký (số này ăn vào lương khoán của họ)');
 
 console.log('\n=== 5. Công đoạn phải thuộc ĐÚNG lệnh đang chọn ===');
 kiem(/WHERE ID = @id AND DonHangID = @dh/.test(postBody),
   'POST kiểm công đoạn thuộc đúng lệnh (không kiểm = ghi số lệnh này vào đơn giá lệnh khác, lương sai âm thầm)');
-kiem(/Số lượng phải lớn hơn 0/.test(postBody), 'POST chặn số lượng <= 0');
+/* SỬA 24/11: v9.97 POST nhận NHIỀU dòng ⇒ câu báo đổi thành "Mỗi dòng phải có số lượng lớn hơn 0." — kiểm HÀNH VI
+   (gác sl > 0 trả 400) kèm câu báo có cụm "lớn hơn 0", không ghim nguyên văn. */
+kiem(/if \(!\(sl > 0\)\) return res\.status\(400\)/.test(postBody) && /lớn hơn 0/.test(postBody), 'POST chặn số lượng <= 0 (từng dòng, 400)');
 /* Ô chọn công đoạn của thợ may phải TRÙNG danh sách quản lý thấy, nếu không hai bên nhìn hai bảng khác nhau. */
 /* Cắt bằng regex có thể KHÔNG khớp (đổi cách viết route) — lấy '' thay vì để [0] ném TypeError,
    bộ kiểm phải báo ĐỎ MỘT PHÉP chứ không được tự sập giữa chừng (sập = mất luôn các phép sau). */
@@ -95,8 +107,14 @@ kiem(/bangLuongTuDong\.danhDauTheoNgay/.test(postBody) && /bangLuongTuDong\.danh
 console.log('\n=== 7. 🔴 Đường ghi hộ CŨ ở QLSX vẫn còn (Nguyen: "để cả 2 cách") ===');
 kiem(/router\.post\('\/orders\/:maDH\/giaoviecmay'/.test(beSach), 'route /orders/:maDH/giaoviecmay còn nguyên');
 kiem(/giaoviecmay/.test(boComment(sQlsx)), 'màn QLSX vẫn gọi giaoviecmay');
-kiem(/INSERT INTO PhanCongMay/.test(beSach) && (beSach.match(/INSERT INTO PhanCongMay/g) || []).length === 2,
-  'ĐÚNG HAI đường ghi PhanCongMay (ghi hộ + tự ghi), không sinh thêm đường thứ ba');
+/* SỬA 24/11: phép cũ ghim === 2 nhưng đường GHI HỘ của quản lý vốn có HAI chỗ ghi PhanCongMay từ v5.x: POST
+   /orders/:maDH/giaoviecmay VÀ POST /tiendo (mảng giaoViecMay của form Ghi tiến độ) — cộng đường tự ghi v9.90 là BA,
+   nên phép này đỏ từ lúc viết. Kiểm đúng: đường tự ghi có INSERT (trong thân POST), đường ghi hộ có INSERT, và KHÔNG
+   quá 3 chỗ (quá 3 = ai đó vừa sinh thêm đường ghi thứ tư — phải rà lại lương khoán may). */
+const giaoHoBody = (beSach.match(/router\.post\('\/orders\/:maDH\/giaoviecmay'[\s\S]*?\n\}\);/) || [''])[0];
+const soInsertPCM = (beSach.match(/INSERT INTO PhanCongMay/g) || []).length;
+kiem(/INSERT INTO PhanCongMay/.test(postBody) && /INSERT INTO PhanCongMay/.test(giaoHoBody) && soInsertPCM >= 2 && soInsertPCM <= 3,
+  'đường ghi PhanCongMay: tự ghi (POST /congdoanmay/cuatoi) + ghi hộ (/giaoviecmay, /tiendo giaoViecMay) — không sinh thêm đường thứ tư', String(soInsertPCM));
 
 console.log('\n=== 8. Màn MYPAY ===');
 const feSach = boComment(sFe);
@@ -112,14 +130,27 @@ kiem(!/closeModal\(\); draw\(\);/.test(feSach), 'luồng công đoạn may dùng
 /* Form rút gọn đúng yêu cầu: KHÔNG có ô chọn nhân viên. */
 kiem(!/mcmNhanVien|chọn nhân viên/i.test((feSach.match(/async function moFormCongDoanMayCuaToi[\s\S]*?\n  \}/) || [''])[0]),
   'form tự ghi KHÔNG có ô chọn nhân viên (đúng yêu cầu "chỉ hiện ra chọn công đoạn và điền số lượng")');
-['mcmNgay', 'mcmLenh', 'mcmCongDoan', 'mcmSL', 'mcmLuu'].forEach(id => kiem(new RegExp(`id="${id}"`).test(sFe), `form có #${id}`));
+/* SỬA 24/11: form đã đổi có chủ ý hai lần — v9.93 bỏ ô lệnh (#mcmLenh: lệnh chọn sẵn từ bảng, truyền qua tham số o);
+   v9.97 nhiều công đoạn một lần ⇒ #mcmCongDoan/#mcmSL thành TỪNG DÒNG .mcm-dong (select .mcm-cd + input .mcm-sl)
+   trong #mcmRows, nút #mcmThemDong. Kiểm đúng cấu trúc hiện tại. */
+['mcmNgay', 'mcmRows', 'mcmThemDong', 'mcmLuu'].forEach(id => kiem(new RegExp(`id="${id}"`).test(sFe), `form có #${id}`));
+kiem(/class="mcm-dong"/.test(sFe) && /<select class="mcm-cd"/.test(sFe) && /<input type="number" class="mcm-sl"/.test(sFe),
+  'v9.97: mỗi dòng .mcm-dong = ô chọn công đoạn .mcm-cd + ô SL .mcm-sl (thay cho #mcmCongDoan/#mcmSL cũ)');
+kiem(!/id="mcmLenh"/.test(sFe) && /moFormCongDoanMayCuaToi\(o\)/.test(feSach) && /lệnh \$\{escapeHtml\(o\.MaDH\)\}/.test(sFe),
+  'v9.93: form KHÔNG còn ô lệnh — lệnh đã chọn từ bảng (tham số o), tiêu đề form in mã lệnh đó');
 /* Lỗi tải không được làm mất phần lương phía trên — bài học "một mục hỏng kéo cả màn trắng". */
 kiem(/catch \(e\) \{ cm = \{ loi: e\.message \}; \}/.test(feSach), 'lỗi tải mục này KHÔNG kéo đổ cả màn lương');
-kiem(/if \(!cm\.laBoPhanMay && !cm\.xemTatCa\) return ''/.test(feSach), 'không thuộc bộ phận May và không có quyền xem hết ⇒ không vẽ gì');
+/* SỬA 24/11: v9.93 bỏ CÓ CHỦ Ý nhánh "return ''" im lặng (đúng luật "ẩn mục phải nói lý do") — nay không thuộc bộ phận
+   May và không có tick thì VẪN vẽ tiêu đề + câu lyDo của máy chủ (mục 12 kiểm câu chữ). Phép cũ đòi return '' nên
+   mâu thuẫn với mục 12 và đỏ oan. */
+kiem(/if \(!tuGhi && !cm\.xemTatCa\) \{[\s\S]{0,400}?chưa tự ghi được/.test(feSach) && !/if \(!tuGhi && !cm\.xemTatCa\) return ''/.test(feSach),
+  'không thuộc bộ phận May và không có quyền xem hết ⇒ vẫn vẽ mục + nói lý do (không return rỗng)');
 
 console.log('\n=== 9. migration_v907 ===');
 kiem(/MYPAY', 'congdoanmaytatca'/.test(sSql) || /'congdoanmaytatca'/.test(sSql), 'có khai chức năng congdoanmaytatca');
-kiem(/MacDinhCho/.test(sSql) && /congdoanmaytatca[^)]*, 0\)/.test(sSql.replace(/\s+/g, ' ')), 'MacDinhCho = 0 (phải tick mới có)');
+/* SỬA 24/11: tên chức năng trong migration có ngoặc "(tổ trưởng)" ⇒ regex cũ [^)]* dừng ở dấu ngoặc đó, không với tới
+   ", 0)" nên đỏ oan dù MacDinhCho đúng là 0. Đọc đúng cấu trúc dòng VALUES: 'congdoanmaytatca', N'<tên>', <ThuTu>, 0). */
+kiem(/MacDinhCho/.test(sSql) && /'congdoanmaytatca', N'[^']*', \d+, 0\)/.test(sSql.replace(/\s+/g, ' ')), 'MacDinhCho = 0 (phải tick mới có)');
 kiem(/MERGE ChucNang/.test(sSql), 'dùng MERGE ⇒ chạy lại nhiều lần vô hại');
 /* File migration KHÔNG được tạo bảng/cột mới — v9.90 cố ý dùng lại PhanCongMay. */
 kiem(!/CREATE TABLE|ADD\s+\w+\s+(INT|NVARCHAR|DECIMAL)/i.test(boComment(sSql).replace(/--.*$/gm, '')),
@@ -133,17 +164,24 @@ kiem(/d\.CongDoanHienTaiID = @st/.test(beSach), 'chỉ lấy lệnh ĐANG ĐỨN
 /* 🔴 Tổng bàn cắt phải lấy bằng getCatMauList — ĐÚNG hàm màn Ghi tiến độ dùng (slCatTongChinh).
    Tự viết SUM khác là hai màn ra hai số; đây là họ bẫy Ri/hệ số đã sai 3 lần. */
 const lenhMayBody = (beSach.match(/router\.get\('\/congdoanmay\/cuatoi\/lenhmay'[\s\S]*?\n\}\);/) || [''])[0];
-kiem(/getCatMauList\(pool, o\.DonHangID\)/.test(lenhMayBody), 'tổng bàn cắt dùng getCatMauList (cùng nguồn với màn Ghi tiến độ)');
+/* SỬA 24/11: v9.96 sửa lỗi gọi getCatMauList(pool, id) THIẾU stageId (bản v9.93) ⇒ nay mọi chỗ lấy tổng bàn cắt qua
+   getTongSLCatForOrder (hàm sẵn có, tự lấy StageID của CẮT rồi mới gọi getCatMauList — cùng mốc với gate Kho nhập/QC/ĐG).
+   Hai phép cũ còn đòi chuỗi getCatMauList nên mâu thuẫn với mục 13 và đỏ oan. */
+kiem(/getTongSLCatForOrder\(pool, o\.DonHangID\)/.test(lenhMayBody), 'tổng bàn cắt dùng getTongSLCatForOrder (cùng nguồn với màn Ghi tiến độ, đủ stageId)');
 kiem(/DaMayCaTo/.test(lenhMayBody), 'trả về SL cả tổ đã may để đối chiếu');
 /* Chặn vượt tổng bàn cắt phải ở MÁY CHỦ — chặn ở màn hình thì gọi thẳng API là lách được. */
 kiem(/Vượt tổng bàn cắt/.test(postBody), 'POST chặn vượt tổng bàn cắt (409)');
 kiem(/if \(tongCat > 0\)/.test(postBody), 'cắt CHƯA ghi sổ (tổng 0) thì KHÔNG chặn — không khoá cả tổ vì khâu trước chưa nhập');
-kiem(/getCatMauList\(pool, order\.DonHangID\)/.test(postBody), 'POST cũng dùng getCatMauList, không tự tính kiểu khác');
+kiem(/const tongCat = await getTongSLCatForOrder\(pool, order\.DonHangID\)/.test(postBody), 'POST cũng dùng getTongSLCatForOrder, không tự tính kiểu khác');
 
 console.log('\n=== 11. v9.93 — "xem tất cả" theo LỆNH, không phải danh sách dòng phẳng ===');
 kiem(/router\.get\('\/congdoanmay\/lenh\/:maDH\/moinguoi'/.test(beSach), 'có route ai-đã-làm-lệnh-này');
 const aiBody = (beSach.match(/router\.get\('\/congdoanmay\/lenh\/:maDH\/moinguoi'[\s\S]*?\n\}\);/) || [''])[0];
-kiem(/if \(!MAY_XEM_TAT_CA\(req\)\) return res\.status\(403\)/.test(aiBody), 'route này đòi quyền congdoanmaytatca (403 nếu không có)');
+/* SỬA 24/11: v9.95 (Nguyen: "người khác cùng bộ phận may nhìn được số lượng của người khác") BỎ CÓ CHỦ Ý chặn 403 theo
+   tick — mọi thợ may xem được; tick congdoanmaytatca chỉ còn quyết định cờ suaDuoc (tổ trưởng). Mục 14 đã kiểm chiều
+   ngược lại nên phép cũ mâu thuẫn và đỏ oan. Kiểm đúng cổng hiện tại: route ĐỌC đi qua chanNeuKhongPhaiThoMay(..., true). */
+kiem(/const t = await chanNeuKhongPhaiThoMay\(pool, req, res, true\);/.test(aiBody) && /const toTruong = MAY_XEM_TAT_CA\(req\);/.test(aiBody),
+  'route này mở cho MỌI thợ may (cổng bộ phận May / tổ trưởng chỉ-có-tick), tick congdoanmaytatca chỉ quyết suaDuoc');
 kiem(/function moAiDaLamLenh/.test(feSach), 'màn hình có hàm mở danh sách mọi người');
 kiem(/mcm-ai/.test(feSach), 'nút "Ai đã làm" trên từng dòng lệnh');
 
@@ -196,8 +234,11 @@ kiem((beSach.match(/getTongSLCatForOrder\(pool/g) || []).length >= 3,
 console.log('\n=== 14. v9.95 — cảnh báo ngay khi gõ · sửa khi lệnh còn ở May · ai cũng xem được ===');
 /* ① Cảnh báo sống + khoá nút Lưu. Máy chủ vẫn phải chặn — màn hình chỉ nói sớm. */
 kiem(/id="mcmCanhBao"/.test(sFe), 'form có ô cảnh báo');
-kiem(/function soatLai/.test(feSach) && /\$\('#mcmSL'\)\.addEventListener\('input', soatLai\)/.test(feSach),
-  'gõ tới đâu soát tới đó (không đợi bấm Lưu)');
+/* SỬA 24/11: v9.97 nhiều dòng ⇒ không còn ô #mcmSL duy nhất; mỗi dòng mới thêm (themDong) nối soatLai vào ô .mcm-sl
+   (input) và ô .mcm-cd (change) của chính dòng đó. */
+kiem(/function soatLai/.test(feSach) && /querySelector\('\.mcm-sl'\)\.addEventListener\('input', soatLai\)/.test(feSach)
+  && /querySelector\('\.mcm-cd'\)\.addEventListener\('change', soatLai\)/.test(feSach),
+  'gõ tới đâu soát tới đó (không đợi bấm Lưu) — nối ở TỪNG dòng .mcm-sl/.mcm-cd');
 kiem(/nut\.disabled = true;/.test(feSach), 'vượt tổng bàn cắt ⇒ KHOÁ nút Lưu');
 kiem(/VƯỢT TỔNG BÀN CẮT/.test(sFe), 'câu cảnh báo nói rõ là vượt');
 kiem(/DaMay/.test((beSach.match(/router\.get\('\/congdoanmay\/cuatoi\/congdoan'[\s\S]*?\n\}\);/) || [''])[0]),

@@ -52,8 +52,11 @@ const mColumns = khoi.match(/ws\.columns = \[([\s\S]*?)\n    \];/);
 const soKey = mColumns ? (mColumns[1].match(/key:/g) || []).length : 0;
 const mTitle = khoi.match(/const rTitle = ws\.addRow\(\[([\s\S]*?)\]\);/);
 const soTieuDe = mTitle ? (mTitle[1].match(/'/g) || []).length / 2 : 0;
-kiem(soKey === 12, `ws.columns co 12 cot`, String(soKey));
-kiem(soTieuDe === 12, `dong tieu de co 12 o`, String(soTieuDe));
+/* SỬA 24/11: v8.70.2 chèn cột "Chương trình KM" ngay sau %CK (13 cột) — phép cũ ghim 12 nên đỏ oan.
+   Ý nghĩa thật của mục 5 là BA con số phải KHỚP NHAU (ws.columns = tiêu đề = dòng dữ liệu), không
+   phải bằng một hằng số; chỉ chặn sàn >= 12 để không tụt về trước v7.47 (thiếu 2 cột quy đổi). */
+kiem(soKey >= 12, `ws.columns co >= 12 cot (v7.47: 12, v8.70.2: 13)`, String(soKey));
+kiem(soTieuDe === soKey, `dong tieu de co DUNG ${soKey} o = so cot ws.columns`, String(soTieuDe));
 /* Dong du lieu: dem so bieu thuc ngan cach boi dau phay o cap ngoai cua addRow([...]). */
 const mData = khoi.match(/ct\.forEach\(\(c, i\) => ws\.addRow\(\[([\s\S]*?)\]\)\);/);
 let soO = 0;
@@ -70,7 +73,7 @@ if (mData) {
   }
   soO = dem;
 }
-kiem(soO === 12, 'dong du lieu ghi dung 12 o (khong lech cot)', String(soO));
+kiem(soO === soKey, `dong du lieu ghi dung ${soKey} o = so cot ws.columns (khong lech cot)`, String(soO));
 
 console.log('\n=== 6. Ban xuat DANH SACH phieu van dung 2 cot nay (mot nguon su that) ===');
 kiem(/ct\.SoLuong, ct\.DonVi, ct\.SoLuongCai, ct\.SoLuongQuyDoi, ct\.DonViQuyDoi/.test(src),

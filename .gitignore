@@ -25,7 +25,12 @@ backend/node_modules/
 package-lock.json.bak
 
 # --- Du lieu that cua xuong, khong phai ma nguon ---
+# v10.45 (2/12): mau tin Zalo tho (backend\mau_tin_la.jsonl) chua userId THAT, ten khach THAT,
+# nhat ky cuoc goi THAT. Chi de doc cau truc tin luc viet ma - khong phai ma nguon. Git nho MAI,
+# day len mot lan la khong rut lai duoc.
+*.jsonl
 backend/uploads/
+backend/zalo_files/
 backend/backup/
 backend/pm2/
 backend/node/

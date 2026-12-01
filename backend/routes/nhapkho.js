@@ -92,6 +92,19 @@ function veDonViChinh(soLuong, donVi, mh) {
 /* ================================================================================================
    DANH MUC PHUC VU FORM
    ================================================================================================ */
+/* v10.44 (Nguyen 1/12: "Phiếu nhập kho hàng hóa khi gắn với lệnh sẽ tự nhảy tên SP, mã SP và ảnh sang theo màu,
+   không phải tìm ảnh tải lên nữa; nếu thẻ kho chưa có mã vẫn tạo mã mới như luồng cũ"): gợi ý theo lệnh — mã hàng =
+   DonHangSanXuat.MaSanPham (đặt ở Đơn giá công đoạn may), tên = TenSanPhamTem (thiếu thì tên lệnh), màu + ảnh =
+   utils/anhMauLenh (DonHangAnhMau ∪ dòng vải Chính; thẻ kho đã có ảnh màu thì ưu tiên ảnh thẻ kho). Thẻ kho đã có
+   (MaHang = MaSanPham hoặc TheKhoHangHoa.DonHangID = lệnh) thì trả luôn mã đó — lưu phiếu vẫn đi timHoacTaoMaHang như cũ. */
+router.get('/donhang/:id/goiy', requireAuth, requirePermission('KHOHANG', 'view'), requireChucNang('KHOHANG', CN), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const kq = await require('../utils/anhMauLenh').goiYTheKhoTuLenh(pool, req.params.id);
+    if (!kq) return res.status(404).json({ success: false, message: 'Không tìm thấy lệnh sản xuất.' });
+    res.json({ success: true, data: kq });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Không lấy được gợi ý theo lệnh: ' + err.message }); }
+});
 router.get('/danhmuc', requireAuth, requirePermission('KHOHANG', 'view'), requireChucNang('KHOHANG', CN), async (req, res) => {
   const pool = await getPool();
   const q = (t) => pool.request().query(t).then(r => r.recordset);

@@ -260,7 +260,17 @@ const FILE_KHACH = '/sessions/friendly-relaxed-ramanujan/mnt/uploads/thong ke ch
   kiem(/anhState\.rieng \|\| anhMacDinh/.test(sFe), 'anh: uu tien anh rieng, khong co thi dung anh ma hang');
   kiem(/tkctAnhVeMacDinh/.test(sFe), 'co nut quay ve dung lai anh cua ma hang');
   kiem(/thongkechitiet\/doc-excel/.test(sFe), 'form goi dung route doc Excel');
-  kiem(/coDL && !confirm\('Bảng đang có dữ liệu/.test(sFe), 'bang dang co du lieu -> hoi truoc khi thay');
+  /* SỬA 24/11: v8.03 (Nguyen: "tải nhiều lần file excel, mỗi lần tải thêm dòng mới không xóa dòng hiện tại") đã CỐ Ý bỏ
+     câu hỏi "Bảng đang có dữ liệu... thay?" — tải Excel nay NỐI THÊM dòng (giữ dòng đang có, loại dòng trống), không hỏi;
+     việc hỏi trước khi mất dữ liệu chuyển sang nút "Xóa trắng bảng" (mục 6e). Kiểm hành vi hiện tại thay cho chuỗi cũ. */
+  const iBtnExcel = sFe.indexOf("box.querySelector('#btnTkctExcel')");
+  const iDocExcel = sFe.indexOf('thongkechitiet/doc-excel', iBtnExcel);
+  const duongExcel = (iBtnExcel > 0 && iDocExcel > iBtnExcel) ? bo(sFe.slice(iBtnExcel, iDocExcel)) : '';
+  kiem(duongExcel.length > 0 && !/confirm\(/.test(duongExcel)
+    && /const giuLai = state\.rows\.filter\(x => !laDongTrong\(x\)\);/.test(sFe) && /state\.rows = giuLai\.concat\(moi\);/.test(sFe),
+    'v8.03: tai Excel NOI THEM dong (giu dong dang co, bo dong trong), KHONG hoi "thay toan bo" nua');
+  kiem(!/confirm\('Bảng đang có dữ liệu/.test(sFe) && /coDL && !confirm\('Xóa TRẮNG toàn bộ bảng/.test(sFe),
+    'v8.03: hoi truoc khi mat du lieu nay nam o nut Xoa trang bang (coDL), khong con o duong tai Excel');
   /* Hai bay da tung mac: goi ham cua module khac, va o file khong xoa gia tri truoc khi mo. */
   kiem(!/\bopenImageLightbox\s*\(|\bmoAnhTo\s*\(/.test(feSach),
     'KHONG goi ham nam trong module khac (openImageLightbox o module.khohang.js)');
@@ -328,7 +338,8 @@ const FILE_KHACH = '/sessions/friendly-relaxed-ramanujan/mnt/uploads/thong ke ch
   /* ⚠️ SAI NGUON ANH (v7.65.2 -> sua o v7.65.3): ban dau toi do `TheKhoHangHoa` theo ma san pham,
      nen hau het don KHONG ra anh nao — ma tren lenh SX chua chac co the kho, va the kho chua chac
      da co anh. Anh dai dien that su cua don nam ngay tren lenh SX: `DonHangSanXuat.AnhSanPham`. */
-  kiem(/SELECT DonHangID, MaDH, MaSanPham, TenSanPham, AnhSanPham FROM DonHangSanXuat/.test(sRoute),
+  /* v10.44/v10.44b: câu SELECT này thêm cột + xuống dòng — kiểm "CÓ AnhSanPham trong chính câu đó", không ghim nguyên chuỗi. */
+  kiem(/SELECT DonHangID, MaDH, MaSanPham, TenSanPham,[\s\S]{0,300}\bAnhSanPham\b[\s\S]{0,300}FROM DonHangSanXuat/.test(sRoute),
     'getOrderBasic lay LUON AnhSanPham cua lenh SX');
   kiem(/async function anhDaiDienCuaDon\(pool, order\)/.test(sRoute),
     'co MOT ham dung chung tim anh cho ca hai loai tai lieu');

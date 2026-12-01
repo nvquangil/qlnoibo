@@ -161,7 +161,19 @@ kiem("'24:00' / '12:60' / 'abc' / '' -> null", lich.cronTuGio('24:00') === null 
   kiem('payroll.js gan 3 ham len router cho lich dung', /router\.keoDuLieuMay = keoDuLieuMay;/.test(cPR) && /router\.tongHopChamCongThang = tongHopChamCongThang;/.test(cPR) && /router\.getCauHinhChamCongTuDong = getCauHinhChamCongTuDong;/.test(cPR));
   kiem('3 route /chamcong/tudong (GET, POST, POST chayngay) co gate PAYROLL + chamcong', (cPR.match(/router\.(get|post)\('\/chamcong\/tudong(\/chayngay)?', requireAuth, requirePermission\('PAYROLL', '(view|edit)'\), requireChucNang\('PAYROLL', 'chamcong'\)/g) || []).length === 3);
   kiem('POST /chamcong/tudong dat lai lich NGAY sau khi luu', /const tt = await lich\.datLaiLich\(\);/.test(cPR));
-  kiem('tong hop: MERGE van chi ghi de dong Nguon=May (khong dung dong sua tay)', /WHEN MATCHED AND t\.Nguon = N'May' THEN UPDATE SET/.test(cPR));
+  /* SỬA 24/11: v9.55 cho MÁY ghi đè cả dòng do PHIẾU NGHỈ sinh ra (Nguon='PhieuNghi' — có phiếu mà vẫn đi
+     làm thì máy thắng), nên mệnh đề MATCHED nay là t.Nguon IN (N'May', N'PhieuNghi'). Điều bộ kiểm thật sự
+     bảo vệ là DÒNG SỬA TAY (ThuCong) KHÔNG BỊ GHI ĐÈ: cắt đúng thân tongHopChamCongThang, đòi (a) không có
+     WHEN MATCHED vô điều kiện, (b) danh sách Nguon được ghi đè có 'May' và KHÔNG có 'ThuCong'. */
+  {
+    const iTH = cPR.indexOf('async function tongHopChamCongThang(pool, nam, thang)');
+    const jTH = iTH > -1 ? cPR.indexOf("\nrouter.delete('/chamcong/ngay-thang'", iTH) : -1;
+    const thanTH = iTH > -1 && jTH > iTH ? cPR.slice(iTH, jTH) : '';
+    const dsNguon = ((thanTH.match(/WHEN MATCHED AND t\.Nguon IN \(([^)]*)\) THEN UPDATE SET/) || [])[1] || '');
+    kiem('tong hop: cat duoc than tongHopChamCongThang (toi route DELETE /chamcong/ngay-thang)', thanTH.length > 0, 'iTH=' + iTH + ' jTH=' + jTH);
+    kiem('tong hop: MERGE KHONG co WHEN MATCHED vo dieu kien (khong ghi de moi dong)', thanTH.length > 0 && !/WHEN MATCHED THEN UPDATE/.test(thanTH));
+    kiem("tong hop: MERGE chi ghi de dong Nguon IN ('May', 'PhieuNghi') — KHONG dung dong sua tay ThuCong", /N'May'/.test(dsNguon) && /N'PhieuNghi'/.test(dsNguon) && !/ThuCong/.test(dsNguon), dsNguon);
+  }
   kiem('server.js khoi dong lichChamCong, boc try/catch', /try \{ require\('\.\/utils\/lichChamCong'\)\.khoiDong\(\); \}/.test(boComment(fServer)));
   kiem('module.payroll.js co veKeoTuDong + goi khi ve tab Cham cong + 4 o + nut Chay ngay', /async function veKeoTuDong\(o\)/.test(cFE) && /veKeoTuDong\(container\.querySelector\('#ccTuDong'\)\)/.test(cFE)
     && ['tdBat', 'tdGio', 'tdNgay', 'tdTongHop', 'tdLuu', 'tdChay'].every(id => cFE.indexOf('id="' + id + '"') > -1));

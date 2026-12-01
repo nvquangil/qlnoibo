@@ -32,7 +32,8 @@ const fLCN = doc('backend', 'utils', 'luongCongNhat.js'), fNP = doc('backend', '
 const fPR = doc('backend', 'routes', 'payroll.js'), fHRM = doc('backend', 'routes', 'hrm.js');
 const fFE = doc('frontend', 'js', 'module.payroll.js'), fHrmFE = doc('frontend', 'js', 'module.hrm.js'), fMy = doc('frontend', 'js', 'module.mypay.js');
 const html = doc('frontend', 'index.html'), mig = doc('database', 'migration_v892.sql');
-const mig899 = doc('database', 'migration_v899.sql'), fNP = doc('backend', 'utils', 'nghiPhep.js');   // v9.73
+/* SỬA 24/11: `fNP` đã khai ở dòng 31 — khai lại ở đây (v9.73) là SyntaxError, CẢ BỘ không chạy từ 17/11. */
+const mig899 = doc('database', 'migration_v899.sql');   // v9.73
 
 console.log('\n=== 1. BIEN DICH ===');
 [['backend/utils/luongCongNhat.js', fLCN], ['backend/utils/nghiPhep.js', fNP], ['backend/routes/payroll.js', fPR], ['backend/routes/hrm.js', fHRM],

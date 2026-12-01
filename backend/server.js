@@ -208,10 +208,53 @@ app.use('/api/public', publicRoutes);   // khong qua requireAuth - dung cho cata
    XAC THUC CHU KY cua Zalo (routes/zalo.js). Chi /api/zalo/webhook duoc mo o cong cong khai. */
 app.use('/api/zalo', zaloRoutes);
 app.use('/api/saoluu', saoLuuRoutes);   // v9.37: sao lưu CSDL tự động + nút "Sao lưu ngay" (chỉ Admin)
+/* v10.25: chat nội bộ thời gian thực (SSE, không cần thư viện ngoài). Tắt bằng CHAT_BAT=0 trong .env.
+   `require` đặt NGAY ĐÂY chứ không gom lên đầu file: nếu file chat lỗi thì chỉ chat chết, phần mềm
+   vẫn chạy — chat là tiện ích, không được phép kéo theo cả hệ thống. */
+try {
+  app.use('/api/chat', require('./routes/chat'));
+} catch (e) {
+  /* 🔴 v10.27 — KHÔNG im lặng. Bản v10.25 chỉ `console.error` rồi thôi: ai không mở `pm2 logs` thì
+     chỉ thấy "Cannot GET /api/chat/unread" — một câu không nói được nguyên nhân (thiếu file? chưa
+     restart? lỗi cú pháp?). Nay vẫn gắn /api/chat nhưng trả 503 KÈM LÝ DO THẬT, nên chỉ cần mở
+     địa chỉ đó trên trình duyệt là biết phải làm gì. Chat vẫn tắt, phần mềm vẫn chạy như cũ. */
+  const lyDo = (e && e.message) ? String(e.message) : 'không rõ';
+  console.error('[chat] KHONG nap duoc routes/chat.js -> chat TAT, phan mem van chay:', lyDo);
+  app.use('/api/chat', (req, res) => res.status(503).json({
+    success: false,
+    message: 'Chat chưa nạp được trên máy chủ: ' + lyDo
+      + ' — kiểm tra đã copy ĐỦ backend\\routes\\chat.js VÀ backend\\utils\\chatBus.js chưa, rồi pm2 restart.'
+  }));
+}
+/* v10.36: Zalo CÁ NHÂN của nhân viên sale (zca-js) — cùng khuôn với chat: nạp tại chỗ, lỗi thì chỉ
+   màn Zalo chết và nói rõ lý do, phần mềm vẫn chạy. /api/zalocanhan ≠ /api/zalo (OA webhook ở trên). */
+try {
+  app.use('/api/zalocanhan', require('./routes/zalocanhan'));
+} catch (e) {
+  const lyDo = (e && e.message) ? String(e.message) : 'không rõ';
+  console.error('[zalo-ca-nhan] KHONG nap duoc routes/zalocanhan.js -> man Zalo TAT, phan mem van chay:', lyDo);
+  app.use('/api/zalocanhan', (req, res) => res.status(503).json({
+    success: false,
+    message: 'Zalo bán hàng chưa nạp được trên máy chủ: ' + lyDo
+      + ' — kiểm tra đã copy ĐỦ backend\\routes\\zalocanhan.js VÀ backend\\utils\\zaloCaNhan.js chưa, rồi pm2 restart.'
+  }));
+}
 
 // Phuc vu frontend tinh (single deployable app)
 const frontendDir = path.join(__dirname, '..', 'frontend');
 app.use(express.static(frontendDir));
+
+/* ================================================================================================
+   v10.33 — BẢN DI ĐỘNG tại `/m` (Nguyen 27/11, kiểu m.facebook.com).
+
+   `/m` và mọi đường dưới nó (`/m#KHOHANG/banhang`…) trả về `m.html` — CÙNG một máy chủ, CÙNG dữ
+   liệu, CÙNG các API; chỉ khác phần vỏ hiển thị. Không cần tên miền, không cần DNS, không cần cổng
+   riêng: ai gõ `https://<IP>:3443/m` là vào bản di động.
+   🔴 Phải khai TRƯỚC `app.get('*')` ở dưới, nếu không câu bắt-tất-cả sẽ nuốt mất và trả index.html
+   (luật route literal trước catch-all, cùng họ với v5.59).
+   ================================================================================================ */
+app.get(['/m', '/m/*'], (req, res) => res.sendFile(path.join(frontendDir, 'm.html')));
+
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
   res.sendFile(path.join(frontendDir, 'index.html'));
@@ -315,3 +358,10 @@ catch (e) { console.error('[saoluu] KHÔNG bật được lịch sao lưu: ' + (
 /* v9.49: lịch kéo chấm công tự động — cùng khuôn, cùng mức an toàn (không bao giờ chặn khởi động). */
 try { require('./utils/lichChamCong').khoiDong(); }
 catch (e) { console.error('[chamcong-tudong] KHÔNG bật được lịch: ' + (e && e.message)); }
+/* v10.36: nối lại Zalo cá nhân của các sale sau khi pm2 restart — KHÔNG cần quét QR lại (cookie đã
+   mã hoá trong UserZaloSessions). Chờ 5 giây cho CSDL/cổng ổn định rồi mới nối, từng người cách
+   nhau 3 giây. khoiPhuc() tự nuốt mọi lỗi; bọc thêm một lớp vì là mã chạy nền. */
+try {
+  const tZalo = setTimeout(() => { try { require('./utils/zaloCaNhan').khoiPhuc(); } catch (e) { console.error('[zalo-ca-nhan] khoiPhuc: ' + (e && e.message)); } }, 5000);
+  if (tZalo.unref) tZalo.unref();
+} catch (e) { console.error('[zalo-ca-nhan] KHÔNG hẹn được khôi phục: ' + (e && e.message)); }

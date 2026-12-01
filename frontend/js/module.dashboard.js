@@ -158,8 +158,15 @@
      Số dư quỹ là LŨY KẾ ĐẾN HIỆN TẠI, không theo kỳ lọc ở trên — phải ghi rõ kẻo hiểu là số của kỳ. */
   function daiSoQuy() {
     if (!soQuy || !soQuy.length) return '';
-    const tongDu = soQuy.reduce((s, q) => s + (Number(q.soDu) || 0), 0);
-    const bieuTuong = q => q.loai === 'TienMat' ? '💵' : (q.loai === 'ChuaGan' ? '❓' : '🏦');
+    /* 🔴 v10.13: route /api/congno/soquy nay tra them dong "Chuyển thẳng (không qua quỹ)" mang co
+       `khongVaoTong` — tien khach tra THANG cho nha cung cap, chua bao gio vao ket hay tai khoan
+       nao cua minh. Cong vao day la thoi phong "Tiền đang có" ngay tren trang chu.
+       ⚠️ Bai hoc: them mot dong vao mot route dung chung thi phai ra SOAT MOI noi cong tong cua no —
+       man So quy va dashboard la HAI cho cong, sua mot cho thi cho kia van sai. */
+    const vaoTong = q => !q.khongVaoTong;
+    const tongDu = soQuy.filter(vaoTong).reduce((s, q) => s + (Number(q.soDu) || 0), 0);
+    const bieuTuong = q => q.loai === 'TienMat' ? '💵'
+      : (q.loai === 'ChuaGan' ? '❓' : (q.loai === 'ChuyenThang' ? '↪️' : '🏦'));
     return `
       <div style="border:1px solid #cfd8dc;border-radius:6px;padding:10px 12px;background:#fff;margin-bottom:12px;">
         <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
@@ -168,10 +175,18 @@
           <span style="font-size:12px;color:#78909c;">tính đến hiện tại, không theo kỳ đã chọn</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${soQuy.map(q => `<div style="flex:1;min-width:150px;border:1px solid #e0e0e0;border-radius:6px;
+          ${soQuy.filter(vaoTong).map(q => `<div style="flex:1;min-width:150px;border:1px solid #e0e0e0;border-radius:6px;
               padding:6px 10px;background:${q.loai === 'TienMat' ? '#fff8e1' : (q.loai === 'ChuaGan' ? '#fdecea' : '#e8f0fe')};">
             <div style="font-size:12px;color:#5f6368;">${bieuTuong(q)} ${escapeHtml(q.ten)}</div>
             <div style="font-size:17px;font-weight:700;color:${Number(q.soDu) < 0 ? '#c0392b' : '#137333'};">${fmtTien(q.soDu)} đ</div>
+          </div>`).join('')}
+          ${/* Dong khong vao tong: hien RIENG, chu nho, de khong ai tuong day la tien cua cong ty —
+               nhung van phai hien, giau di thi ke toan khong biet co khoan nay ma doi chieu. */''}
+          ${soQuy.filter(q => q.khongVaoTong).map(q => `<div style="flex:1;min-width:150px;border:1px dashed #cfd8dc;border-radius:6px;
+              padding:6px 10px;background:#f1f3f4;" title="Khách trả thẳng cho nhà cung cấp — không vào két, không vào tài khoản, nên không cộng vào Tiền đang có">
+            <div style="font-size:12px;color:#5f6368;">${bieuTuong(q)} ${escapeHtml(q.ten)}</div>
+            <div style="font-size:15px;font-weight:600;color:#5f6368;">${fmtTien(q.thu)} đ</div>
+            <div style="font-size:11px;color:#78909c;">không cộng vào tiền đang có</div>
           </div>`).join('')}
         </div>
       </div>`;

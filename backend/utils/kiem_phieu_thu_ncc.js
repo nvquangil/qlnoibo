@@ -144,13 +144,26 @@ console.log('\n=== 3b. So ke toan trinh bay dung dong NCC hoan tien ===');
 /* (a) xeTien(): ThanhToan AM phai chay sang cot TANG NO duoi dang so DUONG.
    De nguyen thi cot "Phieu chi" mang so am -> dong "Phat sinh trong ky" bi tru, khong doi chieu
    duoc voi chung tu nao. Tinh THAT thay vi doc regex. */
-const nguonXeTien = sCongNo.slice(sCongNo.indexOf('function xeTien(r)'),
-  sCongNo.indexOf('function xeTien(r)') + 400);
+/* SỬA 24/11: bản cũ cắt CỨNG 400 ký tự từ đầu hàm — thân xeTien chỉ ~200 ký tự, 200 ký tự dư với
+   sang khối comment của sheetSoKeToan() ngay dưới và cắt đứt GIỮA comment (mở mà không đóng) ⇒
+   new Function ném SyntaxError ⇒ "không cắt được hàm" dù hàm vẫn ở đó, tên không đổi. Nay cắt theo
+   NGOẶC: từ "function xeTien(" tới dấu "}" khớp — độ dài comment phía sau không còn ảnh hưởng. */
+function catHamTheoNgoac(src, moc) {
+  const i = src.indexOf(moc);
+  if (i < 0) return '';
+  let sau = 0;
+  for (let k = src.indexOf('{', i); k >= 0 && k < src.length; k++) {
+    if (src[k] === '{') sau++;
+    else if (src[k] === '}') { sau--; if (!sau) return src.slice(i, k + 1); }
+  }
+  return '';
+}
+const nguonXeTien = catHamTheoNgoac(sCongNo, 'function xeTien(r)');
 const soTest = v => { const n = Number(v); return isFinite(n) ? n : 0; };
 let xeTien;
 try {
   // eslint-disable-next-line no-new-func
-  xeTien = new Function('so', 'return ' + nguonXeTien.slice(nguonXeTien.indexOf('function xeTien')))(soTest);
+  xeTien = nguonXeTien ? new Function('so', 'return ' + nguonXeTien)(soTest) : null;
 } catch (e) { xeTien = null; }
 if (!xeTien) {
   NO('khong cat duoc ham xeTien() ra de chay thu (doi ten ham?)');

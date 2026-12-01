@@ -20,6 +20,9 @@ const { coKieu } = require('../utils/kieuThuong');   // v9.73: hợp đồng nhi
 /* v9.90: CHỈ lấy homNayVN() — ngày phải theo GIỜ VN. toISOString() lệch -7 giờ nên từ 00:00 tới
    07:00 là ghi lùi sang hôm trước, rơi nhầm cả KỲ LƯƠNG (bài học cũ: không dùng toISOString). */
 const { homNayVN } = require('../utils/nghiPhep');
+/* 🔴 v10.08: trần SL của công đoạn SAU CẮT (không được ghi quá sổ cắt của bàn đó). Bộ tính thuần ở
+   utils/tranSauCat.js — bản sao của slCatCuaDong/slCatCuaMau trên màn hình, sửa một bên sửa cả hai. */
+const tranSauCat = require('../utils/tranSauCat');
 
 const router = express.Router();
 const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -303,6 +306,11 @@ router.get('/orders', requireAuth, requirePermission('QLSX', 'view'), requireChu
     o.SLKhoNhapRi = k ? k.SoRi : 0;            // v8.53: ri = tong cai / he so (chia nguyen)
     o.SLKhoNhapLe = k ? k.SoLe : 0;            // v8.53: le = phan du
   });
+  /* v10.09: cột "Phiếu nhập kho" ĐÃ CÓ từ v7.87 (SoPhieuNhapKho / NgayNhapKho, dựng ngay trong câu
+     SELECT ở trên — xem cotPhieuNhapKho). KHÔNG thêm truy vấn thứ hai ở đây: hai nguồn cho cùng một
+     con số là sớm muộn lệch nhau, và `kiem_lenh_sx_phieu_nhap_kho.js` khoá đúng việc đó (đếm
+     "AS SoPhieuNhapKho" phải bằng 1). Bản v10.09 chỉ thêm ĐƯỜNG XEM CHI TIẾT:
+     GET /orders/:maDH/phieunhapkho. */
   // v5.18 (muc 1.1): nguoi dung KHONG duoc phan cong bat ky cong doan nao (UserCongDoan rong - dung
   // cho tai khoan "chi xem" thuan tuy, khong phai cong nhan thao tac 1 cong doan cu the) truoc day bi
   // loc con 0 dong (mang rong .indexOf(...) luon la -1 voi moi don) - danh sach trong khong nghia ly gi
@@ -358,6 +366,51 @@ router.get('/orders-quakythuat', requireAuth, requirePermission('QLSX', 'view'),
   const _mrMap = await maRapTheoDon(pool);   // v7.67: gộp cả mã rập khai lúc Ghi tiến độ
   rows.forEach(o => { o.MaRap = _mrMap[o.DonHangID] || ''; });
   res.json({ success: true, data: rows });
+});
+
+/* ==================================================================================================
+   v10.09 — CHI TIẾT PHIẾU NHẬP KHO HÀNG HOÁ CỦA MỘT LỆNH (click vào cột "Phiếu nhập kho").
+
+   🔴 ROUTE NẰM TRONG QLSX, GÁC BẰNG QUYỀN CỦA QLSX — cố ý KHÔNG gọi `/api/nhapkho/*`. Mượn route
+   phân hệ khác là bắt tổ sản xuất phải được cấp thêm cả phân hệ Nhập kho chỉ để xem một phiếu
+   (bài học v9.11, xem reference "màn không mượn route phân hệ khác").
+
+   ⚠️ CỐ Ý KHÔNG TRẢ ĐƠN GIÁ / THÀNH TIỀN. Người ghi tiến độ cần biết ĐÃ NHẬP KHO BAO NHIÊU, không
+   cần biết giá vốn; trả giá ở đây là mở giá vốn cho cả xưởng qua một màn không ai nghĩ tới.
+   Ai cần giá thì vào chính phân hệ Nhập kho (đã có quyền riêng).
+   Đặt TRƯỚC `/orders/:maDH` — route literal phải đứng trước :param (bài học v5.59).
+   ================================================================================================== */
+router.get('/orders/:maDH/phieunhapkho', requireAuth, requirePermission('QLSX', 'view'), requireChucNang('QLSX', 'orders'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const order = await getOrderByMaDH(pool, req.params.maDH);
+    if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng.' });
+    const phieu = (await pool.request().input('id', sql.Int, order.DonHangID).query(`
+      SELECT p.PhieuNKID, p.SoPhieu, p.NgayNhap, p.LoaiNhap, p.TrangThai, p.GhiChu,
+             u.HoTen AS NguoiTao,
+             (SELECT COUNT(*) FROM PhieuNhapKhoHangChiTiet ct WHERE ct.PhieuNKID = p.PhieuNKID) AS SoDong,
+             ISNULL((SELECT SUM(ct.SoLuong) FROM PhieuNhapKhoHangChiTiet ct WHERE ct.PhieuNKID = p.PhieuNKID), 0) AS TongSL
+      FROM PhieuNhapKhoHang p
+      LEFT JOIN Users u ON u.UserID = p.NguoiTaoID
+      WHERE p.DonHangID = @id
+      ORDER BY p.PhieuNKID DESC`)).recordset;
+    /* Phiếu ĐÃ HỦY vẫn trả về (kèm TrangThai) — ẩn đi thì người dùng thấy "đã lập phiếu" ở đâu đó mà
+       mở ra trống, không hiểu vì sao. Màn hình gạch ngang và không cộng vào tổng. */
+    const chiTiet = phieu.length ? (await pool.request().input('id', sql.Int, order.DonHangID).query(`
+      SELECT ct.PhieuNKID, ct.MaHangID, tk.MaHang, tk.TenHang, ms.TenMau,
+             ct.SoLuong, ct.DonVi, ct.GhiChu
+      FROM PhieuNhapKhoHangChiTiet ct
+      JOIN PhieuNhapKhoHang p ON p.PhieuNKID = ct.PhieuNKID
+      LEFT JOIN TheKhoHangHoa tk ON tk.MaHangID = ct.MaHangID
+      LEFT JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
+      WHERE p.DonHangID = @id
+      ORDER BY ct.PhieuNKID DESC, ct.ID`)).recordset : [];
+    res.json({ success: true, data: { maDH: order.MaDH, tenSanPham: order.TenSanPham,
+      tongSoLuongLenh: Number(order.TongSoLuong) || 0, phieu, chiTiet } });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi đọc phiếu nhập kho của lệnh: ' + err.message });
+  }
 });
 
 // ============ CHI TIET 1 DON (bao gom chi tiet vai) ============
@@ -936,6 +989,77 @@ async function getTongSLCatForOrder(pool, donHangId) {
   const list = await getCatMauList(pool, donHangId, stageId);
   return list.reduce((s, r) => s + (Number(r.SoLuong) || 0), 0);
 }
+
+/* ================================================================================================
+   🔴 v10.08 — CÔNG ĐOẠN SAU CẮT KHÔNG ĐƯỢC GHI QUÁ SỐ CỦA BÀN CẮT ĐÓ
+
+   Nguyen 24/11/2026: *"Thêm điều kiện các công đoạn sau công đoạn cắt không được nhập quá số lượng
+   tổng sổ cắt của bàn đó."*
+
+   TRƯỚC v10.08 chỉ có CẢNH BÁO Ở MÀN HÌNH (confirm "Vẫn ghi?" — v7.56 cho Kho nhập, v8.74 cho
+   QC/Đóng gói) và KHÔNG có gì ở máy chủ; May / Là / Nhận gia công thì không kiểm gì cả. Bấm OK một
+   cái là số vượt vào thẳng CSDL. Nay là ĐIỀU KIỆN CỨNG, chặn ở MÁY CHỦ — màn hình cũng chặn, nhưng
+   bản JS cũ còn trong cache trình duyệt vẫn gửi được nên chặn thật phải nằm ở đây (bài học v9.88).
+
+   TRẦN = "sổ cắt của bàn đó", tính Y HỆT màn hình (slCatCuaDong/slCatCuaMau trong module.qlsx.js):
+     · lệnh KHÔNG tách dải      → trần của màu          = SL cắt của màu (catMauList.SoLuong)
+     · tách DẢI size ('DAI')    → trần của từng dải     = TongSoLop × dải.HeSo
+     · tách MẪU   ('MAU')       → hai mẫu ăn CHUNG một bàn ⇒ trần GỘP THEO MÀU = max các dải,
+                                  và "đã ghi" cũng phải gộp theo màu (v9.23 — so từng mẫu với trần
+                                  chung là ghi 108 + 108 cho một bàn 108 mà vẫn lọt).
+   ⚠️ ĐÂY LÀ BẢN SAO của ba hàm trên ở module.qlsx.js — sửa một bên PHẢI sửa cả hai. Bộ kiểm
+   `kiem_tran_sau_cat.js` chạy THẬT hàm này; `kiem_tach_mau_cung_dai.js` khoá bản màn hình.
+
+   "ĐÃ GHI" so với cái gì (đây chính là chỗ đẻ ra lỗi "−5964" nếu gom sai):
+     · công đoạn CỘNG DỒN (KN/QC/DG — CHE_DO_CONG_DON) : đã ghi + lần này
+     · công đoạn KHÔNG cộng dồn (May, Là…)            : bản ghi mới THAY luỹ kế cũ ⇒ chỉ lần này
+     · SỬA một đợt (PUT)                               : đã ghi của các đợt KHÁC + số mới của đợt này
+   Không bao giờ cộng SL của NHIỀU CÔNG ĐOẠN với nhau — trần là của TỪNG công đoạn.
+
+   KHÔNG chặn khi: công đoạn Cắt hoặc trước Cắt · lệnh CHƯA ghi sổ cắt nào (tổng cắt = 0 ⇒ không có
+   mốc nào để so, giữ đúng tiền lệ v7.57) · lần ghi này không gửi số lượng theo màu.
+   ================================================================================================ */
+/* Phần ĐỌC CSDL của luật trên; phần TÍNH nằm ở utils/tranSauCat.js (bộ kiểm chạy thật bộ tính đó).
+   Trả về [] khi hợp lệ, hoặc mảng { ten, tran, daGhi, them } các dòng VƯỢT.
+   `opts.boQuaTienDoId` = đang SỬA đợt đó (trừ phần của chính nó ra khỏi "đã ghi"). */
+async function kiemTranSauCat(pool, donHangId, stage, chiTietMau, opts) {
+  const ds = (chiTietMau || []).filter(m => m && m.mauSacId != null && Number(m.soLuong) > 0);
+  if (!ds.length) return [];
+  const catStageId = await getCatStageId(pool);
+  if (!catStageId || Number(stage.StageID) === Number(catStageId)) return [];
+  /* Chỉ áp cho công đoạn ĐỨNG SAU Cắt theo ThuTu — công đoạn trước Cắt (Kỹ thuật, Giao gia công…)
+     không có gì để so với sổ cắt. */
+  const thuTu = (await pool.request().input('a', sql.Int, stage.StageID).input('b', sql.Int, catStageId)
+    .query('SELECT StageID, ThuTu FROM CongDoanSanXuat WHERE StageID IN (@a, @b)')).recordset;
+  const tCur = (thuTu.find(x => Number(x.StageID) === Number(stage.StageID)) || {}).ThuTu;
+  const tCat = (thuTu.find(x => Number(x.StageID) === Number(catStageId)) || {}).ThuTu;
+  if (!(Number(tCur) > Number(tCat))) return [];
+
+  const catMauList = await getCatMauList(pool, donHangId, catStageId);
+  if (!catMauList.length) return [];                       // chưa ghi sổ cắt ⇒ không có mốc
+  const daiList = await getDaiSizeList(pool, donHangId);
+
+  /* "ĐÃ GHI" của CHÍNH công đoạn này — ba trường hợp, xem khối ghi chú v10.08 ở trên. */
+  let daGhi = {};
+  if (opts && opts.boQuaTienDoId) {
+    const idsTinh = (await effectiveTienDoIds(pool, donHangId, stage.StageID)).map(Number);
+    /* Đợt đang sửa KHÔNG nằm trong số đang được tính ⇒ sửa nó không làm đổi tổng nào của lệnh,
+       không có gì để chặn (và chặn thì là chặn oan). */
+    if (!idsTinh.includes(Number(opts.boQuaTienDoId))) return [];
+    daGhi = await getStageQtyByColorDai(pool, donHangId, stage.StageID);
+    const cuaDot = (await pool.request().input('id', sql.Int, opts.boQuaTienDoId).query(
+      `SELECT MauSacID, DaiSizeID, SUM(SoLuongLuyKe) AS SL FROM TienDoChiTietMau
+       WHERE TienDoID = @id GROUP BY MauSacID, DaiSizeID`)).recordset;
+    cuaDot.forEach(r => {
+      const k = tranSauCat.khoaDong(r.MauSacID, r.DaiSizeID, false);
+      daGhi[k] = (Number(daGhi[k]) || 0) - (Number(r.SL) || 0);
+    });
+  } else if (await coCheDoCongDon(pool, stage.StageID)) {
+    daGhi = await getStageQtyByColorDai(pool, donHangId, stage.StageID);
+  }
+  return tranSauCat.timDongVuotTran(catMauList, daiList, daGhi, ds);
+}
+const cauVuotTranSauCat = (stage, vuot) => tranSauCat.cauVuotTran(stage.TenCongDoan, vuot);
 
 // v5.2: danh sach cong doan may DA GAN cho don hang nay (chon o cong doan "Ky thuat"), kem don gia/he
 // so RIENG cua don hang (bang DonHangCongDoanMay) - dung loc dropdown "Cong doan may" o khoi giao viec
@@ -1852,11 +1976,40 @@ router.get('/sanluong/hopdong', requireAuth, requirePermission('QLSX', 'view'), 
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });
 
+/* ------------------------------------------------------------------------------------------------
+   v10.44 (Nguyen 1/12: "Ghi sản lượng theo lệnh — trường cập nhật ảnh thêm dấu +, thêm màu và tải ảnh theo từng màu
+   lên, thêm được nhiều màu, tự tính số màu tải lên"): ẢNH SẢN PHẨM THEO MÀU CỦA LỆNH — bảng DonHangAnhMau
+   (migration_v918), một công thức ở utils/anhMauLenh.js (nhập kho + thẻ kho cũng đọc từ đó).
+   GET  /donhang/:id/anhmau → màu của lệnh (hợp DonHangAnhMau ∪ dòng vải Chính) + ảnh hiện có.
+   PUT  /donhang/:id/anhmau { rows: [{ mauSacId | tenMau, linkAnh }] } → ghi lại toàn bộ (upsert + xoá màu bỏ ảnh).
+   Quyền: như form ghi sản lượng (QLSX create + chức năng sanluong) — ảnh là của lệnh, không phải của dòng sản lượng,
+   nên lưu ĐỘC LẬP với POST /sanluong (lưu ảnh xong mà dòng sản lượng lỗi thì ảnh vẫn còn — đúng ý "cập nhật ảnh").
+   ------------------------------------------------------------------------------------------------ */
+const anhMauLenh = require('../utils/anhMauLenh');
+router.get('/donhang/:id/anhmau', requireAuth, requirePermission('QLSX', 'view'), requireChucNang('QLSX', 'sanluong'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) return res.status(400).json({ success: false, message: 'Thiếu lệnh sản xuất.' });
+    res.json({ success: true, data: await anhMauLenh.anhMauCuaLenh(pool, id), coBang: await anhMauLenh.coBang(pool) });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+router.put('/donhang/:id/anhmau', requireAuth, requirePermission('QLSX', 'create'), requireChucNang('QLSX', 'sanluong'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) return res.status(400).json({ success: false, message: 'Thiếu lệnh sản xuất.' });
+    const kq = await anhMauLenh.luuAnhMauLenh(pool, id, (req.body || {}).rows, req.session.user.userId);
+    res.json({ success: true, data: Object.assign(kq, { mau: await anhMauLenh.anhMauCuaLenh(pool, id) }) });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+
 /* Danh sách dòng của một tháng (mọi nguồn) + tiền theo đơn giá hợp đồng (tra tại cuối tháng, cùng mốc bảng lương). */
 router.get('/sanluong', requireAuth, requirePermission('QLSX', 'view'), requireChucNang('QLSX', 'sanluong'), async (req, res) => {
   try {
     const pool = await getPool();
     if (!(await sanLuongLenh.coBang(pool))) return res.status(400).json({ success: false, message: SL_LENH_CHUA_MIGRATION });
+    await anhMauLenh.coBang(pool);   // v10.44: bật bậc "ảnh theo màu của lệnh" trong COT_ANH_SAN_LUONG khi đã có v918
     const nam = parseInt(req.query.nam, 10), thang = parseInt(req.query.thang, 10);
     if (!nam || !thang) return res.status(400).json({ success: false, message: 'Thiếu năm/tháng.' });
     const rq = pool.request().input('n', sql.Int, nam).input('t', sql.Int, thang);
@@ -3595,8 +3748,10 @@ router.put('/orders/:maDH/socat/:tienDoId', requireAuth, requirePermission('QLSX
    ghi nhận là mất luôn phần giao việc/lương của lần đó (đã ghi rõ trong hộp xác nhận ở frontend).
    ================================================================================================== */
 async function timTienDoMay(pool, tienDoId, donHangId) {
+  /* v10.08: + StageID + TenCongDoan — PUT dùng để kiểm trần sổ cắt (kiemTranSauCat) mà không phải
+     truy vấn lại công đoạn lần nữa. Thêm cột, không đổi gì cũ. */
   const td = (await pool.request().input('id', sql.Int, tienDoId).query(`
-    SELECT td.TienDoID, td.DonHangID, c.MaCongDoan FROM TienDoSanXuat td
+    SELECT td.TienDoID, td.DonHangID, td.StageID, c.MaCongDoan, c.TenCongDoan FROM TienDoSanXuat td
     JOIN CongDoanSanXuat c ON c.StageID = td.StageID WHERE td.TienDoID=@id`)).recordset[0];
   if (!td || td.DonHangID !== donHangId) return { loi: 'Không tìm thấy ghi nhận của đơn hàng này.' };
   if (td.MaCongDoan !== MA_CONG_DOAN_MAY) return { loi: 'Bản ghi này không phải công đoạn May — không sửa ở đây.' };
@@ -3657,10 +3812,17 @@ router.put('/orders/:maDH/ghinhanmay/:tienDoId', requireAuth, requirePermission(
     const pool = await getPool();
     const order = await getOrderByMaDH(pool, req.params.maDH);
     if (!order) return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng.' });
-    const { loi } = await timTienDoMay(pool, Number(req.params.tienDoId), order.DonHangID);
+    const { loi, td: tdMay } = await timTienDoMay(pool, Number(req.params.tienDoId), order.DonHangID);
     if (loi) return res.status(400).json({ success: false, message: loi });
     const id = Number(req.params.tienDoId);
     const b = req.body;
+    /* v10.08: sửa một đợt May cũng phải qua đúng trần sổ cắt như lúc Gửi — nếu không thì chỉ cần
+       "Gửi số nhỏ rồi Sửa thành số to" là đi vòng qua gate. Trừ phần của CHÍNH đợt đang sửa ra khỏi
+       "đã ghi" (xem kiemTranSauCat), nếu không thì sửa 100 → 100 cũng bị tính thành 200. */
+    if (Array.isArray(b.chiTietMau) && tdMay) {
+      const vuotTran = await kiemTranSauCat(pool, order.DonHangID, tdMay, b.chiTietMau, { boQuaTienDoId: id });
+      if (vuotTran.length) return res.status(409).json({ success: false, message: cauVuotTranSauCat(tdMay, vuotTran), data: { vuotTran } });
+    }
     if (Array.isArray(b.chiTietMau)) {
       const hopLe = b.chiTietMau.filter(m => m.mauSacId != null && Number(m.soLuong) >= 0);
       await pool.request().input('id', sql.Int, id).query('DELETE FROM TienDoChiTietMau WHERE TienDoID=@id');
@@ -3790,10 +3952,16 @@ router.get('/orders/:maDH/ghinhankhonhap', requireAuth, requirePermission('QLSX'
 
 async function suaMotDot(pool, order, ma, req, res) {
   try {
-    const { loi } = await timTienDoDot(pool, Number(req.params.tienDoId), order.DonHangID, ma);
+    const { loi, td: tdDot } = await timTienDoDot(pool, Number(req.params.tienDoId), order.DonHangID, ma);
     if (loi) return res.status(400).json({ success: false, message: loi });
     const id = Number(req.params.tienDoId);
     const b = req.body || {};
+    /* v10.08: sửa một đợt KN/QC/DG cũng qua đúng trần sổ cắt như lúc Gửi — "Gửi số nhỏ rồi Sửa thành
+       số to" không được là đường vòng. Trừ phần của CHÍNH đợt này ra khỏi "đã ghi". */
+    if (Array.isArray(b.chiTietMau) && tdDot) {
+      const vuotTran = await kiemTranSauCat(pool, order.DonHangID, tdDot, b.chiTietMau, { boQuaTienDoId: id });
+      if (vuotTran.length) return res.status(409).json({ success: false, message: cauVuotTranSauCat(tdDot, vuotTran), data: { vuotTran } });
+    }
     if (Array.isArray(b.chiTietMau)) {
       /* Ghi lại TOÀN BỘ dòng màu của ĐỢT NÀY (xóa rồi chèn) — giống PUT ghinhanmay. Đợt khác không
          bị đụng tới, nên tổng cộng dồn của đơn chỉ đổi đúng phần của đợt này. */
@@ -5568,6 +5736,14 @@ router.post('/orders/:maDH/tiendo', requireAuth, requirePermission('QLSX', 'edit
       }
     }
 
+    /* 🔴 v10.08 — CHẶN GHI QUÁ SỔ CẮT CỦA BÀN ĐÓ (Nguyen 24/11). Đặt TRƯỚC mọi lệnh ghi của route
+       này: chặn sau khi đã INSERT là phải gỡ ra, mà route này ghi nhiều bảng nối tiếp nhau.
+       Công đoạn Cắt / trước Cắt, hoặc lần ghi không gửi số theo màu ⇒ kiemTranSauCat trả [] ngay. */
+    {
+      const vuotTran = await kiemTranSauCat(pool, order.DonHangID, stage, chiTietMau, {});
+      if (vuotTran.length) return res.status(409).json({ success: false, message: cauVuotTranSauCat(stage, vuotTran), data: { vuotTran } });
+    }
+
     // v5.9: cac dieu kien duoi day (Ky thuat/May/Cat ben duoi) doi tu so sanh stage.TenCongDoan
     // (TEN hien thi, tu do doi duoc qua Danh muc tu sau khi nang cap nay) sang stage.MaCongDoan (MA on
     // dinh, da duoc KHOA cho 8 cong doan he thong qua cot LaHeThong - xem migration_v59.sql +
@@ -6277,3 +6453,10 @@ module.exports.getOrderByMaDH = getOrderByMaDH;
    da lap phieu du. Dung lai dung ham nay thay vi viet lai CTE knTd/heCat o nhapkho.js — tap ban ghi
    "hieu luc" cua KN (CongDonKN) va he so tach Ri da sai 3 lan trong qua khu, chep lai la sai lan 4. */
 module.exports.slKhoNhapTheoDon = slKhoNhapTheoDon;
+/* 🔴 v10.08: CLI `utils/ra_soat_vuot_so_cat.js` rà các lệnh ĐÃ ghi vượt sổ cắt từ TRƯỚC khi có gate.
+   Nó PHẢI đo bằng ĐÚNG mấy hàm này — viết lại bằng SQL là chép tay công thức sổ cắt (lọc cây chính,
+   hệ số từng bàn, quy tắc "đợt nào đang được tính"), đúng loại sai đã trả giá 3 lần. Gắn kèm router
+   như tinhGiaThanh/slKhoNhapTheoDon ở trên; không đổi kiểu export nên server.js giữ nguyên. */
+module.exports.__raSoat = {
+  getCatStageId, getCatMauList, getDaiSizeList, effectiveTienDoIds, getStageQtyByColorDai, coCheDoCongDon
+};

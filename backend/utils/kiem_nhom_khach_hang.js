@@ -62,6 +62,10 @@ console.log('\n=== 1. BIEN DICH ===');
     if (/MIN\(NhomKhachHangID\) AS NhomID/.test(s)) return [{ Ten: 'Shop A', NhomID: 1 }, { Ten: 'Shop B', NhomID: 2 }];
     if (/WITH M AS/.test(s)) return [{ Nam: 2026, Thang: 11, DoanhThuThuan: 3200 }];
     if (/WITH ban AS|ban AS \(SELECT/.test(s)) return rowsPBH;
+    /* SỬA 24/11: v9.87 dashboard.js đếm TỔNG khách trước bộ lọc (băng "142 / 174 khách") bằng
+       `SELECT COUNT(*) AS n ... .recordset[0].n` — pool giả trả [] ⇒ [0] undefined ⇒ TypeError 'n',
+       CẢ BỘ vỡ từ 21/11. Trả đúng số khách của dữ liệu giả (3 dòng rowsPBH). */
+    if (/SELECT COUNT\(\*\) AS n FROM \(/.test(s)) return [{ n: rowsPBH.length }];
     return [];
   };
 

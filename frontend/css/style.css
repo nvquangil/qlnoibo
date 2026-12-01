@@ -634,8 +634,89 @@ table.phieu-ke input[type="checkbox"], table.phieu-ke input[type="radio"] {
    Nếu rút nữa thì chính .modal phải cuộn ⇒ sinh HAI thanh cuộn lồng nhau, khó dùng hơn là được việc. */
 .modal-backdrop.bh-rong .phieu-2cot.co-dinh > .p2-trai,
 .modal-backdrop.bh-rong .phieu-2cot.co-dinh > .p2-phai { max-height: calc(100vh - 150px); }
-/* Điện thoại / máy tính bảng: giữ đệm nhỏ, không đổi luật 2 cột cố định (v9.91 cố ý). */
+/* Điện thoại / máy tính bảng: giữ đệm nhỏ. */
 @media (max-width: 900px) { .modal-backdrop.bh-rong { padding: 6px; } }
+
+/* ================================================================================================
+   🔴 v10.14 — PHIẾU BÁN HÀNG TRÊN MÀN HẸP: XẾP MỘT CỘT + DÒNG HÀNG THÀNH THẺ
+   Nguyen 26/11: *"Có thể thay đổi giao diện ở mobile phần lập phiếu bán hàng để hiển thị hết được
+   các trường thông tin không."*
+
+   v9.91 chốt "2 cột CỐ ĐỊNH, không xuống dưới bất kể độ phân giải" và ghi sẵn lối thoát: *"Nếu sau
+   này thấy khó dùng trên điện thoại thì bỏ class co-dinh"*. Nay đúng lúc đó — nhưng KHÔNG gỡ class
+   trong JS (máy tính để bàn vẫn phải 2 cột), mà CHẶN BẰNG MEDIA QUERY: chỉ màn hẹp mới xếp chồng.
+
+   Vì sao mốc 860px: cột trái tối thiểu 460 + cột phải 340 + khe 14 ≈ 814px, cộng đệm là ~830.
+   Hẹp hơn mốc này thì hai cột KHÔNG thể cùng nằm ngang ⇒ người dùng phải cuộn ngang mới thấy hết —
+   đúng cái Nguyen gặp. Máy tính bảng NGANG (1024px) vẫn giữ 2 cột như cũ.
+
+   🔴 Bảng dòng hàng có 10 cột, tổng bề ngang tối thiểu ≈ 940px — trên điện thoại 390px thì cuộn
+   ngang gấp 2,4 lần. Nên ở màn hẹp bảng đổi sang THẺ: mỗi dòng hàng là một ô vuông, mỗi trường một
+   dòng có NHÃN lấy từ `data-nhan` (module.khohang.js v10.14 gắn). Không còn cuộn ngang, thấy đủ
+   trường. ⚠️ Dùng `!important` vì các ô nhập ghim bề ngang bằng inline style (66px/105px/64px) —
+   inline luôn thắng CSS thường.
+   ================================================================================================ */
+@media (max-width: 860px) {
+  /* 1. Hai cột xếp chồng, mỗi cột chiếm trọn bề ngang, dùng CUỘN TRANG thay cho cuộn riêng từng cột
+        (hai vùng cuộn lồng nhau trên điện thoại là cực hình). */
+  .phieu-2cot.co-dinh { flex-wrap: wrap; overflow-x: visible; }
+  .phieu-2cot.co-dinh > .p2-trai,
+  .phieu-2cot.co-dinh > .p2-phai {
+    flex: 1 1 100%; min-width: 0; max-height: none; min-height: 0; overflow-y: visible;
+  }
+  .modal-backdrop.bh-rong .phieu-2cot.co-dinh > .p2-trai,
+  .modal-backdrop.bh-rong .phieu-2cot.co-dinh > .p2-phai { max-height: none; }
+  .modal-backdrop.bh-rong .phieu-2cot.co-dinh > .p2-phai { flex: 1 1 100%; }
+  /* 2. Ghi chú thôi ghim đáy: cột không còn tự cuộn nên sticky chỉ tổ che mất dòng hàng cuối. */
+  .phieu-2cot .p2-trai > .p2-ghichu { position: static; border-top: 1px solid #dde4ea; }
+  /* 3. Nút Lưu ghim đáy màn — cuộn dài đến đâu vẫn bấm được, khỏi vuốt ngược lên. */
+  .p2-phai .p2-luu { position: sticky; bottom: 0; z-index: 4; }
+
+  /* 4. Bảng dòng hàng -> THẺ. */
+  #bhDong { overflow-x: visible !important; }
+  #bhDong > table, #bhDong tbody, #bhDong tr, #bhDong td { display: block; width: auto; }
+  #bhDong thead { display: none; }
+  #bhDong tr.bh-row {
+    border: 1px solid #dde4ea; border-radius: 8px; background: #fff;
+    margin: 0 0 8px; padding: 4px 6px;
+  }
+  #bhDong tr.bh-row > td {
+    display: flex; align-items: center; gap: 8px; text-align: left !important;
+    width: auto !important; min-width: 0 !important; border: 0; padding: 3px 2px;
+  }
+  #bhDong tr.bh-row > td[data-nhan]::before {
+    content: attr(data-nhan); flex: 0 0 104px; font-size: 12px; color: #5f6368;
+  }
+  /* Ô nhập/chọn chiếm hết phần còn lại của dòng — bỏ bề ngang px cứng của bản màn rộng. */
+  #bhDong tr.bh-row > td > select,
+  #bhDong tr.bh-row > td > input { width: 100% !important; flex: 1 1 auto; min-width: 0; }
+  /* Ba ô CHỈ ĐỌC (quy đổi / giá bán / thành tiền) căn trái cho thẳng hàng với các ô nhập. */
+  #bhDong tr.bh-row > td.bh-ri,
+  #bhDong tr.bh-row > td.bh-giaban,
+  #bhDong tr.bh-row > td.bh-tt { justify-content: flex-start; }
+  /* Hàng nút +/✕ của từng dòng: không nhãn, đẩy sang phải cho gọn. */
+  #bhDong tr.bh-row > td:last-child { justify-content: flex-end; gap: 6px; padding-top: 6px; }
+  #bhDong tr.bh-them-row > td { padding: 6px 2px; }
+  #bhDong tr.bh-them-row .btn { width: 100%; margin: 0 0 6px; }
+}
+
+/* ================================================================================================
+   v10.07 — PHIẾU NHẬP KHO HÀNG HÓA CÙNG KÍCH THƯỚC VỚI PHIẾU BÁN HÀNG (Nguyen 24/11: *"Phiếu nhập
+   hàng hóa cũng cho kích thước bằng phiếu bán hàng"*).
+
+   Dùng lại ĐÚNG class `bh-rong` trên backdrop (module.nhapkho.js gắn ở openForm) — không đặt class
+   mới, để hai phiếu không bao giờ lệch nhau khi sau này nới/thu một bên.
+   Khác bán hàng: phiếu nhập kho vẫn là `.phieu-2cot` THƯỜNG (tự về 1 cột khi hẹp — quyết định
+   v9.89/v9.91 giữ nguyên, bộ kiểm khoá), nên chiều cao KHÔNG chia theo cột mà cho BẢNG DÒNG HÀNG
+   (#nkfBang) ăn phần dọc còn dư. Trước đây bảng ghim cứng 340px ngay trong HTML ⇒ cửa sổ có cao
+   bao nhiêu bảng vẫn bé bấy nhiêu; nay HTML không đặt max-height nữa, CSS quyết.
+   300px = thanh kéo + tiêu đề + thanh mục + dòng danh mục + dòng gợi ý + nút Hủy/Lưu + đệm; rút
+   dưới mức đó thì chính .modal phải cuộn ⇒ hai thanh cuộn lồng nhau (bài học v10.05).
+   ================================================================================================ */
+#nkfBang { max-height: 340px; overflow: auto; }
+.modal-backdrop.bh-rong #nkfBang { max-height: calc(100vh - 300px); }
+/* Cột phải 340 → 380px như phiếu bán hàng; phần dư vẫn dồn cho cột trái (bảng hàng). */
+.modal-backdrop.bh-rong .phieu-2cot > .p2-phai { flex-basis: 380px; }
 
 /* 🔴 v10.05 — Ô MÀU TRÊN DÒNG HÀNG: cho XUỐNG DÒNG.
    `table th/td` chung đặt `white-space` mặc định, nhưng chuỗi tên màu dài ("Xanh rêu nhạt phối

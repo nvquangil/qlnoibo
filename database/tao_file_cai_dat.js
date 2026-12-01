@@ -4,11 +4,11 @@
    Nguyen 24/11/2026: *"Viết file cài đặt đầy đủ các migration mới."*
 
    🔴 VÌ SAO LÀ SCRIPT CHỨ KHÔNG PHẢI CHÉP TAY:
-   `CAI_DAT_DAY_DU.sql` là file DUY NHẤT dùng để dựng hệ thống trên máy mới. Nó đang dừng ở
-   migration_v891 — thiếu 17 file (v892…v909). Chép tay ~2.500 dòng SQL vào một file 11.900 dòng mà
-   KHÔNG có cách biên dịch lại để đối chiếu là cách chắc chắn nhất để gài một lỗi âm thầm vào đúng
-   cái file cứu hộ. Script đọc THẲNG BYTE của từng file migration nên không có rủi ro sai chính tả,
-   và lần sau thêm migration mới chỉ việc chạy lại.
+   `CAI_DAT_DAY_DU.sql` là file DUY NHẤT dùng để dựng hệ thống trên máy mới. Chép tay hàng nghìn dòng
+   SQL vào một file 13.000 dòng mà KHÔNG có cách biên dịch lại để đối chiếu là cách chắc chắn nhất để
+   gài một lỗi âm thầm vào đúng cái file cứu hộ. Script đọc THẲNG BYTE của từng file migration nên
+   không có rủi ro sai chính tả, và lần sau thêm migration mới chỉ việc chạy lại.
+   Lịch sử: 30/11 gộp v892→v909 (dừng ở v891). 2/12 gộp tiếp v910→v919.
 
    CÁCH LÀM — CỐ Ý "CHỈ NỐI THÊM", KHÔNG DỰNG LẠI TỪ ĐẦU:
      · Đọc danh sách file đang có trong CAI_DAT_DAY_DU.sql từ chính các dòng tiêu đề `[n/N] ten.sql`
@@ -20,8 +20,9 @@
        NGUYÊN VĂN. Sai một điều là báo đỏ và KHÔNG coi là xong.
 
    CHẠY:
-     node database\tao_file_cai_dat.js --thu     ← xem trước, KHÔNG ghi gì
-     node database\tao_file_cai_dat.js           ← ghi thật
+     node database\tao_file_cai_dat.js --thu         ← xem trước, KHÔNG ghi gì
+     node database\tao_file_cai_dat.js               ← ghi thật
+     node database\tao_file_cai_dat.js --bo-qua-la   ← chạy dù còn migration chưa khai (xem mục 0)
    ================================================================================================ */
 'use strict';
 const fs = require('fs');
@@ -31,6 +32,7 @@ const THU_MUC = __dirname;
 const DICH = path.join(THU_MUC, 'CAI_DAT_DAY_DU.sql');
 const SAO_LUU = path.join(THU_MUC, 'CAI_DAT_DAY_DU.truoc_khi_gop.sql');
 const CHI_THU = process.argv.includes('--thu');
+const BO_QUA_LA = process.argv.includes('--bo-qua-la');
 
 /* ------------------------------------------------------------------------------------------------
    DANH SÁCH BỔ SUNG — CÓ CHỦ Ý, KHÔNG QUÉT BỪA CẢ THƯ MỤC.
@@ -45,9 +47,21 @@ const BO_SUNG = [
   'migration_v900.sql', 'migration_v901.sql', 'migration_v902.sql', 'migration_v903.sql',
   'migration_v904.sql', 'migration_v905.sql',
   /* v906 — BỎ, xem ghi chú trên */
-  'migration_v907.sql', 'migration_v908.sql', 'migration_v909.sql'
+  'migration_v907.sql', 'migration_v908.sql', 'migration_v909.sql',
+  /* v10.08 → v10.42 (bổ sung 30/11/2026): v910–v915 từng deploy rời từng bản; v916 = quỹ phép năm. */
+  'migration_v910.sql', 'migration_v911.sql', 'migration_v912.sql', 'migration_v913.sql',
+  'migration_v914.sql', 'migration_v915.sql', 'migration_v916.sql',
+  /* v10.44 → v10.45 (bổ sung 2/12/2026):
+       v917 = Zalo bán hàng (TenZalo / LaBanBe / PhanLoai / NhanAnh + dọn tin chat.undo)
+       v918 = ảnh theo màu của lệnh (bảng DonHangAnhMau) + DonHangSanXuat.TenHoaDonSP
+       v919 = Zalo chép trạng thái nguyên bản (TatThongBao / TatTBDen / DaGhim / NhanZalo / LuuTru)
+     🔴 Thứ tự BẮT BUỘC: v917 trước v919 (v919 thêm cột vào cùng bảng UserZaloThreads của v914). */
+  'migration_v917.sql', 'migration_v918.sql', 'migration_v919.sql'
 ];
-const LOAI_BO_CO_Y = { 'migration_v906.sql': 'luật số size của Ri đã bỏ trong ngày (v9.82→v9.88 chốt lại HeSoQuyDoi)' };
+const LOAI_BO_CO_Y = {
+  'migration_v906.sql': 'luật số size của Ri đã bỏ trong ngày (v9.82→v9.88 chốt lại HeSoQuyDoi)',
+  'migration_v528_rollback.sql': 'file GỠ của v528 — chạy trên máy mới là phá đúng thứ vừa dựng'
+};
 
 const RE_TIEU_DE = /^\/\* \[\s*(\d+)\/(\d+)\]\s+(\S+)\s+\*\/$/gm;
 const RE_PRINT = /^PRINT '>>> \[(\d+)\/(\d+)\] (\S+)';$/gm;
@@ -95,6 +109,25 @@ if (vachDo) VACH_FILE = vachDo;
 const dangCo = danhSachDangCo(goc);
 console.log(`File hiện tại: ${dangCo.length} mục, mục cuối = ${dangCo[dangCo.length - 1]}\n`);
 
+/* 0) LƯỚI AN TOÀN — migration "bơ vơ": có file trong thư mục mà KHÔNG nằm ở đâu cả.
+   File cài đặt là thứ DUY NHẤT dựng lại được hệ thống; thiếu một mảnh thì không ai biết cho tới
+   đúng lúc cần nó. Nên mỗi migration phải hoặc nằm trong BO_SUNG, hoặc được khai là CỐ Ý LOẠI kèm
+   lý do. Dừng TRƯỚC khi ghi — thà không làm gì còn hơn sinh ra file cài đặt thiếu mảnh.
+   (Đây là lỗi đã xảy ra: v910–v916 thêm vào BO_SUNG 30/11 nhưng file vẫn dừng ở v909 vì chưa chạy
+   lại — không có gì kêu lên cả.) */
+const boVo = fs.readdirSync(THU_MUC)
+  .filter(t => /^migration_.*\.sql$/i.test(t))
+  .filter(t => dangCo.indexOf(t) === -1 && BO_SUNG.indexOf(t) === -1 && LOAI_BO_CO_Y[t] === undefined)
+  .sort();
+if (boVo.length) {
+  console.log(`❌ ${boVo.length} file migration chưa được khai ở đâu cả:\n  ` + boVo.join('\n  '));
+  console.log('\n  Khai một trong hai cách, trong ' + path.basename(__filename) + ':');
+  console.log('    · thêm vào mảng BO_SUNG (đúng thứ tự chạy)  — nếu máy mới CẦN chạy nó');
+  console.log('    · thêm vào LOAI_BO_CO_Y kèm lý do           — nếu CỐ Ý không gộp');
+  console.log('  Chạy lại với --bo-qua-la nếu muốn bỏ qua lần này.\n');
+  if (!BO_QUA_LA) process.exit(1);
+}
+
 /* 1) File nào thật sự còn thiếu (chạy lại script nhiều lần phải vô hại). */
 const conThieu = BO_SUNG.filter(t => dangCo.indexOf(t) === -1);
 const daCo = BO_SUNG.filter(t => dangCo.indexOf(t) !== -1);
@@ -128,8 +161,14 @@ moi += '\n\n' + phanCuoi + '\n';
 /* Dòng "Gom: ..." ở đầu file phải nói đúng số lượng, không thì lần sau đọc lại là hiểu sai. */
 moi = moi.replace(/^   Gom: schema\.sql \+ \d+ file migration, theo dung thu tu chay\.$/m,
   `   Gom: schema.sql + ${tong - 1} file migration, theo dung thu tu chay.`);
+/* Mốc giờ ghi theo GIỜ MÁY (= giờ VN), KHÔNG dùng toISOString — nó trả giờ UTC, lệch 7 tiếng và
+   người đọc file cài đặt sẽ tưởng bản gộp cũ hơn thực tế 7 tiếng (luật "ngày theo giờ VN"). */
+const nay = new Date();
+const hai = (n) => String(n).padStart(2, '0');
+const mocVN = `${nay.getFullYear()}-${hai(nay.getMonth() + 1)}-${hai(nay.getDate())} `
+  + `${hai(nay.getHours())}:${hai(nay.getMinutes())}:${hai(nay.getSeconds())}`;
 moi = moi.replace(/^   Sinh tu dong luc .*$/m,
-  `   Sinh tu dong luc ${new Date().toISOString().slice(0, 19).replace('T', ' ')} boi: node database\\tao_file_cai_dat.js`);
+  `   Sinh tu dong luc ${mocVN} boi: node database\\tao_file_cai_dat.js`);
 
 if (CHI_THU) {
   console.log(`(chạy thử) Sẽ ghi ${moi.length.toLocaleString('vi-VN')} ký tự, ${tong} mục. Bỏ --thu để ghi thật.`);

@@ -111,7 +111,10 @@ kiem('bienChoHopDong sinh khoa DieuKhoanThuong (mau sua tay chen duoc, BIEN_THEO
 kiem('{{QuyKPI}} VAN con trong bang bien (mau nguoi dung tu sua khong vo)', /QuyKPI: chTien\(h\.QuyKPI\)/.test(fe));
 kiem('printHopDong: kieu != KPI thi doi mau phai co cho cam DieuKhoanThuong (mau da sua con cau KPI cung -> bao)',
   /kieu === 'KPI' \? \['NoiDungCongViec'\] : \['NoiDungCongViec', 'DieuKhoanThuong'\]/.test(fe));
-kiem('printHopDong: khai quy KPI ma kieu != KPI -> toast truoc khi in', /if \(kieu !== 'KPI' && Number\(h\.QuyKPI\) > 0\) \{\s*toast\(/.test(fe));
+/* SỬA 24/11: v9.73 Kiểu thưởng là TẬP HỢP (ktDs = tachKieu(h.KieuThuong)) — điều kiện "hợp đồng
+   không có KPI" nay là !ktDs.includes('KPI') thay cho kieu !== 'KPI'. Hành vi (toast trước khi in)
+   không đổi. */
+kiem('printHopDong: khai quy KPI ma tap kieu KHONG co KPI -> toast truoc khi in', /if \(!ktDs\.includes\('KPI'\) && Number\(h\.QuyKPI\) > 0\) \{\s*toast\(/.test(fe));
 kiem('man Xem hop dong co dong Thuong + Kieu luong', /\['Thưởng \(điều khoản e \/ 3\.4\)', nhanKieuThuong\(h\)\]/.test(fe) && /\['Kiểu lương', /.test(fe));
 kiem('form: canh bao lech Kieu thuong / Quy KPI, cap nhat khi doi select va khi go quy', /id="ktCanhBao"/.test(fe) && /capNhatCanhBaoKT\(\);/.test(fe)
   && /modal\.querySelector\('#f_kpi'\)\.addEventListener\('input', capNhatCanhBaoKT\)/.test(fe));

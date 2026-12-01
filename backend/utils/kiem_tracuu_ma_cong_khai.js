@@ -179,8 +179,15 @@ console.log('\n=== 4. TÌM MÃ — và 🔴 KHÔNG BAO GIỜ ĐOÁN ===');
   kiem('Map đếm IP không phình vô hạn', /__traCuuDem\.size > 5000/.test(nguonPublic));
   kiem('route truyền đủ 3 phụ thuộc cho hàm tra cứu',
        /\{ dieuKienCongKhaiMH, dieuKienCongKhaiDM, layHangDangGiu \}/.test(nguonPublic));
-  kiem('🔴 route KHÔNG tự viết lại điều kiện công khai (dùng lại đúng hàm của catalogue)',
-       (nguonPublic.match(/function dieuKienCongKhaiMH/g) || []).length === 1);
+  /* SỬA 24/11: v9.31 dời thân hàm điều kiện công khai sang utils/dieuKienCongKhai.js (MỘT bản cho catalogue, bot Zalo,
+     bộ băm ảnh) — public.js không còn "function dieuKienCongKhaiMH" nên phép cũ đếm === 1 đỏ oan. Luật hiện tại:
+     public.js PHẢI require từ util đó và KHÔNG được tự định nghĩa lại hàm (lọc comment trước khi đếm). */
+  const boComment = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const publicSach = boComment(nguonPublic);
+  kiem('🔴 route KHÔNG tự viết lại điều kiện công khai (dùng lại đúng hàm của catalogue — utils/dieuKienCongKhai.js, v9.31)',
+       /const \{ dieuKienCongKhaiMH, dieuKienCongKhaiDM \} = require\('\.\.\/utils\/dieuKienCongKhai'\);/.test(publicSach)
+         && (publicSach.match(/function dieuKienCongKhai(MH|DM)\s*\(/g) || []).length === 0
+         && /async function dieuKienCongKhaiMH\s*\(/.test(fs.existsSync(path.join(__dirname, 'dieuKienCongKhai.js')) ? fs.readFileSync(path.join(__dirname, 'dieuKienCongKhai.js'), 'utf8') : ''));
 
   console.log('\n' + '='.repeat(70));
   console.log(sai === 0 ? `✅ ${dat} phép ĐẠT, 0 sai` : `❌ ${sai} SAI / ${dat + sai} phép`);

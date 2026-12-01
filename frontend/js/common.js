@@ -1605,8 +1605,18 @@ async function initWebPush() {
   const antoan = window.isSecureContext;   // HTTPS hoặc localhost
 
   if (!antoan) {
-    nhan.textContent = 'Thông báo đẩy cần HTTPS. Hãy vào bằng địa chỉ https:// (tên miền công ty) thay vì http://.';
-    btnBat.style.display = 'none';
+    /* 🔴 v10.30 — câu cũ ghi "(tên miền công ty)" là MƠ HỒ: công ty không dùng tên miền, chỉ có địa
+       chỉ IP nội bộ kèm cổng. Người đọc không biết phải gõ gì. Nay nói ĐÚNG địa chỉ cần mở, dựng
+       thẳng từ địa chỉ đang xem, và cho luôn một nút bấm là sang. */
+    const congHttps = 3443;      // cổng HTTPS của phần mềm (xem server.js / .env HTTPS_PORT)
+    const dich = 'https://' + location.hostname + ':' + congHttps + location.pathname + location.hash;
+    nhan.innerHTML = 'Thông báo đẩy chỉ chạy khi trang mở bằng <b>https</b> — trang này đang mở bằng <b>'
+      + escapeHtml(location.protocol.replace(':', '')) + '</b>.<br>Mở lại bằng: <b>'
+      + escapeHtml('https://' + location.hostname + ':' + congHttps) + '</b>';
+    btnBat.style.display = '';
+    btnBat.textContent = '🔒 Mở lại bằng https';
+    btnBat.onclick = () => { location.href = dich; };
+    if (btnThu) btnThu.style.display = 'none';
     return;
   }
   if (!hoTro) {
@@ -2622,7 +2632,13 @@ function openQrScanner(onDecode, opts) {
       </div>
       <div class="modal-body">
         <h3>${escapeHtml(tieuDe)}</h3>
-        <div id="qrReaderBox" style="width:100%;min-height:280px;"></div>
+        ${/* v10.21: khung BỌC NGOÀI — chỗ để thu nhỏ khung xem trước cho vừa màn hình. Xem vuaKhungCam(). */''}
+        <div id="qrKhungCam" style="width:100%;display:flex;justify-content:center;align-items:flex-start;overflow:hidden;background:#000;">
+          <div id="qrReaderBox" style="width:100%;min-height:280px;"></div>
+        </div>
+        ${/* v10.15: thanh điều khiển camera — phóng to, đèn, nhập tay. Ẩn sẵn, chỉ
+             hiện phần nào thiết bị THẬT SỰ hỗ trợ (đọc được từ track đang chạy). */''}
+        <div id="qrDieuKhien" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 2px;font-size:13px;"></div>
         ${coDongTrangThai ? `<div id="qrTrangThai" style="min-height:22px;font-size:14px;font-weight:600;margin:6px 0 2px;line-height:1.35;"></div>
         <div id="qrKhuChon"></div>
         <div id="qrTomTat" style="font-size:12px;color:#3c4043;line-height:1.4;"></div>` : ''}
@@ -2684,15 +2700,31 @@ function openQrScanner(onDecode, opts) {
 
   /* v9.50: chế độ mã vạch chỉ giải các loại mã in trên tem (bớt việc cho bộ giải mã ZXing trên máy tính
      bảng). Thư viện cũ không có Html5QrcodeSupportedFormats thì dùng mặc định (mọi loại) như trước. */
-  let cauHinhBo = null;
+  /* ================================================================================================
+     🔴 v10.15 (Nguyen 26/11: *"Phần quét mã vạch tôi đưa camera máy tính bảng nhưng không quét được,
+     ở điện thoại thì cái quét được cái không"*).
+
+     Bốn nguyên nhân THẬT của kiểu lỗi "camera mở mà không đọc ra mã", xếp theo mức ảnh hưởng:
+       1. Bộ giải mã. Thư viện mặc định dùng ZXing viết bằng JS — chậm và kén ảnh với mã vạch 1D.
+          Chrome/Android (và Edge) có sẵn **BarcodeDetector** chạy bằng mã máy, nhanh và chịu được
+          ảnh mờ/nghiêng hơn hẳn. Bật bằng `experimentalFeatures.useBarCodeDetectorIfSupported` —
+          đây là thay đổi ăn tiền nhất, nhất là trên máy tính bảng yếu.
+       2. Độ phân giải. Không xin gì thì trình duyệt hay trả 640×480; mã vạch nhỏ trên tem ở độ phân
+          giải đó không đủ điểm ảnh cho một vạch ⇒ đọc mãi không ra. Xin `ideal 1920×1080`.
+       3. Lấy nét. Nhiều camera máy tính bảng lấy nét cố định hoặc mặc định nét xa — xin
+          `focusMode: continuous` (thiết bị nào không có thì bỏ qua, `ideal`/`advanced` không ném lỗi).
+       4. Chọn nhầm ống kính. Máy tính bảng hay có 2–3 camera, `facingMode: 'environment'` có thể rơi
+          vào ống góc rộng (nét kém ở gần) hoặc camera trước.
+          ⚠️ v10.15 chữa mục 4 bằng Ô CHỌN ỐNG KÍNH, v10.19 thêm nút đổi + tự đổi — **cả hai đều đã
+          bị gỡ ở v10.20** theo yêu cầu của Nguyen. Xem khối v10.20 bên dưới: nay ÉP camera sau, và
+          máy không có camera sau thì lùi bậc, không hỏi người dùng nữa.
+     ================================================================================================ */
+  const cauHinhBo = { verbose: false, experimentalFeatures: { useBarCodeDetectorIfSupported: true } };
   if (maVach && typeof Html5QrcodeSupportedFormats !== 'undefined') {
     const F = Html5QrcodeSupportedFormats;
-    cauHinhBo = {
-      formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.CODABAR].filter(x => x != null),
-      verbose: false
-    };
+    cauHinhBo.formatsToSupport = [F.QR_CODE, F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.CODABAR].filter(x => x != null);
   }
-  const qr = cauHinhBo ? new Html5Qrcode('qrReaderBox', cauHinhBo) : new Html5Qrcode('qrReaderBox');
+  const qr = new Html5Qrcode('qrReaderBox', cauHinhBo);
   let stopped = false;
   let lastCode = null; // v5.12: chi dung khi continuous=true - xem giai thich trong callback qr.start() ben duoi
   /* v9.50 (quetLai): mốc KHUNG TRỐNG ĐẦU TIÊN kể từ lần cuối thấy mã. Đo khoảng trống LIÊN TỤC giữa
@@ -2712,31 +2744,89 @@ function openQrScanner(onDecode, opts) {
     stopped = true;
     qr.stop().catch(() => {}).finally(removeOverlay);
   }
-  qr.start(
-    { facingMode: 'environment' },
-    {
+  /* ================================================================================================
+     🔴 v10.17 — SỬA LỖI DO CHÍNH v10.15 GÂY RA: *"Không mở được camera (không rõ loại lỗi)"*.
+
+     v10.15 nhét độ phân giải + lấy nét vào THAM SỐ THỨ NHẤT của `qr.start()`:
+         { facingMode: { ideal: 'environment' }, width: {...}, height: {...}, advanced: [...] }
+     Tham số đó của html5-qrcode KHÔNG phải MediaTrackConstraints tự do — thư viện tự kiểm và chỉ
+     nhận: một chuỗi deviceId, `{ deviceId: { exact } }`, hoặc `{ facingMode: 'user'|'environment' }`
+     (hoặc `{ facingMode: { exact } }`). Gặp `{ ideal: ... }` hay khóa lạ (width/height/advanced) là
+     nó **`throw` một CHUỖI** chứ không phải `Error`.
+     ⇒ Hệ quả kép: (a) camera không mở; (b) `err.name` và `err.message` đều `undefined` nên phần mềm
+     in ra "không rõ loại lỗi" — **nuốt mất manh mối**, đúng ảnh Nguyen gửi 26/11.
+
+     Cách đúng: tham số 1 giữ nguyên dạng ĐƠN GIẢN như bản v5.x đang chạy tốt; mọi ràng buộc nâng cao
+     (1920×1080, focusMode) chuyển vào **`videoConstraints`** trong CONFIG THỨ HAI — đó mới là chỗ
+     html5-qrcode truyền thẳng xuống `getUserMedia`.
+     🔴 Và quan trọng không kém: nếu cấu hình nâng cao vì lý do gì đó vẫn hỏng, phải **tự lùi về cấu
+     hình TỐI THIỂU** rồi mới báo lỗi. Tính năng mới không được phép làm chết cái đang chạy được.
+     ================================================================================================ */
+  /* ================================================================================================
+     🔴 v10.20 (Nguyen 26/11: *"Vẫn lỗi như cũ. Trắng tinh. BỎ HẾT lựa chọn nhiều camera đi, CHỈ DÙNG
+     CAMERA SAU thôi."*).
+
+     Tôi đã làm chuyện này phức tạp quá: v10.15 thêm ô chọn ống kính + nhớ lựa chọn, v10.19 thêm tự
+     đổi + nút đổi. Mỗi tầng là thêm một chỗ hỏng, và cuối cùng người dùng vẫn nhìn vào khung trắng.
+     Nay CẮT HẾT: không ô chọn, không nút đổi, không nhớ `localStorage`, không tự đổi. Một đường duy
+     nhất — **camera sau**.
+
+     BA BẬC, thử lần lượt, bậc sau đơn giản hơn bậc trước. Bậc cuối giống HỆT bản v5.x đã chạy tốt
+     nhiều tháng, nên dù hai bậc trên có hỏng vì máy lạ thì vẫn còn đường mở được camera:
+       1. ÉP camera sau (`facingMode: { exact }`) + xin ảnh 1920×1080.
+       2. ƯU TIÊN camera sau (`facingMode: 'environment'`), không ràng buộc thêm gì.
+       3. Camera nào cũng được (`{ facingMode: 'user' }`) — máy bàn/laptop chỉ có webcam trước.
+     ⛔ BỎ `advanced: [{ focusMode: 'continuous' }]`: iOS/Safari không nhận, và đó là nghi phạm số một
+     của màn hình "trắng tinh" (track mở được nhưng không ra khung hình).
+     ================================================================================================ */
+  /* 🔴 v10.23 (Nguyen 26/11): *"Điều chỉnh lại độ phân giải camera lên 1920×1080."* ⇒ XIN LẠI
+     1920×1080 (v10.22 đã bỏ theo yêu cầu trước đó, nay quay lại).
+     ⚠️ Xin bằng `{ ideal: ... }` chứ KHÔNG `exact`: máy nào không có đúng cỡ đó thì trình duyệt tự
+     chọn cỡ gần nhất, vẫn mở được camera. `exact` là mở không ra ở máy lạ.
+     ⚠️ Và phải nằm trong `videoConstraints` (config thứ HAI), KHÔNG phải tham số 1 — nhét vào tham
+     số 1 là html5-qrcode `throw` một chuỗi, camera chết (đúng lỗi v10.15).
+     Dòng trạng thái dưới khung in cỡ THẬT đang chạy, nên xin xong có được hay không nhìn là biết. */
+  const BAC_CAMERA = [
+    { ten: 'camera sau', nguon: { facingMode: { exact: 'environment' } },
+      them: { videoConstraints: { facingMode: { exact: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } } },
+    { ten: 'camera sau (ưu tiên)', nguon: { facingMode: 'environment' }, them: null },
+    { ten: 'camera của máy', nguon: { facingMode: 'user' }, them: null }
+  ];
+  /* Ô quét THẬT SỰ của lần chạy này (thư viện gọi hàm qrbox bên dưới và truyền vào kích thước khung
+     video thật). Giữ lại để in lên dòng trạng thái — Nguyen hỏi "ô quét bao nhiêu" thì nhìn là biết,
+     khỏi phải suy ra từ công thức. */
+  let oQuet = null;
+  const cauHinhQuet = {
       fps: 10,
       // v5.7: qrbox truoc day la SO PIXEL CO DINH (220) - tren dien thoai, khung video quet THUC TE co
       // the nho hon 220px (modal gioi han max-width:96vw o man hinh <=900px, xem style.css) khien vung
       // quet (crop box) roi RA NGOAI khung hinh that (camera van hien binh thuong vi phan xem-truoc
       // khong phu thuoc vao qrbox, chi vung DUOC QUET moi bi anh huong) - day la nguyen nhan gay loi
       // thuc te "camera mở nhưng không quét được" tren mobile. Doi sang HAM callback (viewfinderWidth/
-      // Height la kich thuoc THAT SU cua khung video luc do, do thu vien tu truyen vao) tra ve 1 kich
-      // thuoc LUON nho hon/bang khung hinh that (70% canh ngan nhat) - responsive theo dung man hinh.
+      // Height la kich thuoc THAT SU cua khung video luc do, do thu vien tu truyen vao).
+      /* ================================================================================================
+         🔴 v10.24 (Nguyen 26/11): *"Làm ô vuông vì còn quét QR nữa."* ⇒ MỘT công thức cho cả hai loại
+         mã: ô quét **VUÔNG**, cạnh = **86% bề ngang** khung video.
+
+         Lịch sử để không quay vòng:
+           · v5.7  ô vuông 70% cạnh NGẮN — với khung dọc thì 70% bề ngang, **hẹp hơn mã vạch** ⇒ cụt
+                   hai đầu vạch, đọc mãi không ra.
+           · v9.50 đổi sang khung NGANG 86%×32% — đọc được mã vạch, nhưng **thấp quá cho mã QR**.
+           · v10.24 vuông 86% — giữ nguyên bề ngang của v9.50 (nên mã vạch vẫn đủ chỗ, KHÔNG lặp lại
+                   lỗi v5.7) mà cao hơn hẳn, nên **quét được cả QR**.
+         Kẹp thêm bằng cả hai cạnh khung video để ô quét không bao giờ lòi ra ngoài khung nhìn.
+         ================================================================================================ */
       qrbox: (viewfinderWidth, viewfinderHeight) => {
-        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-        if (maVach) {
-          /* v9.50: mã vạch 1D nằm NGANG — khung rộng/thấp để canh tem dễ; thư viện chỉ giải mã TRONG
-             khung này nên khung vuông cũ hay cắt cụt hai đầu vạch, đọc mãi không ra. */
-          const w = Math.min(viewfinderWidth, Math.max(200, Math.floor(viewfinderWidth * 0.86)));
-          const h = Math.min(viewfinderHeight, Math.max(90, Math.floor(minEdge * 0.32)));
-          return { width: w, height: h };
-        }
-        const size = Math.max(150, Math.floor(minEdge * 0.7));
-        return { width: size, height: size };
+        /* Kẹp thêm bằng TRẦN CHIỀU CAO: khung hiển thị bị cắt còn ngần ấy, ô quét cao hơn là lòi ra
+           ngoài vùng nhìn thấy — người dùng canh tem vào chỗ không được giải mã (bẫy v5.7). */
+        const tranHien = Math.max(260, Math.round(window.innerHeight * TRAN_CAO_KHUNG));
+        const canh = Math.max(150, Math.min(
+          viewfinderWidth, viewfinderHeight, tranHien, Math.floor(viewfinderWidth * 0.86)));
+        oQuet = { w: canh, h: canh, khungW: viewfinderWidth, khungH: viewfinderHeight };
+        return { width: canh, height: canh };
       }
-    },
-    (decodedText) => {
+  };
+  const khiQuet = (decodedText) => {
       if (!continuous) { stopAndClose(); onDecode(decodedText, ctx); return; }
       // v5.12: che do quet lien tuc - KHONG dung/dong camera o day (khac nhanh mac dinh o tren). Bo qua
       // neu giai ma ra CUNG 1 chuoi nhu lan quet lien truoc do (xem giai thich o dau file).
@@ -2744,8 +2834,8 @@ function openQrScanner(onDecode, opts) {
       if (decodedText === lastCode) return;
       lastCode = decodedText;
       onDecode(decodedText, ctx);
-    },
-    () => {
+  };
+  const khiTrong = () => {
       /* v9.50 (quetLai): thư viện gọi hàm này cho MỖI khung hình KHÔNG có mã (~10 lần/giây). Khung
          trống LIÊN TỤC ≥ nghiMs thì quên "mã vừa thấy" — đưa tem kế tiếp CÙNG mã vào là tính thêm một
          lần. Tem còn nằm trong khung thì không bao giờ có chuỗi khung trống dài như vậy ⇒ không đếm
@@ -2754,8 +2844,53 @@ function openQrScanner(onDecode, opts) {
       const bayGio = Date.now();
       if (trongTu === null) { trongTu = bayGio; return; }
       if (bayGio - trongTu >= nghiMs) { lastCode = null; trongTu = null; }
+  };
+  /* 🔴 v10.17 — `err` CÓ THỂ LÀ MỘT CHUỖI. html5-qrcode `throw "..."` khi tham số không hợp lệ, nên
+     `err.name` và `err.message` đều undefined và bản cũ in ra "không rõ loại lỗi" + KHÔNG in gì
+     thêm — mất sạch manh mối, đúng cái bẫy đã làm mất một vòng chẩn đoán ngày 26/11. */
+  const moTaLoi = (e) => {
+    if (!e) return '';
+    if (typeof e === 'string') return e;
+    if (e.message) return (e.name ? e.name + ': ' : '') + e.message;
+    try { return JSON.stringify(e); } catch (x) { return String(e); }
+  };
+  /* Nhật ký từng bậc đã thử — chỉ in ra khi CẢ BA bậc cùng hỏng, để biết hỏng ở đâu. */
+  const loiBac = [];
+  /* v10.20 — mở camera theo BẬC (xem bảng BAC_CAMERA ở trên). Bậc nào hỏng thì tự lùi xuống bậc sau;
+     hết bậc mới báo lỗi. Không còn tham số ống kính — chỉ còn số thứ tự của bậc. */
+  function batDau(i) {
+    const bac = BAC_CAMERA[i] || BAC_CAMERA[0];
+    /* ⚠️ Bọc riêng sauKhiChay(): nếu nó ném lỗi mà để rơi vào .catch chung thì phần mềm tưởng camera
+       hỏng, lùi bậc rồi GỠ cửa sổ — trong khi camera đang chạy ngon lành, chỉ thanh điều khiển hỏng. */
+    const xong = () => { try { sauKhiChay(bac); } catch (e) { console.error('[QR Scanner] dieu khien:', e); } };
+    const cauHinh = bac.them ? Object.assign({}, cauHinhQuet, bac.them) : cauHinhQuet;
+    const lui = (e) => {
+      loiBac.push(bac.ten + ' → ' + (moTaLoi(e) || '(không rõ)'));
+      if (BAC_CAMERA[i + 1]) {
+        console.warn('[QR Scanner] bac "' + bac.ten + '" khong chay duoc, lui xuong "' + BAC_CAMERA[i + 1].ten + '":', e);
+        return batDau(i + 1);
+      }
+      baoLoiCamera(e);
+    };
+    /* 🔴 try/catch BỌC NGOÀI: html5-qrcode có thể `throw` NGAY (đồng bộ, và ném CHUỖI) khi tham số
+       không vừa ý nó — lúc đó không có Promise nào để `.catch`, lỗi bay thẳng ra khỏi openQrScanner
+       và cửa sổ quét đứng im không báo gì. Bọc lại thì bậc sau vẫn được thử. */
+    try {
+      return qr.start(bac.nguon, cauHinh, khiQuet, khiTrong).then(xong).catch(lui);
+    } catch (e) {
+      return lui(e);
     }
-  ).catch((err) => {
+  }
+  function baoLoiCamera(err) {
+    const chiTiet = loiBac.length ? loiBac.join(' | ') : moTaLoi(err);
+    if (!(err && err.name)) {
+      console.error('[QR Scanner] loi khong phai Error:', err, '| cac bac da thu:', loiBac);
+      toast('Không mở được camera. Trình duyệt/thư viện báo: ' + (chiTiet || '(không có mô tả)')
+        + '\nNếu máy này không có camera thì dùng máy quét cầm tay (USB): bấm vào ô mã rồi quét.', 'error', 12000);
+      stopped = true;
+      removeOverlay();
+      return;
+    }
     // Phan biet ro nguyen nhan thay vi 1 thong bao chung chung, de nguoi dung tu xu ly dung huong:
     // NotAllowedError = da tu choi quyen (hoac trinh duyet/OS chan quyen camera cho site nay) ->
     // vao cai dat trinh duyet cap lai quyen; NotFoundError = may khong co camera hoac camera dang
@@ -2769,13 +2904,166 @@ function openQrScanner(onDecode, opts) {
     const name = err && err.name;
     let msg = 'Không mở được camera (' + (name || 'không rõ loại lỗi') + (err && err.message ? ': ' + err.message : '') + '). Kiểm tra quyền truy cập camera của trình duyệt.';
     if (name === 'NotAllowedError') msg = 'Trình duyệt đã CHẶN quyền camera cho trang này. Vào biểu tượng 🔒/ⓘ cạnh địa chỉ trang → Quyền của trang → Camera → Cho phép, rồi thử lại.';
-    else if (name === 'NotFoundError' || name === 'OverconstrainedError') msg = 'Không tìm thấy camera trên thiết bị này (hoặc không có camera sau/environment).';
+    else if (name === 'NotFoundError' || name === 'OverconstrainedError') msg = 'Không tìm thấy camera dùng được trên thiết bị này. Đã thử lần lượt: ' + chiTiet;
     else if (name === 'NotReadableError') msg = 'Camera đang được ứng dụng khác sử dụng — đóng ứng dụng đó rồi thử lại.';
     else if (name === 'SecurityError') msg = 'Trình duyệt coi chứng chỉ HTTPS của trang này là CHƯA ĐỦ TIN CẬY để cấp quyền camera (dù trang vẫn mở xem được bình thường). Rất có thể thiết bị này mới "bấm qua cảnh báo đỏ" chứ CHƯA cài rootCA.pem — xem lại Bước 2.7 phần (b) trong HUONG_DAN_CAI_DAT.md; trên iPhone/iPad nhớ bật thêm "Tin cậy hoàn toàn" ở Cài đặt chung → Giới thiệu → Cài đặt về Chứng chỉ.';
     console.error('[QR Scanner] getUserMedia error:', err);
     toast(msg, 'error');
     stopped = true;
     removeOverlay();
-  });
+  }
+
+  /* ================================================================================================
+     🔴 v10.21 (Nguyen 26/11, sau khi v10.20 quét được): *"điều chỉnh độ phân giải màn hình quét cho
+     vừa màn hình iPad đang to quá."*
+
+     Khung xem trước trên iPad cao gần hết màn, đẩy hàng nút chọn màu và phần tóm tắt xuống dưới —
+     phải cuộn mới bấm được màu, trong khi đang cầm tem một tay.
+
+     ⚠️ Việc thu này chỉ đụng tới **cỡ hiển thị**, không đụng tới cỡ ảnh camera cấp.
+
+     🔴 TRẦN đã đổi ba lần: 40% (v10.21, Nguyen bảo nhỏ quá — **không quét được**) → 80% (v10.22) →
+     **60% (v10.23, Nguyen chốt)**. Lý do bản 40% hỏng: trên iPad cầm DỌC, camera trả ảnh DỌC (tỉ lệ
+     ~9:16), nên ép theo chiều cao kéo luôn bề ngang xuống còn ~1/4 — khung ngang để canh mã vạch bé
+     tí, không ngắm nổi. Trần theo chiều cao chỉ an toàn với ảnh NGANG.
+     💡 Mẹo thật sự hiệu quả, không tốn gì: **xoay iPad nằm ngang** — ảnh thành ngang, khung quét rộng
+     mà vẫn thấp, không phải cuộn xuống bấm màu.
+
+     🔴 v10.24 (Nguyen 26/11): *"Để phần hiển thị lên giữa màn hoặc làm ô vuông."* ⇒ Nay **CẮT** chứ
+     không **THU**: khung bọc `#qrKhungCam` thành một **Ô VUÔNG**, video giữ nguyên cỡ và được dịch
+     lên sao cho phần **GIỮA** lọt vào ô — phần thừa trên/dưới bị `overflow:hidden` che đi.
+
+     Hai điều bắt buộc, đừng đổi:
+       1. **KHÔNG BAO GIỜ cắt bề ngang.** Mã vạch nằm ngang; cắt hai bên là mất hai đầu vạch (đúng
+          bẫy v5.7). Nên cạnh ô vuông lấy theo **bề ngang** video, và chỉ cắt theo chiều cao.
+       2. Cắt bằng `height` + `margin-top` âm — **KHÔNG** `max-height` trên <video>, **KHÔNG** `zoom`,
+          **KHÔNG** `transform: scale()`. html5-qrcode cắt vùng giải mã bằng tỉ lệ
+          `videoWidth / video.clientWidth` so với `qrRegion` tính LÚC BẮT ĐẦU; mấy cách kia đổi số đo
+          hoặc tỉ lệ ⇒ lệch vùng cắt, khung viền một đằng chỗ giải mã một nẻo.
+          (v10.21–10.23 dùng `transform: scale()` — đúng về toán nhưng làm ảnh bé đi; cắt thì ảnh
+          giữ nguyên độ nét, chỉ bớt phần trên/dưới vốn chẳng dùng để quét.)
+     Ô quét (`qrbox`) nằm GIỮA video và cạnh chỉ 86% bề ngang, nên luôn lọt trong ô vuông.
+     ================================================================================================ */
+  /* 🔧 TRẦN CHIỀU CAO — ô vuông không được cao quá phần này của màn hình. Sửa đúng một số này.
+     Lịch sử để khỏi quay vòng: 0.4 (v10.21, Nguyen: nhỏ quá) → 0.8 (v10.22) → 0.6 (v10.23) → giữ. */
+  const TRAN_CAO_KHUNG = 0.6;
+  function vuaKhungCam() {
+    if (!backdrop.isConnected) { window.removeEventListener('resize', vuaKhungCam); return; }
+    const khung = backdrop.querySelector('#qrKhungCam');
+    const hop = backdrop.querySelector('#qrReaderBox');
+    if (!khung || !hop) return;
+    /* Đo lại từ trạng thái GỐC — nếu không, lần gọi thứ hai sẽ đo cái đã cắt rồi cắt tiếp. */
+    hop.style.marginTop = '';
+    khung.style.height = '';
+    const cao = hop.offsetHeight, rong = hop.offsetWidth;
+    if (!cao || !rong) return;
+    /* Cạnh ô vuông = bề ngang video, nhưng không vượt trần chiều cao màn hình. */
+    const tranCao = Math.max(260, Math.round(window.innerHeight * TRAN_CAO_KHUNG));
+    const canh = Math.min(rong, tranCao);
+    if (cao <= canh) return;              // ảnh đã thấp hơn ô vuông — để nguyên, KHÔNG độn thêm
+    khung.style.height = canh + 'px';
+    hop.style.marginTop = Math.round((canh - cao) / 2) + 'px';   // âm: kéo lên lấy phần GIỮA
+  }
+
+  /* ================================================================================================
+     🔴 v10.20 — "TRẮNG TINH": `qr.start()` thành công (không ném lỗi gì) nhưng khung xem trước vẫn
+     trắng/xám. Lúc đó phần mềm im lặng, người dùng ngồi nhìn ô trắng và không biết nên làm gì — đúng
+     cảnh Nguyen gặp trên iPad hai lần liền.
+     Phân biệt được bằng `video.videoWidth`: trình duyệt chỉ đặt số này KHÁC 0 khi đã có khung hình
+     thật từ camera. Còn 0 sau mấy giây ⇒ track mở nhưng không ra hình (camera bị app khác giữ, iOS
+     treo khi trang chạy trong PWA/nền, hoặc máy chỉ có camera ảo). Nói thẳng ra màn hình kèm đường đi
+     tiếp, thay vì để ô trắng câm.
+     ================================================================================================ */
+  function canhBaoKhungTrang() {
+    setTimeout(() => {
+      if (stopped || !backdrop.isConnected) return;
+      const v = backdrop.querySelector('#qrReaderBox video');
+      if (v && v.videoWidth > 0 && v.videoHeight > 0) return;     // có hình rồi, không nói gì
+      console.warn('[QR Scanner] camera mo nhung video chua co khung hinh (videoWidth=0)');
+      ctx.baoCao('⚠️ Camera đã mở nhưng CHƯA ra hình (khung trắng).<br>'
+        + '1) Đóng ứng dụng khác đang dùng camera (Camera, FaceTime, Zoom, Teams) rồi tải lại trang.<br>'
+        + '2) Nếu đang mở từ biểu tượng ngoài màn hình chính, thử mở lại bằng Safari/Chrome.<br>'
+        + '3) Vẫn trắng thì máy này dùng <b>máy quét cầm tay USB/Bluetooth</b>: bấm vào ô mã rồi quét.', 'loi');
+    }, 3500);
+  }
+
+  /* ================================================================================================
+     THANH ĐIỀU KHIỂN sau khi camera đã chạy: phóng to · đèn · nhập tay (+ dòng trạng thái).
+     🔴 v10.20 — ĐÃ GỠ ô chọn ống kính (v10.15) và nút 🔄 Đổi camera (v10.19). Chỉ còn những nút KHÔNG
+     đụng tới việc chọn camera.
+     Chỉ dựng phần nào thiết bị THẬT SỰ hỗ trợ (hỏi `getRunningTrackCapabilities`), thiết bị không có
+     thì không hiện nút chết. Mọi thao tác đều bọc try/catch: hỏng cái điều khiển KHÔNG được làm chết
+     cái camera đang quét.
+     ================================================================================================ */
+  function sauKhiChay(bac) {
+    const khu = backdrop.querySelector('#qrDieuKhien');
+    if (!khu) return;
+    let kn = {};
+    try { kn = qr.getRunningTrackCapabilities() || {}; } catch (e) { kn = {}; }
+    const phan = [];
+    /* Nói thẳng đang chạy ống kính nào và ảnh bao nhiêu chấm — khi "trắng tinh" thì đây là manh mối
+       đầu tiên, khỏi phải mở console trên máy tính bảng (iPad không mở console được). */
+    phan.push('<span id="qrDangDung" style="font-size:12px;color:#5f6368;"></span>');
+    if (kn.zoom && kn.zoom.max > (kn.zoom.min || 1)) {
+      const b = kn.zoom.min || 1, t = kn.zoom.max, buoc = kn.zoom.step || 0.1;
+      phan.push(`<label style="display:flex;align-items:center;gap:6px;">🔍 <input type="range" id="qrZoom" min="${b}" max="${t}" step="${buoc}" value="${b}" style="width:120px;"></label>`);
+    }
+    if (kn.torch) phan.push('<button type="button" class="btn small secondary" id="qrDen">💡 Đèn</button>');
+    /* Lối thoát cuối: máy không đọc nổi thì gõ tay con số dưới mã vạch. Chỉ mở cho chế độ mã vạch —
+       mã QR của cây vải là chuỗi dài, gõ tay không thực tế. */
+    if (maVach) phan.push('<button type="button" class="btn small secondary" id="qrGoTay">⌨️ Nhập tay</button>');
+    khu.innerHTML = phan.join(' ');
+    khu.style.display = 'flex';
+
+    /* Dòng trạng thái: ống kính nào + độ phân giải THẬT mà trình duyệt cấp. */
+    let st = {};
+    try { st = (qr.getRunningTrackSettings && qr.getRunningTrackSettings()) || {}; } catch (e) { st = {}; }
+    const oDangDung = khu.querySelector('#qrDangDung');
+    if (oDangDung) {
+      const coAnh = (st.width && st.height) ? ' · ảnh ' + st.width + '×' + st.height : '';
+      /* v10.24: in luôn Ô QUÉT thật (Nguyen hỏi "ô quét bao nhiêu"). Đây là số thư viện ĐANG dùng,
+         không phải suy ra từ công thức. */
+      const coO = oQuet ? ' · ô quét ' + oQuet.w + '×' + oQuet.h : '';
+      oDangDung.textContent = '📷 ' + ((bac && bac.ten) || 'camera') + coAnh + coO;
+    }
+    canhBaoKhungTrang();
+
+    /* v10.21 — thu khung cho vừa màn hình. Gọi nhiều mốc vì <video> có kích thước thật trễ hơn lúc
+       qr.start() trả về; `loadedmetadata`/`resize` của chính thẻ video là mốc chắc nhất, hai cái
+       setTimeout chỉ là lưới đỡ cho máy không bắn sự kiện. Xoay ngang/dọc máy thì tính lại. */
+    const vid = backdrop.querySelector('#qrReaderBox video');
+    if (vid) {
+      vid.addEventListener('loadedmetadata', vuaKhungCam);
+      vid.addEventListener('resize', vuaKhungCam);
+    }
+    setTimeout(vuaKhungCam, 300);
+    setTimeout(vuaKhungCam, 1200);
+    window.addEventListener('resize', vuaKhungCam);   // tự gỡ khi cửa sổ đóng (xem đầu vuaKhungCam)
+
+    const oZoom = khu.querySelector('#qrZoom');
+    if (oZoom) oZoom.addEventListener('input', () => {
+      try { qr.applyVideoConstraints({ advanced: [{ zoom: Number(oZoom.value) }] }); } catch (e) { /* bỏ qua */ }
+    });
+    const oDen = khu.querySelector('#qrDen');
+    if (oDen) {
+      let bat = false;
+      oDen.addEventListener('click', () => {
+        bat = !bat;
+        try { qr.applyVideoConstraints({ advanced: [{ torch: bat }] }); } catch (e) { bat = !bat; }
+        oDen.textContent = bat ? '💡 Tắt đèn' : '💡 Đèn';
+      });
+    }
+    const oGoTay = khu.querySelector('#qrGoTay');
+    if (oGoTay) oGoTay.addEventListener('click', () => {
+      const s = prompt('Gõ dãy số in dưới mã vạch:');
+      if (!s || !String(s).trim()) return;
+      const ma = String(s).trim();
+      if (!continuous) { stopAndClose(); onDecode(ma, ctx); return; }
+      lastCode = null;        // gõ tay thì lần quét sau dù trùng mã vẫn được tính
+      onDecode(ma, ctx);
+    });
+  }
+
+  batDau(0);        // v10.20: luôn bắt đầu từ bậc 1 = ÉP camera sau
   backdrop.querySelector('#btnCancelQr').addEventListener('click', stopAndClose);
 }

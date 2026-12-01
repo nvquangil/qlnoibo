@@ -108,7 +108,10 @@ const canBang = s => (s.match(/\(/g) || []).length === (s.match(/\)/g) || []).le
   ok(/new Date\(b\.ThoiGian\) - new Date\(a\.ThoiGian\)/.test(kho),
     'khohang.js: tron xong SAP LAI theo thoi gian giam dan (dong nhap lai nam dung mach thoi gian)');
   const feAll = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'js', 'module.khohang.js'), 'utf8');
-  ok(/if \(r\.LaNhapLai\) return '<span class="empty-hint"/.test(feAll),
+  /* SỬA 24/11: v8.04 ẩn nút cho CẢ dòng bán thẳng (LaBanThang, cũng DonID null) bằng cùng một câu
+     if (r.LaNhapLai || r.LaBanThang) return ... — hành vi với dòng nhập lại không đổi. Phép cũ ghim
+     nguyên văn điều kiện chỉ có LaNhapLai nên đỏ oan. */
+  ok(/if \(r\.LaNhapLai(?: \|\| r\.LaBanThang)?\) return '<span class="empty-hint"/.test(feAll),
     'module.khohang.js: o Thao tac AN HET nut voi dong nhap lai (khong co DonID -> bam se im lang)');
   ok(/nhomCua = \(r\) => \(r\.LaNhapLai \? 'nhapLai'/.test(feAll),
     'module.khohang.js: dong Tong co NHOM RIENG cho nhap lai — de roi vao nhom "cho" thi so AM se TRU sai');

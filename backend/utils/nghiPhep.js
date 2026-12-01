@@ -23,6 +23,11 @@ const { dsNgayLamViec } = require('./luongCongNhat');
 
 const LOAI_NGHI = { P: 'Nghỉ phép', KL: 'Nghỉ không lương', TS: 'Nghỉ thai sản', TN: 'Nghỉ tai nạn' };
 const NGUON = 'PhieuNghi';
+/* v10.42: trạng thái duyệt của phiếu (PhieuNghi.TrangThai, migration_v916). */
+const TT_CHO_DUYET = 'Chờ duyệt', TT_DA_DUYET = 'Đã duyệt', TT_TU_CHOI = 'Từ chối', TT_DA_HUY = 'Đã huỷ';
+async function coCotTrangThai(pool) {
+  try { return (await pool.request().query("SELECT COL_LENGTH('PhieuNghi','TrangThai') AS c")).recordset[0].c != null; } catch (e) { return false; }
+}
 const laNgay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '').slice(0, 10));
 const catNgay = (s) => String(s || '').slice(0, 10);
 const khoaThang = (nam, thang) => `${nam}-${String(thang).padStart(2, '0')}`;
@@ -120,9 +125,12 @@ async function apDungPhieuNghiThang(pool, nam, thang) {
   const dau = `${khoaThang(nam, thang)}-01`, cuoi = cuoiThangCua(nam, thang);
   let coNua = false;
   try { coNua = (await pool.request().query("SELECT COL_LENGTH('PhieuNghi','NuaNgay') AS c")).recordset[0].c != null; } catch (e) { coNua = false; }   // v9.73
+  /* v10.42 (migration_v916): đơn nhân viên tự gửi nằm ở 'Chờ duyệt' / 'Từ chối' / 'Đã huỷ' — KHÔNG được ghi vào
+     chấm công; chỉ 'Đã duyệt' (giấy HR tạo mặc định là Đã duyệt). Chưa có cột ⇒ mọi phiếu như cũ. */
+  const coTT = await coCotTrangThai(pool);
   const ds = (await pool.request().input('dau', sql.Date, dau).input('cuoi', sql.Date, cuoi).query(`
     SELECT PhieuNghiID, SoPhieu, NhanVienID, Loai, CONVERT(varchar(10), TuNgay, 23) AS TuNgay, CONVERT(varchar(10), DenNgay, 23) AS DenNgay${coNua ? ', NuaNgay' : ''}
-    FROM PhieuNghi WHERE TuNgay <= @cuoi AND DenNgay >= @dau ORDER BY TuNgay, PhieuNghiID`)).recordset;
+    FROM PhieuNghi WHERE TuNgay <= @cuoi AND DenNgay >= @dau ${coTT ? `AND TrangThai = N'${TT_DA_DUYET}'` : ''} ORDER BY TuNgay, PhieuNghiID`)).recordset;
   if (!ds.length) return { phieu: 0, ngay: 0 };
   const ngayLe = await docNgayLe(pool, null);
   let ngay = 0;
@@ -140,4 +148,5 @@ async function sinhSoPhieuNghi(pool) {
 }
 
 module.exports = { LOAI_NGHI, NGUON, laNgay, catNgay, homNayVN, dsThangCua, cuoiThangCua, docNgayLe, dongBoNgayLe,
-  apDungPhieuNghi, goDongPhieuNghi, apDungPhieuNghiThang, sinhSoPhieuNghi, coBang };
+  apDungPhieuNghi, goDongPhieuNghi, apDungPhieuNghiThang, sinhSoPhieuNghi, coBang,
+  TT_CHO_DUYET, TT_DA_DUYET, TT_TU_CHOI, TT_DA_HUY, coCotTrangThai };   // v10.42

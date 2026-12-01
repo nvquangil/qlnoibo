@@ -2,6 +2,7 @@
 window.ModuleKhoHang = (function () {
   let activeTab = 'items';
   let container, currentUser, dm = null;
+  let sauKhiLuuPhieu = null;   // v10.36: callback sau khi lưu phiếu BH mở từ màn Zalo (xem moPhieuTuDon)
   // v5.49: giữ bộ lọc Đơn khách đặt hàng qua các lần re-render (thao tác trạng thái/xóa không reset về Tất cả).
   let ordFilterKhach = '';
   /* v6.74.2: chuẩn hoá tên khách để SO KHỚP (bỏ khoảng trắng thừa, không phân biệt hoa/thường).
@@ -238,6 +239,11 @@ window.ModuleKhoHang = (function () {
     // v9.75: HÀNG KÝ GỬI — xuất ký gửi (không công nợ, không trừ tồn), báo bán kỳ ⇒ phiếu bán hàng thật, trả về.
     // Code ở module.kygui.js; quyền KHOHANG/kygui (migration_v901).
     { key: 'kygui', label: 'Hàng ký gửi' },
+    // v10.36: ZALO BÁN HÀNG — chat Zalo cá nhân của sale với khách + tra tồn + lên đơn đặt ngay trong
+    // cuộc chat. Code ở module.zalo.js; quyền KHOHANG/zalo (migration_v914). Lên đơn đi qua ĐÚNG
+    // POST /api/khohang/orders và phiếu BH đi qua ĐÚNG openChonDonModal() của file này — không có
+    // luồng ghi thứ hai (bài học v9.08 / v7.25).
+    { key: 'zalo', label: 'Zalo bán hàng' },
       // v5.17 (muc 1.2): 1 tab duy nhat gom ca "Tạo báo giá" (muc 1.2.1) va "Danh sách báo giá"
       // (muc 1.2.2) - dung 1 chuc nang ChucNang('KHOHANG','baogiaaloha') duy nhat cho ca 2, giong
       // dung cach nguoi dung mo ta chung la 2 "chuc nang con" cua CUNG 1 chuc nang cha "Báo giá Aloha".
@@ -253,6 +259,9 @@ window.ModuleKhoHang = (function () {
   async function render(el, user, tabKey) {
     container = el; currentUser = user;
     if (tabKey) activeTab = tabKey;
+    /* v10.36: đổi tab là bỏ callback của màn Zalo — kẻo huỷ dở phiếu mở từ Zalo rồi sang tab Phiếu
+       bán hàng lưu một phiếu thường lại bị gọi nhầm "quay về cuộc chat" thay vì nhảy tab + in. */
+    sauKhiLuuPhieu = null;
     // v5.3: giao voi quyen rieng theo chuc nang (tab dang mo) - xem effectivePerm() trong common.js.
     const rawPerm = user.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true } : (user.permissions.KHOHANG || {});
     const perm = effectivePerm(user, 'KHOHANG', activeTab, rawPerm);
@@ -288,6 +297,14 @@ window.ModuleKhoHang = (function () {
         return;
       }
       return window.ModuleKyGui.render(container, user, activeTab);
+    }
+    if (activeTab === 'zalo') {   // v10.36
+      if (!window.ModuleZalo) {
+        document.getElementById('khBody').innerHTML =
+          '<div class="empty-hint">Chưa nạp module.zalo.js — copy file này lên, thêm &lt;script&gt; vào index.html + m.html (TRƯỚC app.js) rồi Ctrl+F5.</div>';
+        return;
+      }
+      return window.ModuleZalo.render(container, user, activeTab);
     }
     if (activeTab === 'nhaplai') {
       if (!window.ModuleNhapLai) {
@@ -1561,24 +1578,32 @@ window.ModuleKhoHang = (function () {
     // TAO MOI (isEdit=false) de tranh xoa mat mau/anh nguoi dung da nhap san khi Sua.
     // v5.0 (muc 4a): danh sach mau GIOI HAN dung mau chinh cua don hang (khong con hien tat ca mau
     // trong danh muc), va "So cat" dien tu dong tu SL luy ke cong doan Cat, KHONG cho sua tay.
+    /* v10.44 (Nguyen 1/12): ảnh đại diện gợi ý từ lệnh (ảnh màu đầu tiên) — dùng khi TẠO MỚI mà không chọn file. */
+    let anhDaiDienGoiY = null;
     modal.querySelector('#selDonHang').addEventListener('change', async (e) => {
       const donHangId = e.target.value;
       if (!donHangId || isEdit) return;
       try {
         const r = await apiGet(`/api/khohang/donhang/${donHangId}/goiy`);
-        const { tenHangGoiY, maHangGoiY, mauChinh, soCatTheoMau, soNhapTheoMau } = r.data;
+        const { tenHangGoiY, maHangGoiY, mauChinh, soCatTheoMau, soNhapTheoMau, maHangTuLenh } = r.data;
+        anhDaiDienGoiY = r.data.anhDaiDienGoiY || null;
         modal.querySelector('#inpTenHang').value = tenHangGoiY || '';
         modal.querySelector('#inpMaHang').value = maHangGoiY || '';
+        /* v10.44b: tên viết hóa đơn (VAT) khai ở Đơn giá công đoạn may — chỉ điền khi lệnh có, không xoá ô người dùng đã gõ. */
+        const oHD = modal.querySelector('#inpTenHoaDon');
+        if (oHD && r.data.tenHoaDonGoiY) oHD.value = r.data.tenHoaDonGoiY;
         if (Array.isArray(mauChinh) && mauChinh.length) {
+          /* v10.44: LinkAnh = ảnh theo màu của lệnh (DonHangAnhMau / dòng vải) → data-existing-anh → lưu vào TheKhoChiTietMau.LinkAnh. */
           modal.querySelector('#cRows').innerHTML = mauChinh
-            .map(m => colorRowTemplate({ MauSacID: m.MauSacID, SoCatCai: 0, NhapCai: 0, LinkAnh: '' }, {
+            .map(m => colorRowTemplate({ MauSacID: m.MauSacID, SoCatCai: 0, NhapCai: 0, LinkAnh: m.LinkAnh || '' }, {
               colorOptions: mauChinh, soCatReadonly: true, soCat: (soCatTheoMau && soCatTheoMau[m.MauSacID]) || 0,
               nhapReadonly: true, nhap: (soNhapTheoMau && soNhapTheoMau[m.MauSacID]) || 0
             })).join('');
           wireRemove(); wireColorThumbPreview(modal); wireNhapRi(modal);
         }
         toggleAddColorBtn();
-        toast('Đã tự động điền theo đơn hàng sản xuất, kiểm tra lại trước khi lưu.', 'success');
+        const soAnh = (mauChinh || []).filter(m => m.LinkAnh).length;
+        toast('Đã tự động điền theo đơn hàng sản xuất' + (maHangTuLenh ? ' (mã = Mã sản phẩm của lệnh)' : '') + (soAnh ? `, ${soAnh} ảnh màu lấy từ lệnh` : '') + ', kiểm tra lại trước khi lưu.', 'success');
       } catch (err) { toast(err.message, 'error'); }
     });
 
@@ -1591,7 +1616,7 @@ window.ModuleKhoHang = (function () {
         // v5.41.2: khi SỬA mà KHÔNG chọn ảnh mới -> gửi thẳng ảnh cũ (row.AnhDaiDien) thay vì null,
         // giống cách ảnh màu dùng data-existing-anh. Không phụ thuộc ISNULL phía backend nên ảnh đại
         // diện chung KHÔNG bị mất dù không đụng vào (đây là nguyên nhân ảnh vẫn mất ở các bản trước).
-        let anhDaiDien = isEdit ? (row.AnhDaiDien || null) : null;
+        let anhDaiDien = isEdit ? (row.AnhDaiDien || null) : (anhDaiDienGoiY || null);   // v10.44: tạo mới từ lệnh ⇒ ảnh màu đầu tiên của lệnh làm ảnh đại diện nếu không chọn file
         const file = fd.get('anhFile');
         if (file && file.size) anhDaiDien = await uploadFile(file, fd.get('maHang'));
 
@@ -4317,18 +4342,25 @@ window.ModuleKhoHang = (function () {
   }
 
   // In ĐÚNG khuôn mẫu Word: đầu phiếu công ty, tiêu đề, ngày + số, khách/SĐT/địa chỉ, bảng, tiền bằng chữ, 3 ô ký.
-  function printPhieuBanHang(h, ct) {
-    const d = new Date(h.NgayBan);
-    /* v6.24.5: phiếu 10 cột hay bị TRÀN MẤT CỘT PHẢI khi in. Ép table-layout:fixed (chia cột đúng %
-       đã khai), cho xuống dòng trong ô, thu nhỏ chữ/đệm — vừa khít khổ A4 lề 10mm. */
-    const styleIn = `
+  /* v6.24.5: phiếu 10 cột hay bị TRÀN MẤT CỘT PHẢI khi in. Ép table-layout:fixed (chia cột đúng %
+     đã khai), cho xuống dòng trong ô, thu nhỏ chữ/đệm — vừa khít khổ A4 lề 10mm.
+     v10.36: đưa ra ngoài hàm để màn Zalo dựng ẢNH phiếu dùng chung đúng bộ kiểu này. */
+  const STYLE_IN_PHIEU_BH = `
       table{table-layout:fixed;width:100%;}
       th,td{padding:3px 4px;font-size:11.5px;word-wrap:break-word;overflow-wrap:anywhere;}
       h2{font-size:17px;}`;
+  function printPhieuBanHang(h, ct) {
     /* v6.64: TIÊU ĐỀ TRANG IN = số phiếu + tên khách. Khi người dùng chọn "Lưu thành PDF",
        trình duyệt lấy CHÍNH <title> làm tên file mặc định — nên đặt tiêu đề là đặt luôn tên file
        PDF, không cần thêm gì khác. Dùng dấu '-' thay '/' vì '/' không hợp lệ trong tên file. */
-    printHtml(`PhieuBanHang ${h.SoPhieu || ''}${h.TenKhach ? ' - ' + String(h.TenKhach).replace(/[\\/:*?"<>|]/g, '-') : ''}`, `
+    printHtml(`PhieuBanHang ${h.SoPhieu || ''}${h.TenKhach ? ' - ' + String(h.TenKhach).replace(/[\\/:*?"<>|]/g, '-') : ''}`,
+      htmlPhieuBanHang(h, ct), { extraStyle: STYLE_IN_PHIEU_BH, logo: true });
+  }
+  /* v10.36: THÂN phiếu tách riêng để màn Zalo bán hàng dựng ẢNH phiếu gửi cho khách (html2canvas) —
+     CÙNG MỘT HTML với bản in, không có bản thứ hai để sau này sửa phiếu mà quên một bên. */
+  function htmlPhieuBanHang(h, ct) {
+    const d = new Date(h.NgayBan);
+    return `
       <h2 style="text-align:center;margin:0 0 2px;">PHIẾU XUẤT KHO KIÊM BIÊN BẢN BÀN GIAO</h2>
       ${/* v6.24.3: ngày tháng CĂN GIỮA (dưới tiêu đề), số phiếu CĂN PHẢI ở dòng riêng. */''}
       <div style="text-align:center;margin-bottom:2px;">Ngày ${isNaN(d) ? '.....' : d.getDate()} tháng ${isNaN(d) ? '.....' : (d.getMonth() + 1)} năm ${isNaN(d) ? '.....' : d.getFullYear()}</div>
@@ -4358,7 +4390,7 @@ window.ModuleKhoHang = (function () {
           ${h.NguoiTao || h.TaoLuc ? `<div style="font-size:11px;margin-top:2px;">${escapeHtml(h.NguoiTao || '')}${h.TaoLuc ? `<br><span style="color:#444;">Lập lúc ${escapeHtml(fmtLucPhieu(h.TaoLuc))}</span>` : ''}</div>` : ''}
         </div>
       </div>
-      ${h.SuaLuc ? `<div style="font-size:11px;color:#444;margin-top:10px;text-align:right;"><i>Sửa lần cuối: ${escapeHtml(h.NguoiSua || '')} — ${escapeHtml(fmtLucPhieu(h.SuaLuc))}</i></div>` : ''}`, { extraStyle: styleIn, logo: true });
+      ${h.SuaLuc ? `<div style="font-size:11px;color:#444;margin-top:10px;text-align:right;"><i>Sửa lần cuối: ${escapeHtml(h.NguoiSua || '')} — ${escapeHtml(fmtLucPhieu(h.SuaLuc))}</i></div>` : ''}`;
   }
   /* 'yyyy-mm-dd hh:mi' (CONVERT 120 từ máy chủ, giờ VN đúng, không qua Date) -> 'hh:mi ngày dd/mm/yyyy'. */
   function fmtLucPhieu(s) {
@@ -4828,9 +4860,14 @@ window.ModuleKhoHang = (function () {
     /* v6.23.2: KẺ BẢNG khi nhập (trước là các ô xếp hàng ngang, nhìn không biết ô nào là gì). */
     function dongHtml(r, i) {
       const tuDon = !!(r.donIDs && r.donIDs.length);
+      /* 🔴 v10.14 (Nguyen 26/11: *"giao diện ở mobile phần lập phiếu bán hàng để hiển thị hết được
+         các trường thông tin"*): mỗi <td> mang `data-nhan` = TÊN CỘT. Màn rộng không dùng tới (nhãn
+         nằm ở <thead>); màn ≤ 860px thì style.css ẩn <thead>, đổi mỗi dòng thành MỘT THẺ và in nhãn
+         này bằng `content: attr(data-nhan)` — hết cuộn ngang 940px trên điện thoại.
+         ⚠️ Thêm cột mới thì NHỚ gắn `data-nhan` cho nó, không thì trên điện thoại ô đó không có tên. */
       return `<tr class="bh-row" data-idx="${r.idx}" ${tuDon ? 'style="background:#f1f8f1;"' : ''}>
-        <td style="text-align:center;">${i + 1}</td>
-        <td>${tuDon
+        <td data-nhan="Dòng" style="text-align:center;">${i + 1}</td>
+        <td data-nhan="Mã hàng">${tuDon
           ? `<b>${escapeHtml(r.maHang)}</b><div style="font-size:11px;color:#137333;">${escapeHtml(r.slDonGoc || '')}</div>`
           : `<select class="bh-mahang" style="width:100%;"><option value="">-- chọn mã hàng --</option>${items.map(it => `<option value="${it.MaHangID}" ${String(r.maHangId) === String(it.MaHangID) ? 'selected' : ''}>${escapeHtml(it.MaHang + ' · ' + it.TenHang)} (khả dụng ${fmtNumber(Number(it.TonKhaDungThuc != null ? it.TonKhaDungThuc : it.TonKhaDung) + (buTon.get('mh' + it.MaHangID) || 0))} ${escapeHtml(it.DonViCoBan || 'Cái')})</option>`).join('')}</select>`}</td>
         ${/* v7.16: dòng LẤY TỪ ĐƠN KHÁCH giờ VẪN ĐỔI ĐƯỢC MÀU (trước là chữ, không sửa được).
@@ -4838,15 +4875,15 @@ window.ModuleKhoHang = (function () {
              trên phiếu và GIỮ liên kết đơn. Trước đây phải xóa dòng rồi thêm lại thủ công: mất liên
              kết đơn, đơn treo ở màu cũ, mà vào sửa đơn thì bị chặn "đã có phiếu bán hàng" = bế tắc.
              MÃ HÀNG vẫn để chữ: đổi mã hàng là đơn khác hẳn, phải hủy phiếu/lập đơn mới. */''}
-        <td class="bh-o-mau">${`<select class="bh-mau" style="width:100%;"><option value="">-- màu --</option></select>`}${tuDon ? `<div style="font-size:11px;color:#137333;">khách đặt: ${escapeHtml(r.tenMau || '')}</div>` : ''}</td>
-        <td style="white-space:nowrap;"><input type="number" class="bh-sl" step="1" min="0" style="width:66px;" value="${r.soLuong != null ? r.soLuong : ''}">
+        <td class="bh-o-mau" data-nhan="Màu">${`<select class="bh-mau" style="width:100%;"><option value="">-- màu --</option></select>`}${tuDon ? `<div style="font-size:11px;color:#137333;">khách đặt: ${escapeHtml(r.tenMau || '')}</div>` : ''}</td>
+        <td data-nhan="Số lượng" style="white-space:nowrap;"><input type="number" class="bh-sl" step="1" min="0" style="width:66px;" value="${r.soLuong != null ? r.soLuong : ''}">
           <span class="bh-dvt" style="font-size:11px;color:#5f6368;">${escapeHtml(dvGoc(r.donViCoBan, r.donViQuyDoi))}</span></td>
-        <td class="bh-ri" style="text-align:right;font-size:12px;color:#5f6368;"></td>
-        <td><input type="number" class="bh-gia" step="0.01" min="0" style="width:105px;" value="${r.giaBanLe != null ? r.giaBanLe : ''}"></td>
-        <td><input type="number" class="bh-ck" step="0.01" min="0" max="100" style="width:64px;" value="${r.ckShop != null ? r.ckShop : bhTyLe.shop}">
+        <td class="bh-ri" data-nhan="Quy đổi" style="text-align:right;font-size:12px;color:#5f6368;"></td>
+        <td data-nhan="Giá bán lẻ"><input type="number" class="bh-gia" step="0.01" min="0" style="width:105px;" value="${r.giaBanLe != null ? r.giaBanLe : ''}"></td>
+        <td data-nhan="% CK shop"><input type="number" class="bh-ck" step="0.01" min="0" max="100" style="width:64px;" value="${r.ckShop != null ? r.ckShop : bhTyLe.shop}">
           <span class="bh-km">${nhanKMHtml(r)}</span></td>
-        <td class="bh-giaban" style="text-align:right;"></td>
-        <td class="bh-tt" style="text-align:right;font-weight:bold;"></td>
+        <td class="bh-giaban" data-nhan="Giá bán" style="text-align:right;"></td>
+        <td class="bh-tt" data-nhan="Thành tiền" style="text-align:right;font-weight:bold;"></td>
         <td style="white-space:nowrap;">
           <button type="button" class="btn small secondary bh-them-duoi" title="Thêm 1 dòng ngay dưới dòng này" style="padding:2px 6px;">+</button>
           <button type="button" class="btn small danger bh-xoa" style="padding:2px 6px;">✕</button></td>
@@ -5583,11 +5620,19 @@ window.ModuleKhoHang = (function () {
         if (r.data.donTreo && r.data.donTreo.length) {
           toast(`⚠️ ${r.data.donTreo.length} đơn khách (${r.data.donTreo.map(x => '#' + x).join(', ')}) đã bị bỏ khỏi phiếu, quay về "Chờ xử lý" và VẪN GIỮ hàng. Vào Đơn khách đặt hàng để sửa hoặc hủy nếu khách không lấy nữa.`, 'error');
         }
-        activeTab = 'banhang';
-        render(container, currentUser);
-        // In luôn cho khách ký
-        const d = (await apiGet('/api/banhang/phieu/' + r.data.phieuBHID)).data;
-        printPhieuBanHang(d.header, d.chiTiet);
+        /* v10.36: phiếu mở từ màn ZALO BÁN HÀNG thì quay về đúng cuộc chat đang dở (để sale gửi phiếu
+           cho khách qua Zalo), KHÔNG nhảy sang tab Phiếu bán hàng và KHÔNG bật hộp in — khách ở xa,
+           không có ai ký. Mọi đường khác giữ y nguyên hành vi cũ. */
+        if (typeof sauKhiLuuPhieu === 'function') {
+          const cb = sauKhiLuuPhieu; sauKhiLuuPhieu = null;
+          try { cb(r.data); } catch (e) { console.warn('[khohang] sauKhiLuuPhieu:', e); }
+        } else {
+          activeTab = 'banhang';
+          render(container, currentUser);
+          // In luôn cho khách ký
+          const d = (await apiGet('/api/banhang/phieu/' + r.data.phieuBHID)).data;
+          printPhieuBanHang(d.header, d.chiTiet);
+        }
       } catch (err) {
         toast(err.message, 'error');
         btn.disabled = false; btn.textContent = nhanCu;
@@ -5693,5 +5738,22 @@ window.ModuleKhoHang = (function () {
     return openOrderForm(d.tongHop, d.chiTiet, [], opts);
   }
 
-  return { render, getTabs, taoTheKhoTuPhieu, moFormDatHang };
+  /* v10.36: màn ZALO BÁN HÀNG bấm "Kết thúc đơn đặt → lên phiếu bán hàng" → mở ĐÚNG luồng có sẵn
+     (chọn đơn chờ xuất của khách → phiếu BH nhiều tab) với khách chọn sẵn. `sauKhiLuu(r.data)` được
+     gọi thay cho việc nhảy tab + in (xem chỗ lưu phiếu). KHÔNG viết luồng phiếu thứ hai. */
+  async function moPhieuTuDon(tenKhach, sauKhiLuu) {
+    if (!currentUser) throw new Error('Phân hệ Thẻ kho chưa nạp — mở tab Zalo bán hàng từ menu Thẻ kho hàng hóa.');
+    const rawPerm = currentUser.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true } : (currentUser.permissions.KHOHANG || {});
+    const perm = effectivePerm(currentUser, 'KHOHANG', 'banhang', rawPerm);
+    if (!perm.canCreate) throw new Error('Tài khoản này chưa được cấp quyền TẠO phiếu bán hàng (Phân quyền › KHOHANG › Phiếu bán hàng › Thêm).');
+    sauKhiLuuPhieu = typeof sauKhiLuu === 'function' ? sauKhiLuu : null;
+    return openChonDonModal(perm, tenKhach || null);
+  }
+
+  /* v10.36: màn Zalo bán hàng — bấm #SốPhiếu trong chat → xem phiếu; "Gửi ảnh phiếu" → dựng ảnh từ
+     ĐÚNG HTML bản in (htmlPhieuBanHang + STYLE_IN_PHIEU_BH), không có bản thứ hai. */
+  async function moXemPhieuBanHang(id) { return xemPhieuBanHang(id, {}); }
+  function htmlPhieuBanHangDayDu(h, ct) { return { than: htmlPhieuBanHang(h, ct), kieu: STYLE_IN_PHIEU_BH }; }
+
+  return { render, getTabs, taoTheKhoTuPhieu, moFormDatHang, moPhieuTuDon, moXemPhieuBanHang, htmlPhieuBanHangDayDu };
 })();

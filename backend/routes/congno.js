@@ -173,6 +173,20 @@ function danhDauThangTamUng(pool, p, lyDo) {
    - "Chuyển khoản" thi BAT BUOC chon so tai khoan (de so quy ngan hang biet tien vao/ra TK nao).
    - "Tiền mặt" thi NULL hoa TaiKhoanNHID (form an o chon van co the gui id cu). */
 const HT_CHUYEN_THANG = 'Chuyển thẳng';
+/* ================================================================================================
+   v10.13 — MỘT PHIẾU THUỘC QUỸ NÀO: hai hàm THUẦN, để sổ quỹ / sổ chi tiết / báo cáo tài chính
+   không ai chép tay điều kiện nữa (bài học "một công thức, nhiều màn chép tay": phải-thu-khách sai
+   640 triệu ở v9.86, và chính lỗi 'Chuyển thẳng' vào quỹ tiền mặt này — baocao.js vá từ v7.94 mà
+   congno.js thì không).
+     · 'Chuyển khoản'  → quỹ ngân hàng (theo TaiKhoanNHID)
+     · 'Chuyển thẳng'  → KHÔNG vào quỹ nào (khách trả thẳng cho NCC / trả hộ chi phí)
+     · còn lại         → quỹ tiền mặt (két)
+   ================================================================================================ */
+const laChuyenThang = (h) => String(h || '').trim() === HT_CHUYEN_THANG;
+const laQuyTienMat = (h) => {
+  const s = String(h || '').trim();
+  return s !== 'Chuyển khoản' && s !== HT_CHUYEN_THANG;
+};
 // v6.59: client CO gui truong nay khong? Gui roi thi ghi de (ke ca ghi ve rong); khong gui thi giu cu.
 const coGui = (b, k) => Object.prototype.hasOwnProperty.call(b || {}, k) && (b || {})[k] !== undefined;
 /* v6.54: do 1 lan roi nho — ban CSDL chua chay migration_v675 van chay binh thuong, chi la khong
@@ -1638,6 +1652,21 @@ router.get('/doitac/chitiet', requireAuth, requirePermission('CONGNO', 'view'), 
      - Quy tien mat  : phieu co HinhThuc = N'Tiền mặt'      (dau ky: CauHinhHeThong.QUY_TIEN_MAT_DAU_KY)
      - Quy ngan hang : phieu co HinhThuc = N'Chuyển khoản'  (dau ky: tung dong DanhMucTaiKhoanNganHang)
    Phieu chuyen khoan CHUA gan tai khoan (du lieu truoc v6.24) gom vao 1 dong "(chưa gán tài khoản)".
+
+   🔴 v10.13 (Nguyen 25/11: *"phieu thu tien hinh thuc chuyen khoan thang KHONG qua quy, nhung hien
+   tai dang vao quy tien mat. Cai nay cho vao quy tk chung hoac quy ck thang"*).
+   LOI THAT, DUNG NHU ANH NOI: `laTM` o day chi hoi "co phai 'Chuyển khoản' khong", nen hinh thuc
+   **'Chuyển thẳng'** (v6.54 — khach tra THANG cho NCC, tien KHONG he vao ket cua minh) roi het vao
+   **Quỹ tiền mặt**. `baocao.js` da vá chuyen nay tu **v7.94** (xem `quaQuy`) nhung MAN SO QUY nay
+   thi CHUA — lai dung cai bay "mot cong thuc, nhieu man chep tay" (nhu vu phai-thu-khach v9.86).
+   ⚠️ Vi sao truoc day khong ai thay: cap thu/chi cua chuyen thang triet tieu nhau nen SO DU van
+   dung; chi hai cot TONG THU / TONG CHI (va so phieu) bi thoi phong. Nhung phieu thu chuyen thang
+   MO COI (ghi khi CSDL chua chay migration_v675 nen khong sinh phieu chi di kem) thi lam **SO DU
+   quy tien mat SAI** dung bang khoan do.
+   ⛔ KHONG gom vao dong "Chuyển khoản (chưa gán tài khoản)" (phuong an "quy tk chung"): tien chuyen
+   thang KHONG nam trong tai khoan ngan hang nao cua cong ty — gom vao do la khai khong so du ngan
+   hang, sai nang hon cai dang sai. Nen tach thanh DONG RIENG "Chuyển thẳng (không qua quỹ)",
+   `khongVaoTong = true` ⇒ khong cong vao "Tổng tiền đang có".
    ================================================================================================ */
 async function tinhSoQuy(pool) {
   const coNH = await coBangTKNH(pool);
@@ -1660,8 +1689,8 @@ async function tinhSoQuy(pool) {
 
   const quy = [{
     loai: 'TienMat', ten: 'Quỹ tiền mặt', soTaiKhoan: '', dauKy: dauKyTM,
-    thu: tong(thu, x => laTM(x.HinhThuc)), chi: tong(chi, x => laTM(x.HinhThuc)),
-    soPhieuThu: dem(thu, x => laTM(x.HinhThuc)), soPhieuChi: dem(chi, x => laTM(x.HinhThuc))
+    thu: tong(thu, x => laQuyTienMat(x.HinhThuc)), chi: tong(chi, x => laQuyTienMat(x.HinhThuc)),
+    soPhieuThu: dem(thu, x => laQuyTienMat(x.HinhThuc)), soPhieuChi: dem(chi, x => laQuyTienMat(x.HinhThuc))
   }];
   nh.forEach(t => quy.push({
     loai: 'NganHang', taiKhoanNHID: t.TaiKhoanNHID, ten: t.TenNganHang,
@@ -1679,6 +1708,20 @@ async function tinhSoQuy(pool) {
       thu: thuLe, chi: chiLe,
       soPhieuThu: dem(thu, x => !laTM(x.HinhThuc) && !x.TaiKhoanNHID),
       soPhieuChi: dem(chi, x => !laTM(x.HinhThuc) && !x.TaiKhoanNHID)
+    });
+  }
+  /* v10.13 — DONG RIENG cho tien CHUYEN THANG. Chi hien khi co phat sinh, de so quy cua cong ty
+     khong tu nhien moc them mot dong la.
+     `khongVaoTong: true` ⇒ man hinh KHONG cong dong nay vao "Tổng tiền đang có": tien nay chua bao
+     gio vao ket lan tai khoan nao cua minh. `soDu` cua no la PHAN LECH giua ve thu va ve chi — du
+     cap thi = 0; khac 0 nghia la co phieu thu chuyen thang chua co phieu chi di kem (du lieu ghi
+     truoc migration_v675), can ra soat. */
+  const ctThu = tong(thu, x => laChuyenThang(x.HinhThuc)), ctChi = tong(chi, x => laChuyenThang(x.HinhThuc));
+  if (ctThu || ctChi) {
+    quy.push({
+      loai: 'ChuyenThang', ten: 'Chuyển thẳng (không qua quỹ)', soTaiKhoan: '', dauKy: 0,
+      khongVaoTong: true, thu: ctThu, chi: ctChi,
+      soPhieuThu: dem(thu, x => laChuyenThang(x.HinhThuc)), soPhieuChi: dem(chi, x => laChuyenThang(x.HinhThuc))
     });
   }
   quy.forEach(q => { q.soDu = Math.round((q.dauKy + q.thu - q.chi) * 100) / 100; });
@@ -1702,13 +1745,22 @@ router.get('/soquy', requireAuth, requirePermission('CONGNO', 'view'), requireCh
 async function duLieuSoQuy(pool, opt) {
   opt = opt || {};
   const coNH = await coBangTKNH(pool);
-  const loai = opt.loai === 'NganHang' ? 'NganHang' : (opt.loai === 'ChuaGan' ? 'ChuaGan' : 'TienMat');
+  /* 🔴 v10.13: THEM 'ChuyenThang' vao danh sach trang. Quen buoc nay thi ?quy=ChuyenThang bi coi la
+     'TienMat' (nhanh else cuoi cung) — bam vao dong moi lai ra so quy tien mat, dung cai bay da ghi
+     o v8.72 ("khong ghi vao danh sach nay thi bi coi la 'kh'"). */
+  const loai = ['NganHang', 'ChuaGan', 'ChuyenThang'].indexOf(opt.loai) !== -1 ? opt.loai : 'TienMat';
   const tknh = opt.taiKhoanNHID ? Number(opt.taiKhoanNHID) : null;
   let dk, dauKy = 0, ten = 'Quỹ tiền mặt';
   if (loai === 'TienMat') {
-    dk = `ISNULL(HinhThuc, N'Tiền mặt') <> N'Chuyển khoản'`;
+    /* v10.13 — loai CA 'Chuyển thẳng' khoi ket tien mat, y het `tinhSoQuy()` va `baocao.js`. Ba noi
+       phai cung mot luat, khong thi bam vao the "Quỹ tiền mặt" ra so khac con so tren the. */
+    dk = `ISNULL(HinhThuc, N'Tiền mặt') NOT IN (N'Chuyển khoản', N'${HT_CHUYEN_THANG}')`;
     const cfg = (await pool.request().query(`SELECT ConfigValue FROM CauHinhHeThong WHERE ConfigKey='QUY_TIEN_MAT_DAU_KY'`)).recordset[0];
     dauKy = so(cfg && cfg.ConfigValue);
+  } else if (loai === 'ChuyenThang') {
+    /* Dau ky = 0: day khong phai mot quy co so du, chi la so theo doi tien di thang qua minh. */
+    dk = `HinhThuc = N'${HT_CHUYEN_THANG}'`;
+    ten = 'Chuyển thẳng — không qua quỹ';
   } else if (loai === 'NganHang' && coNH && tknh) {
     dk = `HinhThuc = N'Chuyển khoản' AND TaiKhoanNHID = ${tknh}`;
     const t = (await pool.request().input('id', sql.Int, tknh)
@@ -2054,12 +2106,16 @@ function khongDau(s) {
    Loc theo DUNG doi tuong dang xem (1 khach / 1 NCC) hoac lay tat ca khi xuat tong hop — cung mot
    ham, khong viet hai ban.
    ================================================================================================ */
-async function sheetChiTietPBH(pool, wb, tienIch, khach) {
+/* v10.43: + `denNgay` (YYYY-MM-DD, tuỳ chọn) — file công nợ "đến ngày" gửi khách qua Zalo chỉ kèm chứng từ tới ngày đó.
+   Không truyền = toàn bộ như trước (mọi nút cũ không đổi). */
+async function sheetChiTietPBH(pool, wb, tienIch, khach, denNgay) {
   const { dauTrang, dongTieuDeCot, ketBang, ngayVN } = tienIch;
   const cCT = await tapCot(pool, 'PhieuBanHangChiTiet');
   const cP = await tapCot(pool, 'PhieuBanHang');
   const rq = pool.request();
   if (khach) rq.input('k', sql.NVarChar, khach);
+  const den = /^\d{4}-\d{2}-\d{2}$/.test(String(denNgay || '')) ? String(denNgay) : '';
+  if (den) rq.input('den', sql.Date, den);
   const rows = (await rq.query(`
     SELECT p.SoPhieu, p.NgayBan, p.TenKhach,
            h.MaHang, h.TenHang, ms.TenMau,
@@ -2076,6 +2132,7 @@ async function sheetChiTietPBH(pool, wb, tienIch, khach) {
     LEFT JOIN MauSac ms ON ms.MauSacID = ${cCT.has('MauSacID') ? 'ct.MauSacID' : 'NULL'}
     WHERE ${cP.has('TrangThai') ? "p.TrangThai <> N'Đã hủy'" : '1 = 1'}
       ${khach ? 'AND LTRIM(RTRIM(p.TenKhach)) = @k' : ''}
+      ${den ? 'AND p.NgayBan <= @den' : ''}
     ORDER BY p.NgayBan DESC, p.PhieuBHID DESC, ct.ID`)).recordset;
   const ws = wb.addWorksheet('CT phiếu bán hàng');
   const cot = [
@@ -2093,7 +2150,7 @@ async function sheetChiTietPBH(pool, wb, tienIch, khach) {
     { header: 'Giá bán', key: 'GiaBan', width: 13 },
     { header: 'Thành tiền', key: 'ThanhTien', width: 15 }
   ];
-  dauTrang(ws, cot.length, 'CHI TIẾT PHIẾU BÁN HÀNG', khach ? 'Khách hàng: ' + khach : null);
+  dauTrang(ws, cot.length, 'CHI TIẾT PHIẾU BÁN HÀNG', khach ? ['Khách hàng: ' + khach, den ? 'Đến ngày: ' + ngayVN(den) : null] : null);
   const dongTD = dongTieuDeCot(ws, cot).number;
   rows.forEach(r => ws.addRow({
     SoPhieu: r.SoPhieu, Ngay: ngayVN(r.NgayBan), TenKhach: r.TenKhach,
@@ -2108,12 +2165,14 @@ async function sheetChiTietPBH(pool, wb, tienIch, khach) {
   ketBang(ws, cot.length, dongTD);
 }
 
-async function sheetPhieuThu(pool, wb, tienIch, khach) {
+async function sheetPhieuThu(pool, wb, tienIch, khach, denNgay) {   // v10.43: + denNgay tuỳ chọn (xem sheetChiTietPBH)
   const { dauTrang, dongTieuDeCot, ketBang, ngayVN } = tienIch;
   const cT = await tapCot(pool, 'PhieuThu');
   const cTK = await tapCot(pool, 'DanhMucTaiKhoan');
   const rq = pool.request();
   if (khach) rq.input('k', sql.NVarChar, khach);
+  const den = /^\d{4}-\d{2}-\d{2}$/.test(String(denNgay || '')) && cT.has('NgayThu') ? String(denNgay) : '';
+  if (den) rq.input('den', sql.Date, den);
   /* Moi cot deu qua cotAT(): thieu cot nao thi o do trong, KHONG lam vo ca file. */
   const rows = (await rq.query(`
     SELECT ${cotAT(cT, 't', 'SoPhieu', 'NVARCHAR(30)')},
@@ -2133,7 +2192,7 @@ async function sheetPhieuThu(pool, wb, tienIch, khach) {
     LEFT JOIN PhieuBanHang p ON p.PhieuBHID = ${cT.has('PhieuBHID') ? 't.PhieuBHID' : 'NULL'}
     ${cT.has('PhieuChiKemID') ? 'LEFT JOIN PhieuChi pc ON pc.PhieuChiID = t.PhieuChiKemID' : ''}
     LEFT JOIN Users u ON u.UserID = ${cT.has('NguoiTaoID') ? 't.NguoiTaoID' : 'NULL'}
-    ${khach ? "WHERE t.LoaiDoiTuong = N'KhachHang' AND LTRIM(RTRIM(ISNULL(t.TenDoiTuong,''))) = @k" : ''}
+    ${khach ? "WHERE t.LoaiDoiTuong = N'KhachHang' AND LTRIM(RTRIM(ISNULL(t.TenDoiTuong,''))) = @k" + (den ? ' AND t.NgayThu <= @den' : '') : (den ? 'WHERE t.NgayThu <= @den' : '')}
     ORDER BY ${cT.has('NgayThu') ? 't.NgayThu DESC,' : ''} t.PhieuThuID DESC`)).recordset;
   const ws = wb.addWorksheet('Phiếu thu');
   const cot = [
@@ -2149,7 +2208,7 @@ async function sheetPhieuThu(pool, wb, tienIch, khach) {
     { header: 'Diễn giải', key: 'DienGiai', width: 34 },
     { header: 'Người lập', key: 'NguoiTao', width: 16 }
   ];
-  dauTrang(ws, cot.length, 'CHI TIẾT PHIẾU THU', khach ? 'Khách hàng: ' + khach : null);
+  dauTrang(ws, cot.length, 'CHI TIẾT PHIẾU THU', khach ? ['Khách hàng: ' + khach, den ? 'Đến ngày: ' + ngayVN(den) : null] : null);
   const dongTD = dongTieuDeCot(ws, cot).number;
   rows.forEach(r => ws.addRow({
     SoPhieu: r.SoPhieu, Ngay: ngayVN(r.NgayThu), TenDoiTuong: r.TenDoiTuong || '',
@@ -2482,6 +2541,75 @@ async function sheetSoKeToan(pool, wb, tienIch, opt) {
     laKH, tenDoiTuong: laKH ? opt.ten : (d.tenNCC || ''),
     rows: d.rows, chiTiet, tuNgay: opt.tuNgay, denNgay: opt.denNgay
   });
+}
+
+/* ================================================================================================
+   v10.43 (Nguyen 1/12: "Từ hộp thoại Zalo có chỗ xuất file công nợ đến ngày. Lựa chọn chi tiết hay tổng
+   hợp rồi gửi file luôn, không phải lưu ra"): FILE EXCEL CÔNG NỢ MỘT KHÁCH → Buffer (không có `res`) để
+   routes/zalocanhan.js gửi thẳng cho khách qua Zalo hoặc trả về tải.
+     kieu 'chitiet' : sổ chi tiết công nợ MẪU SỔ KẾ TOÁN (sheetSoKeToan, ĐÚNG hàm của nút "Xuất sổ" ?kieu=so)
+                      + sheet CT phiếu bán hàng + sheet Phiếu thu — cả ba lọc tới `denNgay`.
+     kieu 'tonghop' : MỘT sheet: tổng tiền hàng / điều chỉnh / đã thanh toán / hàng trả lại / CÒN NỢ đến ngày
+                      + bảng theo THÁNG (phát sinh tăng, thanh toán & giảm, còn nợ cuối tháng).
+   Số liệu đều từ soChiTietKH() — cùng nguồn với màn Công nợ, không có công thức thứ tư.
+   ================================================================================================ */
+async function fileCongNoKhach(pool, opt) {
+  const ten = String((opt && opt.ten) || '').trim();
+  if (!ten) throw new Error('Thiếu tên khách.');
+  const denNgay = /^\d{4}-\d{2}-\d{2}$/.test(String(opt.denNgay || '')) ? String(opt.denNgay) : '';
+  const kieu = opt.kieu === 'tonghop' ? 'tonghop' : 'chitiet';
+  const wb = new ExcelJS.Workbook();
+  const tienIch = taoTienIch();
+  const { dauTrang, dongTieuDeCot, ketBang, ngayVN } = tienIch;
+  const d = await soChiTietKH(pool, ten, '', denNgay);          // rows ≤ denNgay (MỚI → CŨ), duCuoiKy = còn nợ đến ngày
+  const rows = Array.isArray(d.rows) ? d.rows : [];
+  const conNoDenNgay = lam2(denNgay ? d.duCuoiKy : d.conNo);
+  if (kieu === 'tonghop') {
+    const ws = wb.addWorksheet('Tổng hợp công nợ');
+    const cot = [
+      { header: 'Tháng', key: 'Thang', width: 14 },
+      { header: 'Phát sinh tăng (bán hàng, điều chỉnh +)', key: 'Tang', width: 30 },
+      { header: 'Thanh toán & giảm (thu, trả hàng, điều chỉnh −)', key: 'Giam', width: 34 },
+      { header: 'Còn nợ cuối tháng', key: 'CuoiThang', width: 20 }
+    ];
+    dauTrang(ws, cot.length, 'BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG', ['Khách hàng: ' + ten, 'Tính đến ngày: ' + (denNgay ? ngayVN(denNgay) : ngayVN(new Date()))]);
+    const tongLoai = (loai, cotTien) => lam2(rows.filter(r => r.Loai === loai).reduce((s, r) => s + so(r[cotTien]), 0));
+    const ban = tongLoai('Phiếu bán hàng', 'PhatSinh'), dc = tongLoai('Điều chỉnh', 'PhatSinh'), thu = tongLoai('Phiếu thu', 'ThanhToan'), tra = -tongLoai('Phiếu nhập lại', 'PhatSinh');
+    const dongTT = (nhan, tien, dam) => { const r = ws.addRow([nhan, '', '', tien]); ws.mergeCells(r.number, 1, r.number, 3); r.getCell(4).numFmt = '#,##0'; if (dam) r.font = { bold: true }; return r; };
+    const dauTT = ws.rowCount + 1;
+    dongTT('Tổng tiền hàng (phiếu bán hàng)', ban);
+    dongTT('Điều chỉnh công nợ', dc);
+    dongTT('Đã thanh toán (phiếu thu)', thu);
+    dongTT('Hàng trả lại (phiếu nhập lại)', tra);
+    dongTT('CÒN NỢ ĐẾN NGÀY', conNoDenNgay, true);
+    ketBang(ws, 4, dauTT);
+    ws.addRow([]);
+    const r0 = ws.addRow(['Diễn biến theo tháng']); r0.font = { bold: true };
+    const dongTD = dongTieuDeCot(ws, cot).number;
+    /* Lũy kế theo tháng: duyệt CŨ → MỚI (rows đang MỚI → CŨ), lấy LuyKe của chứng từ cuối tháng. */
+    const theoThang = new Map();
+    rows.slice().reverse().forEach(r => {
+      const x = new Date(r.Ngay); if (isNaN(x)) return;
+      const k = `${x.getUTCFullYear()}-${hai(x.getUTCMonth() + 1)}`;
+      if (!theoThang.has(k)) theoThang.set(k, { Thang: `${hai(x.getUTCMonth() + 1)}/${x.getUTCFullYear()}`, Tang: 0, Giam: 0, CuoiThang: 0 });
+      const t = theoThang.get(k);
+      const ps = so(r.PhatSinh);
+      if (ps > 0) t.Tang += ps; else t.Giam += -ps;
+      t.Giam += so(r.ThanhToan);
+      t.CuoiThang = so(r.LuyKe);
+    });
+    const dsThang = [...theoThang.values()];
+    if (dsThang.length) dsThang.forEach(t => ws.addRow({ Thang: t.Thang, Tang: lam2(t.Tang), Giam: lam2(t.Giam), CuoiThang: lam2(t.CuoiThang) }));
+    else ws.addRow(['(chưa có chứng từ nào)']);
+    ketBang(ws, cot.length, dongTD);
+  } else {
+    await sheetSoKeToan(pool, wb, tienIch, { loai: 'kh', ten, nccId: 0, tuNgay: '', denNgay });
+    await sheetChiTietPBH(pool, wb, tienIch, ten, denNgay);
+    await sheetPhieuThu(pool, wb, tienIch, ten, denNgay);
+  }
+  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+  const tenFile = `cong_no_${kieu === 'tonghop' ? 'tong_hop' : 'chi_tiet'}_${khongDau(ten)}${denNgay ? '_den_' + denNgay.replace(/-/g, '') : ''}.xlsx`;
+  return { buffer, tenFile, conNo: conNoDenNgay, soChungTu: rows.length, kieu, denNgay };
 }
 
 function veSoKeToan(wb, tienIch, opt) {
@@ -2998,10 +3126,17 @@ router.get('/export', requireAuth, requirePermission('CONGNO', 'view'), async (r
 });
 
 module.exports = router;
+/* v10.43: màn Zalo bán hàng (routes/zalocanhan.js) hiện "Công nợ hiện tại" của khách đã gắn — dùng ĐÚNG sổ chi tiết
+   này (Bán + ĐC − Đã thu − Hàng trả lại, lọc theo TÊN khách như mọi màn), KHÔNG chép công thức thành bản thứ tư
+   (bài học 19/11: ba bản chép tay lệch 640 triệu — xem reference phai_thu_khach_mot_cong_thuc_ba_man). */
+module.exports.soChiTietKH = soChiTietKH;
+module.exports.fileCongNoKhach = fileCongNoKhach;   // v10.43: file Excel công nợ một khách (Buffer) — gửi qua Zalo / tải về
 /* v7.34: mo cho utils/kiem_so_ke_toan.js kiem chung phan VE bang du lieu gia (khong can CSDL).
    Chi de kiem thu - khong route nao dung den. */
 module.exports.__kiemThu = {
   veSoKeToan, xeTien, MA_CHUNG_TU, taoTienIch, dongHangTheoChungTu,
+  /* v10.13: hai hàm phân loại quỹ — bộ kiểm chạy THẬT, không so chuỗi trong mã nguồn. */
+  laChuyenThang, laQuyTienMat, HT_CHUYEN_THANG,
   /* tapCot() cache tap cot theo TEN BANG cho ca doi song tien trinh - dung that thi chi co MOT CSDL
      nen dung. Bo kiem chung lai gia lap nhieu "CSDL" khac nhau trong cung tien trinh, nen phai xoa
      cache giua cac canh, khong thi canh sau doc cot cua canh truoc. */

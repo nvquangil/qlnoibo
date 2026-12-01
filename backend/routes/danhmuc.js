@@ -227,7 +227,10 @@ router.put('/khachhang/:id', requireAuth, requirePermission('DANHMUC', 'edit'), 
 });
 
 // --- Khach hang ---
-router.use('/khachhang', buildCrudRouter({
+/* v10.39: tách cấu hình ra hằng + export để màn ZALO BÁN HÀNG (routes/zalocanhan.js) dựng ĐÚNG bộ CRUD
+   này dưới quyền KHOHANG (sale gắn/tạo khách ngay trong cuộc chat mà không cần quyền DANHMUC). Một cấu
+   hình, một bộ cột, một kiểm trùng — không có "form tạo khách thứ hai" (bài học v9.92). */
+const KHACH_HANG_CRUD = {
   table: 'KhachHang', idCol: 'KhachHangID', moduleCode: 'DANHMUC',
   columns: [
     { name: 'TenKhachHang', sqlType: sql.NVarChar, required: true },
@@ -249,7 +252,8 @@ router.use('/khachhang', buildCrudRouter({
        Dashboard kinh doanh gom theo nhóm này. NULL = chưa gán nhóm. */
     { name: 'NhomKhachHangID', sqlType: sql.Int, tuyChon: true }
   ]
-}));
+};
+router.use('/khachhang', buildCrudRouter(KHACH_HANG_CRUD));
 
 /* ================================================================================================
    v9.77 — NHÓM KHÁCH HÀNG (migration_v903). Danh mục đơn giản + một route GÁN HÀNG LOẠT.
@@ -648,3 +652,4 @@ router.delete('/hanghoa/:id', requireAuth, requirePermission('DANHMUC', 'delete'
 });
 
 module.exports = router;
+module.exports.KHACH_HANG_CRUD = KHACH_HANG_CRUD;   // v10.39: routes/zalocanhan.js dùng lại

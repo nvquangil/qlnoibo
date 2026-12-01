@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hệ thống Quản lý Nội bộ MOYN</title>
-<link rel="stylesheet" href="/css/style.css?v=10.05">
+<link rel="stylesheet" href="/css/style.css?v=10.14">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#1f2430">
 <link rel="icon" href="/icons/icon-192.png">
@@ -53,29 +53,38 @@
   <!-- v5.56: THÊM ?v=<phiên bản> để trình duyệt KHÔNG dùng lại file JS cũ trong cache.
        MỖI LẦN CẬP NHẬT CODE: đổi số v ở TẤT CẢ các dòng dưới (vd 5.56 -> 5.57) rồi Ctrl+F5.
        Trước đây không có tham số này nên nhiều lần "đã sửa mà vẫn lỗi như cũ" thực chất là chạy file cũ. -->
-  <script src="/js/common.js?v=9.73"></script>
+  <script src="/js/common.js?v=10.30"></script>
   <script src="/js/module.danhmuc.js?v=9.92"></script>
   <script src="/js/module.users.js?v=9.71"></script>
   <script src="/js/module.saoluu.js?v=9.44"></script>
-  <script src="/js/module.qlsx.js?v=9.88"></script>
-  <script src="/js/module.tailieukythuat.js?v=8.99"></script>
+  <script src="/js/module.qlsx.js?v=10.44"></script>
+  <script src="/js/module.tailieukythuat.js?v=10.44"></script>
   <script src="/js/module.bangkebtp.js?v=9.14"></script>
-  <script src="/js/module.khovai.js?v=9.66"></script>
-  <script src="/js/module.khohang.js?v=10.05"></script>
-  <script src="/js/module.nhaplai.js?v=9.22"></script>
+  <script src="/js/module.khovai.js?v=10.06"></script>
+  <script src="/js/module.khohang.js?v=10.44"></script>
+  <script src="/js/module.zalo.js?v=10.45"></script>
+  <script src="/js/module.nhaplai.js?v=10.44"></script>
   <script src="/js/module.kygui.js?v=9.75"></script>
-  <script src="/js/module.nhapkho.js?v=9.89"></script>
+  <script src="/js/module.nhapkho.js?v=10.44"></script>
   <script src="/js/module.phukien.js?v=9.05"></script>
-  <script src="/js/module.congno.js?v=9.65"></script>
+  <script src="/js/module.congno.js?v=10.13"></script>
   <script src="/js/module.hoadon.js?v=9.65"></script>
   <script src="/js/module.baocao.js?v=9.86"></script>
   <script src="/js/module.dms.js?v=9.05"></script>
-  <script src="/js/module.dashboard.js?v=9.87"></script>
-  <script src="/js/module.hrm.js?v=9.80"></script>
-  <script src="/js/module.payroll.js?v=10.02"></script>
-  <script src="/js/module.mypay.js?v=10.00"></script>
+  <script src="/js/module.dashboard.js?v=10.13"></script>
+  <script src="/js/module.hrm.js?v=10.42"></script>
+  <script src="/js/module.payroll.js?v=10.42"></script>
+  <script src="/js/module.mypay.js?v=10.42"></script>
   <script src="/js/kysoclient.js?v=9.62"></script>
   <script src="/js/module.hopdong.js?v=9.62"></script>
+  <!-- 🔴 v10.27 — chat.js PHẢI nằm TRƯỚC app.js. ĐỪNG chuyển xuống dưới.
+       app.js tính "dấu vân phiên bản" (tập các ?v=) bằng document.querySelectorAll NGAY LÚC NÓ CHẠY.
+       Script đồng bộ chặn parser, nên mọi thẻ <script> đứng SAU app.js lúc đó CHƯA vào DOM ⇒ dấu vân
+       của trang đang chạy THIẾU file đó, trong khi index.html tải về để so sánh thì CÓ ĐỦ ⇒ hai bên
+       không bao giờ khớp ⇒ phần mềm báo "có bản cập nhật mới" và tải lại VÔ TẬN.
+       (v10.25–10.26 đặt nhầm xuống dưới và đã gây đúng lỗi đó trên máy thật.)
+       Vẫn phải nằm SAU common.js vì dùng apiGet/toast/escapeHtml/openModal. -->
+  <script src="/js/chat.js?v=10.36"></script>
   <script src="/js/app.js?v=9.71"></script>
 </body>
 </html>

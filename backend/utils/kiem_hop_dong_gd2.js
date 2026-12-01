@@ -284,8 +284,14 @@ global.fetch = async (url, opts) => {
   kiem('publicKy.js: du 3 route ky tu xa khach, GET /:token/pdf van TRUOC GET /:token/ky-tu-xa/:phienKy (khong va cham vi path khac)', canPK.every(x => dsPK.includes(x)), canPK.filter(x => !dsPK.includes(x)));
   const layHandler = (router, method, p) => { const l = router.stack.find(x => x.route && x.route.path === p && x.route.methods[method]); return l && l.route.stack[l.route.stack.length - 1].handle; };
   const goi = async (h, req) => { const res = { code: 200, body: null, status(c) { res.code = c; return res; }, json(o) { res.body = o; return res; }, setHeader() {}, end() {} }; await h(Object.assign({ body: {}, query: {}, params: {}, headers: {}, session: { user: { userId: 7 } }, ip: '9.9.9.9' }, req), res, () => {}); return res; };
-  let r = await goi(layHandler(rHD, 'put', '/:id/hoa-don'), { params: { id: 1 }, body: { soHoaDon: '0000123' } });
-  kiem('PUT /:id/hoa-don: CSDL gia nem (getPool) -> loi 500/400 co message, KHONG treo', (r.code === 500 || r.code === 400) && r.body && r.body.success === false);
+  /* SỬA 24/11: dòng "[hopdong] Error: CSDL gia: khong co bang" in ra ở đây là do CHÍNH phép dưới cố ý ném pool giả để
+     chứng minh route bắt lỗi và trả JSON — KHÔNG phải phép đỏ, nhưng kiem_tat_ca.js lọc chữ "Error" nên in ra gây hiểu
+     nhầm. Tắt console.error trong đúng lời gọi này (kết quả vẫn kiểm bằng r.code / r.body). */
+  const errGoc = console.error; console.error = () => {};
+  let r;
+  try { r = await goi(layHandler(rHD, 'put', '/:id/hoa-don'), { params: { id: 1 }, body: { soHoaDon: '0000123' } }); }
+  finally { console.error = errGoc; }
+  kiem('PUT /:id/hoa-don: CSDL gia nem (getPool) -> loi 500/400 co message, KHONG treo', r && (r.code === 500 || r.code === 400) && r.body && r.body.success === false);
   r = await goi(layHandler(rHD, 'post', '/:id/ky-tu-xa/bat-dau'), { params: { id: 1 }, body: { userId: 'x' }, session: { user: { userId: 7 } } });
   kiem('hopdong POST /:id/ky-tu-xa/bat-dau KHONG co nang luc kyso -> 403', r.code === 403 && /kyso/.test(r.body.message));
   r = await goi(layHandler(rPK, 'post', '/:token/ky-tu-xa/bat-dau'), { params: { token: 'abc' }, body: { userId: 'x', dongY: true }, ip: '5.5.5.5' });

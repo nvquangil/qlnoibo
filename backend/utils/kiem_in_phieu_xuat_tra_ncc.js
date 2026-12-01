@@ -343,8 +343,12 @@ const { chuanDonGiaTra } = require('./tienVaiNhap');
   kiem(!/isNaN\(Number\((roll|line)\.donGiaTra\)\)/.test(s),
     `${ten}: KHONG con ban chep phep kiem cu (ban cu khong bat duoc so 0)`);
 });
-kiem(/chua chay migration_v879/i.test(sDichVu),
-  'go gia ma CSDL chua co cot thi BAO LOI (khong de gia go roi mat sach)');
+/* SỬA 24/11: câu báo cho người dùng viết CÓ DẤU ("Chưa chạy migration_v879 …") — regex không dấu
+   "chua chay" không bao giờ khớp dù hành vi đúng (cờ i không đổi ư/ạ). Nay kiểm đúng HÀNH VI:
+   trả NCC + CSDL chưa có cột + có dòng gõ giá ⇒ throw, và câu ném ra nêu đúng tên migration.
+   (Mẫu là MÃ cụ thể, không phải chuỗi "KHÔNG chứa", nên không cần lọc comment.) */
+kiem(/if \(traNCC && !coDgTra && \(rolls \|\| \[\]\)\.some\(r => r && chuanDonGiaTra\(r\.donGiaTra\) != null\)\) \{\s*throw new Error\('[^']*migration_v879/.test(sDichVu),
+  'go gia ma CSDL chua co cot thi BAO LOI neu ten migration_v879 (khong de gia go roi mat sach)');
 
 console.log('\n=== 8d. Form: doi bo cot theo che do, KHONG lam mat kieuVai ===');
 const sFeKV = doc('../frontend/js/module.khovai.js');

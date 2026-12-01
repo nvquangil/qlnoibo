@@ -25,14 +25,19 @@ const sMigV682 = doc('../database/migration_v682.sql');
 
 /* ================================ 1. EXCEL CONG NO GIA CONG ================================ */
 console.log('\n=== 1. Xuat Excel cong no gia cong / in theu ===');
-kiem(/\['ncc', 'gc', 'phieuthu', 'phieuchi'\]\.indexOf\(req\.query\.loai\)/.test(sCongNo),
-  "'gc' nam trong danh sach nhan dien loai (khong bi coi la 'kh')");
+/* SỬA 24/11: v8.72 thêm 'soquy' vào danh sách loại xuất ⇒ mảng nguyên văn cũ không khớp nữa. Chỉ cần 'gc' CÓ MẶT trong
+   mảng đưa vào indexOf(req.query.loai), không ghim toàn bộ danh sách. */
+const mangLoai = (sCongNo.match(/\[([^\]\n]*)\]\.indexOf\(req\.query\.loai\)/) || ['', ''])[1];
+kiem(/'gc'/.test(mangLoai) && /'ncc'/.test(mangLoai) && /'phieuthu'/.test(mangLoai) && /'phieuchi'/.test(mangLoai),
+  "'gc' nam trong danh sach nhan dien loai (khong bi coi la 'kh')", mangLoai);
 const routeExp = sCongNo.slice(sCongNo.indexOf("router.get('/export'"));
 kiem(/if \(loai === 'gc' && nhaMot\)/.test(routeExp), 'co nhanh xuat so chi tiet 1 nha');
 kiem(/if \(loai === 'gc'\) \{/.test(routeExp), 'co nhanh xuat bang tong hop');
-kiem(/await soChiTietNhaGiaCong\(pool, nhaMot\)/.test(routeExp),
+/* SỬA 24/11: v8.72 soChiTietNhaGiaCong(pool, id, opt) nhận thêm kỳ { tuNgay, denNgay }; v9.65 congNoNhaGiaCong(pool, denNgay)
+   nhận mốc "tính đến ngày". Regex cũ ghim chữ ký 1–2 tham số ⇒ đỏ oan. Chỉ bắt TÊN hàm + tham số đầu, cho phép thêm tham số. */
+kiem(/await soChiTietNhaGiaCong\(pool, nhaMot[,)]/.test(routeExp),
   'so chi tiet dung CHUNG ham voi man hinh xem (so lieu khong the lech)');
-kiem(/await congNoNhaGiaCong\(pool\)/.test(routeExp), 'bang tong hop dung CHUNG ham voi man hinh');
+kiem(/await congNoNhaGiaCong\(pool[,)]/.test(routeExp), 'bang tong hop dung CHUNG ham voi man hinh');
 /* Moc dong tieu de PHAI la bien cua CHINH nhanh nay — dung bay v7.34 (dongTD chi ton tai trong nhanh
    'kh' -> nhanh ncc ReferenceError, moi lan bam Xuat Excel deu loi ma node --check khong bat duoc). */
 kiem(/const dongTDgc = dongTieuDeCot\(ws, cot\)\.number/.test(routeExp)
@@ -59,18 +64,27 @@ kiem(/id="btnXuatCTGC"/.test(sFeCongNo) && /loai=gc&nhaGiaCongId=/.test(sFeCongN
 
 /* ================================ 2. CATALOGUE RO DU LIEU ================================ */
 console.log('\n=== 2. Tat cong khai DANH MUC -> catalogue KHONG con hien ma hang cua danh muc do ===');
-kiem(/function dieuKienCongKhaiDM\(biDanh\)/.test(sPublic), 'co ham dung dieu kien cong khai DANH MUC');
+/* SỬA 24/11: v9.31 dời thân hai hàm điều kiện công khai sang utils/dieuKienCongKhai.js (MỘT bản cho catalogue, bot Zalo,
+   bộ băm ảnh); public.js chỉ còn require. Ba phép dưới đọc THÂN HÀM ở util đó, còn public.js phải require đúng util và
+   KHÔNG tự định nghĩa lại. */
+const sDKCK = fs.existsSync(path.join(G, 'utils/dieuKienCongKhai.js')) ? doc('utils/dieuKienCongKhai.js') : '';
+kiem(/function dieuKienCongKhaiDM\s*\(biDanh\)/.test(sDKCK)
+  && /const \{ dieuKienCongKhaiMH, dieuKienCongKhaiDM \} = require\('\.\.\/utils\/dieuKienCongKhai'\);/.test(bo(sPublic))
+  && !/function dieuKienCongKhai(MH|DM)\s*\(/.test(bo(sPublic)),
+  'co ham dung dieu kien cong khai DANH MUC (o utils/dieuKienCongKhai.js — v9.31; public.js chi require, khong viet lai)');
 const routeCat = sPublic.slice(sPublic.indexOf("router.get('/catalogue'"),
   sPublic.indexOf("router.get('/danhmuc'"));
 kiem(/LEFT JOIN TheKhoDanhMuc dm ON dm\.TheKhoDanhMucID = v\.TheKhoDanhMucID/.test(routeCat),
   'catalogue CHUNG da join danh muc the kho');
 kiem(/\$\{dieuKienCongKhaiDM\('dm'\)\}/.test(routeCat), 'va da loc theo cong khai cua danh muc');
-kiem(/ISNULL\(\$\{biDanh\}\.CongKhai, 1\) = 1/.test(sPublic),
-  'ma CHUA gan danh muc (NULL) van hien — khong lam bien mat hang chua phan loai');
+kiem(/ISNULL\(\$\{biDanh\}\.CongKhai, 1\) = 1/.test(sDKCK),
+  'ma CHUA gan danh muc (NULL) van hien — khong lam bien mat hang chua phan loai (than ham o util v9.31)');
 /* Nua con lai cua cung quy tac: duong DAT HANG phai dung CUNG dieu kien, keo khach thay ma hang ma
-   dat khong duoc (hoac nguoc lai, dat duoc ma khong duoc thay). */
-const soDungDM = (bo(sPublic).match(/dieuKienCongKhaiDM\(/g) || []).length - 1;   // tru dong dinh nghia
-kiem(soDungDM === 2, 'dieu kien dung o CA catalogue VA duong dat hang', String(soDungDM));
+   dat khong duoc (hoac nguoc lai, dat duoc ma khong duoc thay).
+   SỬA 24/11: dòng định nghĩa không còn ở public.js (v9.31) nên KHÔNG trừ 1 nữa; đếm chỗ GỌI thật. */
+const soDungDM = (bo(sPublic).match(/dieuKienCongKhaiDM\(/g) || []).length;
+kiem(soDungDM >= 2 && /\$\{dieuKienCongKhaiDM\('d'\)\}/.test(bo(sPublic)),
+  'dieu kien dung o CA catalogue VA duong dat hang', String(soDungDM));
 kiem(!/JOIN TheKhoDanhMuc d ON d\.TheKhoDanhMucID = h\.TheKhoDanhMucID\s*\n\s*WHERE h\.MaHang = @mh AND ms\.TenMau = @mau AND d\.CongKhai = 1/.test(sPublic),
   'duong dat hang KHONG con INNER JOIN + d.CongKhai = 1 (ma chua gan danh muc dat duoc)');
 

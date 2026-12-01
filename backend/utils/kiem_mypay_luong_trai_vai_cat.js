@@ -208,9 +208,12 @@ const goi = async (h, req) => {
   console.log('\n=== 6. module.mypay.js + index.html ===');
   const my = boComment(fMy), fe = boComment(fFE);
   kiem('mypay goi /api/payroll/luongtraivaicat/cuatoi trong try/catch RIENG (loi khong lam mat luong cong nhat / khoan may)', /try \{ cat = \(await apiGet\(`\/api\/payroll\/luongtraivaicat\/cuatoi\?nam=\$\{selNam\}&thang=\$\{selThang\}`\)\)\.data; \}\s*catch \(e\) \{ cat = \{ loi: e\.message \}; \}/.test(my));
+  /* SỬA 24/11: v9.67 thêm mục "Sản lượng theo lệnh của tôi" (${phanSanLuongCuaToi(sl)}) NGAY SAU mục lương
+     cắt trong cùng template, nên ${phanLuongCat(cat)} không còn đứng cuối chuỗi. Phép cũ ghim "cuối template"
+     (backtick + ;) là ghim vị trí, không phải hành vi — nay chỉ đòi mục lương cắt CÓ ĐƯỢC VẼ trong thân draw. */
   kiem('phanLuongCat: khong thuoc bo phan Cat / chua gan -> "" (khong ve muc trong); loi -> noi ly do; dung ModulePayroll.buildLuongCatNVBody', /function phanLuongCat\(cat\) \{/.test(my)
     && /if \(!cat \|\| cat\.linked === false \|\| cat\.boPhanCat === false\) return '';/.test(my) && /Không tải được lương trải vải cắt: \$\{escapeHtml\(cat\.loi\)\}/.test(my)
-    && /PR\.buildLuongCatNVBody\(cat\.nhanVien, cat\)/.test(my) && /\$\{phanLuongCat\(cat\)\}`;/.test(my));
+    && /PR\.buildLuongCatNVBody\(cat\.nhanVien, cat\)/.test(my) && /\$\{phanLuongCat\(cat\)\}/.test(my));
   kiem('muc Luong khoan may chi ve khi hienMay = boPhanMay (may chu cu: undefined -> van hien) HOAC co dong that', /const hienMay = may\.boPhanMay === undefined \|\| !!may\.boPhanMay \|\| \(may\.rows \|\| \[\]\)\.length > 0;/.test(my)
     && /\$\{hienMay \? `<h3 style="margin-top:18px;">Lương khoán may — Tháng/.test(my) && /Không có lương khoán may tháng này\.<\/div>`\}` : ''\}/.test(my));
   kiem('module.payroll.js xuat buildLuongCatNVBody; hai tieu de phieu dung kyCua(d)', /return \{ render, getTabs, buildLuongCatNVBody \};/.test(fe) && (fe.match(/Tháng \$\{kyCua\(d\)\}<\/h2>/g) || []).length === 2);

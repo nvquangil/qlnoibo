@@ -319,8 +319,14 @@ async function kiemOpenQrScanner() {
 function kiemChuoi() {
   console.log('\n=== 4. FORM PHIEU BAN HANG (module.khohang.js, da bo comment) ===');
   const code = boComment(fKho);
-  const iForm = code.indexOf('async function openPhieuBanHangForm(perm, donChon, phieuSua)');
-  kiem('tim thay openPhieuBanHangForm', iForm > -1);
+  /* 🔴 SỬA 24/11 — MỘT GỐC, 26 DÒNG ĐỎ. Trước đây ghim nguyên DANH SÁCH THAM SỐ
+     `(perm, donChon, phieuSua)`. v9.91 thêm tham số thứ tư `khung` (khung nhiều tab hoá đơn) ⇒
+     indexOf trả -1 ⇒ `form` rỗng ⇒ CẢ 26 phép kiểm phía dưới báo sai, trong khi sản phẩm không hỏng
+     gì. Ghim CHỮ KÝ HÀM là bẫy y hệt ghim ?v= và ghim số cột: thêm một tham số hợp lệ là đỏ oan.
+     Nay chỉ tìm TÊN HÀM. */
+  const mForm = /async function openPhieuBanHangForm\s*\(/.exec(code);
+  const iForm = mForm ? mForm.index : -1;
+  kiem('tim thay openPhieuBanHangForm (khong ghim danh sach tham so)', iForm > -1);
   const form = iForm > -1 ? code.slice(iForm) : '';
   kiem('nut "Quét mã vạch" nam trong hang nut "+ Thêm dòng hàng" (ve lai moi lan veDong)', /id="bhThem">\+ Thêm dòng hàng<\/button>\s*(\$\{''\}\s*)?<button type="button" class="btn small secondary" id="bhQuet"/.test(form));
   kiem('bam nut -> quetMaVachThemHang(), loi hien toast (khong "bam ma khong co gi xay ra")', /#bhQuet'\)\.addEventListener\('click', \(\) => \{ quetMaVachThemHang\(\)\.catch\(err => toast\(err\.message, 'error'\)\); \}\)/.test(form));

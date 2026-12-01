@@ -111,13 +111,67 @@ async function maRapOf(pool, donHangId) {
   return maRapCuaDon(pool, sql, donHangId);
 }
 
+/* v10.44b: dò cột TenHoaDonSP AN TOÀN — thiếu file / file bản cũ / lỗi CSDL đều trả false, KHÔNG ném. */
+async function coCotTenHoaDonSPAnToan(pool) {
+  try {
+    const am = require('../utils/anhMauLenh');
+    if (typeof am.coCotTenHoaDonSP !== 'function') return false;
+    return await am.coCotTenHoaDonSP(pool);
+  } catch (e) { return false; }
+}
+
+/* ================================================================================================
+   v10.44/v10.44b — MÃ HÀNG + TÊN HÀNG (NỘI BỘ) + TÊN VIẾT HÓA ĐƠN của sản phẩm, khai ở màn ĐƠN GIÁ,
+   GHI NGƯỢC vào lệnh: DonHangSanXuat.MaSanPham / TenSanPhamTem / TenHoaDonSP. Thẻ kho tạo từ lệnh
+   (phiếu nhập kho, form Thẻ kho) lấy đúng ba trường này.
+
+   v10.44c (Nguyen 1/12: *"viết thêm sang đơn giá gia công vì lệnh sản xuất đi cả 2 bên"*): lệnh có thể
+   đi đường MAY NỘI BỘ (Đơn giá công đoạn may) hoặc GIAO GIA CÔNG NGOÀI (Đơn giá giao gia công) — hai
+   màn, MỘT luật. Nên tách hàm dùng chung thay vì chép khối lệnh sang màn thứ hai (một nghiệp vụ = một luồng):
+   sửa luật sau này chỉ sửa ở đây, hai màn không bao giờ lệch nhau.
+
+   Quy ước: CHỈ ghi trường mà client GỬI LÊN (`!== undefined`) — bản JS cũ trong cache không gửi thì không
+   đụng tới dữ liệu đang có; gửi rỗng = XOÁ (NULL). Mã trùng lệnh khác KHÔNG chặn (sản xuất lại cùng mã là
+   chuyện thật, tồn cộng vào cùng thẻ kho là đúng) — chỉ trả `canhBao` để màn hình nhắc.
+   Trả: { canhBao, loi } — `loi` khác null thì nơi gọi trả 400 và KHÔNG lưu gì cả.
+   ================================================================================================ */
+async function ghiMaTenSPVaoLenh(pool, donHangID, body) {
+  const b = body || {};
+  const coGui = b.maSanPham !== undefined || b.tenSanPhamTem !== undefined || b.tenHoaDon !== undefined;
+  if (!coGui) return { canhBao: null, loi: null };
+  const maSP = b.maSanPham !== undefined ? String(b.maSanPham || '').trim().toUpperCase().slice(0, 50) : undefined;
+  const tenTem = b.tenSanPhamTem !== undefined ? String(b.tenSanPhamTem || '').trim().slice(0, 255) : undefined;
+  /* Ô thứ ba "Tên viết hóa đơn" chỉ ghi được khi đã chạy migration_v918 (cột TenHoaDonSP). */
+  const coHDSP = await coCotTenHoaDonSPAnToan(pool);
+  const tenHD = (b.tenHoaDon !== undefined && coHDSP) ? String(b.tenHoaDon || '').trim().slice(0, 255) : undefined;
+  if (b.tenHoaDon !== undefined && !coHDSP && String(b.tenHoaDon || '').trim()) {
+    return { canhBao: null, loi: 'Chưa chạy database\\migration_v918.sql (cột DonHangSanXuat.TenHoaDonSP) — chưa lưu được ô "Tên viết hóa đơn". Bỏ trống ô đó thì lưu bình thường.' };
+  }
+  let canhBao = null;
+  if (maSP) {
+    const trung = (await pool.request().input('m', sql.NVarChar, maSP).input('id', sql.Int, donHangID)
+      .query('SELECT TOP 3 MaDH FROM DonHangSanXuat WHERE MaSanPham = @m AND DonHangID <> @id ORDER BY DonHangID DESC')).recordset;
+    if (trung.length) canhBao = `Mã sản phẩm "${maSP}" cũng là mã của lệnh ${trung.map(x => x.MaDH).join(', ')} — nhập kho sẽ cộng tồn vào cùng một thẻ kho (đúng nếu là sản xuất lại cùng mã).`;
+  }
+  await pool.request().input('id', sql.Int, donHangID).input('m', sql.NVarChar, maSP == null ? null : (maSP || null))
+    .input('t', sql.NVarChar(255), tenTem == null ? null : (tenTem || null)).input('hd', sql.NVarChar(255), tenHD == null ? null : (tenHD || null))
+    .query(`UPDATE DonHangSanXuat SET ${maSP !== undefined ? 'MaSanPham = @m, ' : ''}${tenTem !== undefined ? 'TenSanPhamTem = @t, ' : ''}${tenHD !== undefined ? 'TenHoaDonSP = @hd, ' : ''}UpdatedAt = SYSDATETIME() WHERE DonHangID = @id`);
+  return { canhBao, loi: null };
+}
 async function getOrderBasic(pool, maDH) {
   /* v7.65.3: + AnhSanPham — ANH CUA CHINH LENH SX, do nguoi dung tai len luc Ra lenh SX.
      Day moi la "anh dai dien hang" that su cua don; ban truoc toi di do TheKhoHangHoa theo ma hang
      nen hau het don khong ra anh nao (ma tren lenh SX chua chac co the kho, va co the kho chua chac
      da co anh). */
+  /* v10.44: + TenSanPhamTem · v10.44b: + TenHoaDonSP (ba ô ở Đơn giá công đoạn may, đồng bộ với Danh mục › Hàng hóa).
+     TenHoaDonSP do migration_v918 thêm — chưa chạy thì trả NULL, màn vẫn chạy (ô tên VAT báo cần chạy migration).
+     ⚠️ Bọc try/catch CÓ kiểm typeof: chưa copy utils/anhMauLenh.js (hoặc copy bản cũ) thì `coCotTenHoaDonSP` là undefined và
+     gọi nó NÉM ĐỒNG BỘ — `.catch()` không đỡ được, lỗi rơi ra mọi route in/xem của Tài liệu KT ⇒ TREO cả module (rà chéo 1/12). */
+  const coHDSP = await coCotTenHoaDonSPAnToan(pool);
   const result = await pool.request().input('MaDH', sql.NVarChar, maDH).query(`
-    SELECT DonHangID, MaDH, MaSanPham, TenSanPham, AnhSanPham FROM DonHangSanXuat WHERE MaDH = @MaDH`);
+    SELECT DonHangID, MaDH, MaSanPham, TenSanPham, TenSanPhamTem, AnhSanPham,
+           ${coHDSP ? 'TenHoaDonSP' : 'CAST(NULL AS NVARCHAR(255)) AS TenHoaDonSP'}, ${coHDSP ? 'CAST(1 AS BIT)' : 'CAST(0 AS BIT)'} AS CoTenHoaDonSP
+      FROM DonHangSanXuat WHERE MaDH = @MaDH`);
   const o = result.recordset[0] || null;
   if (o) o.MaRap = await maRapOf(pool, o.DonHangID);   // v5.53
   return o;
@@ -304,6 +358,10 @@ router.post('/dongiamay/:maDH', requireAuth, requirePermission('QLSX', 'edit'), 
     const ten = req.body.ten != null ? String(req.body.ten).trim() : '';
     const oldTen = req.body.oldTen != null ? String(req.body.oldTen) : ten;   // hỗ trợ đổi tên bản
 
+    const kqSP = await ghiMaTenSPVaoLenh(pool, o.DonHangID, req.body);   // v10.44/v10.44b/v10.44c — xem hàm dùng chung ở đầu file
+    if (kqSP.loi) return res.status(400).json({ success: false, message: kqSP.loi });
+    const canhBao = kqSP.canhBao;
+
     /* ============================================================================================
        v8.55 — BỎ KIỂU "XOÁ SẠCH RỒI CHÈN LẠI". SỬA LỖI Nguyen báo 2026-09-30:
          "The DELETE statement conflicted with the REFERENCE constraint FK__PhanCongM__DonGi__...
@@ -375,7 +433,7 @@ router.post('/dongiamay/:maDH', requireAuth, requirePermission('QLSX', 'edit'), 
           .query('INSERT INTO DonHangDonGiaCongDoanMay (DonHangID, TenCongDoan, GiayGio, HeSoCongDoan, HeSoCongNhan, ThuTu, TenPhieu) VALUES (@DonHangID,@TenCongDoan,@GiayGio,@HeSoCongDoan,@HeSoCongNhan,@ThuTu,@TenPhieu)');
       }
     }
-    res.json({ success: true });
+    res.json({ success: true, canhBao });   // v10.44: canhBao (mã SP trùng lệnh khác) — màn hình hiện thêm, không chặn
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu đơn giá công đoạn may: ' + err.message }); }
 });
 router.delete('/dongiamay/:maDH', requireAuth, requirePermission('QLSX', 'delete'), async (req, res) => {
@@ -447,6 +505,11 @@ router.post('/dongiagiacong/:maDH', requireAuth, requirePermission('QLSX', 'edit
     });
     const ten = req.body.ten != null ? String(req.body.ten).trim() : '';
     const oldTen = req.body.oldTen != null ? String(req.body.oldTen) : ten;
+    /* v10.44c (Nguyen 1/12: "lệnh sản xuất đi cả 2 bên"): màn này cũng khai Mã hàng / Tên hàng / Tên viết hóa đơn
+       của sản phẩm — CÙNG MỘT HÀM với Đơn giá công đoạn may, ghi ngược vào lệnh. Ghi TRƯỚC khi đụng bảng đơn giá:
+       lỗi ở đây thì trả 400 và chưa xoá/chèn dòng nào. */
+    const kqSP = await ghiMaTenSPVaoLenh(pool, o.DonHangID, req.body);
+    if (kqSP.loi) return res.status(400).json({ success: false, message: kqSP.loi });
     const tx = new sql.Transaction(pool);
     await tx.begin();
     try {
@@ -464,7 +527,7 @@ router.post('/dongiagiacong/:maDH', requireAuth, requirePermission('QLSX', 'edit
       }
       await tx.commit();
     } catch (e) { await tx.rollback(); throw e; }
-    res.json({ success: true });
+    res.json({ success: true, canhBao: kqSP.canhBao });   // v10.44c: mã SP trùng lệnh khác — nhắc, không chặn
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi lưu đơn giá giao gia công: ' + err.message }); }
 });
 router.delete('/dongiagiacong/:maDH', requireAuth, requirePermission('QLSX', 'delete'), async (req, res) => {

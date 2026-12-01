@@ -240,9 +240,11 @@ Module._load = function (ten, parent) {
   kiem('server.js: cong cong khai mo /ky.html, /js/ky.js, /js/kysoclient.js, /tools/MoynKySo/, /api/public/ky/ — KHONG mo /api/hopdong', /duong === '\/ky\.html'/.test(sv) && /duong === '\/js\/ky\.js'/.test(sv) && /duong === '\/js\/kysoclient\.js'/.test(sv) && /startsWith\('\/tools\/MoynKySo\/'\)/.test(sv) && /startsWith\('\/api\/public\/ky\/'\)/.test(sv) && !/startsWith\('\/api\/hopdong/.test(sv));
   const ap = boComment(doc('frontend', 'js', 'app.js'));
   kiem('app.js: phan he HOPDONG -> window.ModuleHopDong', /code: 'HOPDONG', label: 'Hợp đồng mua bán', icon: '📝', mod: window\.ModuleHopDong/.test(ap));
-  const html = doc('frontend', 'index.html');
-  const vCua = (f) => { const m = new RegExp(f.replace(/[.]/g, '\\.') + '\\?v=([\\d.]+)').exec(html); return m ? parseFloat(m[1]) : 0; };   // so >=, KHONG ghim (v9.62 bump module.hopdong.js)
-  kiem('index.html: nap kysoclient.js + module.hopdong.js (?v>=9.61) TRUOC app.js', vCua('/js/kysoclient.js') >= 9.61 && vCua('/js/module.hopdong.js') >= 9.61 && html.indexOf('/js/module.hopdong.js') < html.indexOf('/js/app.js'), { kysoclient: vCua('/js/kysoclient.js'), hopdong: vCua('/js/module.hopdong.js') });
+  /* SỬA 24/11: `html` đã khai ở mục thayBien phía trên cùng khối ⇒ khai lại là SyntaxError, CẢ BỘ không
+     chạy — và kéo theo kiem_hop_dong_gd2.js đỏ (nó biên dịch file này). Đặt tên khác. */
+  const htmlIndex = doc('frontend', 'index.html');
+  const vCua = (f) => { const m = new RegExp(f.replace(/[.]/g, '\\.') + '\\?v=([\\d.]+)').exec(htmlIndex); return m ? parseFloat(m[1]) : 0; };   // so >=, KHONG ghim (v9.62 bump module.hopdong.js)
+  kiem('index.html: nap kysoclient.js + module.hopdong.js (?v>=9.61) TRUOC app.js', vCua('/js/kysoclient.js') >= 9.61 && vCua('/js/module.hopdong.js') >= 9.61 && htmlIndex.indexOf('/js/module.hopdong.js') < htmlIndex.indexOf('/js/app.js'), { kysoclient: vCua('/js/kysoclient.js'), hopdong: vCua('/js/module.hopdong.js') });
   const kyHtml = doc('frontend', 'ky.html');
   kiem('ky.html: viewport mobile, noindex, nap kysoclient.js + ky.js', /name="viewport"/.test(kyHtml) && /noindex/.test(kyHtml) && /\/js\/kysoclient\.js/.test(kyHtml) && /\/js\/ky\.js/.test(kyHtml));
   const kyJs = boComment(doc('frontend', 'js', 'ky.js'));

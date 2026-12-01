@@ -26,7 +26,8 @@ window.ModuleMyPay = (function () {
     return [
       { key: 'luongcuatoi', label: 'Bảng lương của tôi' },
       { key: 'chamcongcuatoi', label: 'Chấm công của tôi' },
-      { key: 'congdoanmaycuatoi', label: 'Công đoạn may của tôi' }
+      { key: 'congdoanmaycuatoi', label: 'Công đoạn may của tôi' },
+      { key: 'nghiphepcuatoi', label: 'Nghỉ phép của tôi' }   // v10.42 (ChucNang MYPAY/nghiphepcuatoi, migration_v916, tick sẵn)
     ];
   }
 
@@ -35,7 +36,8 @@ window.ModuleMyPay = (function () {
   let tabHienTai = 'luongcuatoi';
   const VE_THEO_TAB = {
     chamcongcuatoi: () => drawChamCong(),
-    congdoanmaycuatoi: () => drawCongDoanMay()
+    congdoanmaycuatoi: () => drawCongDoanMay(),
+    nghiphepcuatoi: () => drawNghiPhep()   // v10.42
   };
   const veLai = () => (VE_THEO_TAB[tabHienTai] || draw)();
 
@@ -141,6 +143,113 @@ window.ModuleMyPay = (function () {
       Vui lòng liên hệ quản trị: <i>Quản lý User → sửa tài khoản của bạn → chọn "Liên kết nhân viên"</i>.</div>`);
     wirePeriod();
     wireCongDoanMayCuaToi(cm);
+  }
+
+  /* ================================================================================================
+     v10.42 — "NGHỈ PHÉP CỦA TÔI" (Nguyen 30/11): quỹ phép năm của chính mình (được hưởng / đã dùng / còn / vượt,
+     từng tháng), gửi đơn xin nghỉ (P / KL) chờ duyệt, rút đơn đang chờ; người là QUẢN LÝ TRỰC TIẾP (hồ sơ nhân
+     viên › Quản lý trực tiếp) hoặc HR thấy thêm khối "Đơn chờ tôi duyệt". Quỹ do máy chủ tính (utils/phepNam.js) —
+     cùng số với tab Ngày nghỉ theo năm của HR. Vượt quỹ vẫn gửi được, màn hình nói rõ ngày vượt sẽ không lương.
+     ================================================================================================ */
+  const ddmmyyyy = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? `${m[3]}/${m[2]}/${m[1]}` : escapeHtml(String(s || '')); };
+  const soNgayTxt = (v) => { const n = Number(v) || 0; return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10); };
+  async function drawNghiPhep() {
+    container.innerHTML = '<div class="empty-hint">Đang tải...</div>';
+    let d;
+    try { d = (await apiGet(`/api/payroll/chamcong/phepnam/cuatoi?nam=${selNam}`)).data; }
+    catch (e) { container.innerHTML = periodBar() + `<div class="empty-hint">Không tải được: ${escapeHtml(e.message)}</div>`; wirePeriod(); return; }
+    const q = d.quy && d.quy.q;
+    const LOAI = d.loai || { P: 'Nghỉ phép', KL: 'Nghỉ không lương' };
+    const mauTT = { 'Chờ duyệt': '#b06000', 'Đã duyệt': '#137333', 'Từ chối': '#c0392b', 'Đã huỷ': '#8a8f98' };
+    const o = (nhan, so, mau) => `<div style="border:1px solid #e0e0e0;border-radius:8px;padding:8px 12px;min-width:110px;background:#fff;">
+      <div style="font-size:11.5px;color:#5f6368;">${nhan}</div><div style="font-weight:700;font-size:20px;${mau ? 'color:' + mau + ';' : ''}">${soNgayTxt(so)}</div></div>`;
+    const THANG = Array.from({ length: 12 }, (_, i) => i + 1);
+    const khoiQuy = !d.linked
+      ? `<div class="empty-hint" style="line-height:1.6;">Tài khoản của bạn <b>chưa được liên kết</b> với hồ sơ nhân viên nên chưa xem được quỹ phép / gửi đơn.<br>Vui lòng liên hệ quản trị: <i>Quản lý User → sửa tài khoản của bạn → chọn "Liên kết nhân viên"</i>.</div>`
+      : !q ? '<div class="empty-hint">Không tính được quỹ phép (máy chủ chưa cập nhật?).</div>'
+      : `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          ${o('Được hưởng ' + selNam, q.duocHuong, '#137333')}${o('Đã nghỉ (phép)', q.daDung, '#1a73e8')}${o('CÒN LẠI', q.conLai, '#137333')}${num(q.vuot) > 0 ? o('VƯỢT (không lương)', q.vuot, '#c0392b') : ''}
+        </div>
+        <div style="font-size:12.5px;color:#5f6368;line-height:1.6;">Tính tới tháng <b>${d.quy.denThang}</b>: tích luỹ <b>${soNgayTxt(q.tichLuy)}</b> (${num(q.soThang)} tháng × 1 ngày, từ ${d.quy.moc ? ddmmyyyy(d.quy.moc) : '— chưa có mốc, báo HR khai ngày vào / hết thử việc'})${num(q.thamNien) ? ` · thâm niên <b>+${soNgayTxt(q.thamNien)}</b>` : ''}${num(q.dauKy) ? ` · số dư đầu kỳ <b>${soNgayTxt(q.dauKy)}</b>` : ''}${num(q.thuong) ? ` · thưởng <b>+${soNgayTxt(q.thuong)}</b>` : ''}${num(q.dieuChinh) ? ` · điều chỉnh <b>${soNgayTxt(q.dieuChinh)}</b>` : ''}.
+          Mỗi tháng làm việc được cộng 1 ngày vào đầu tháng; phép năm <b>không chuyển</b> sang năm sau. Ngày phép trong quỹ hưởng <b>nguyên lương cơ bản</b>; nghỉ quá quỹ thì ngày vượt không lương.</div>
+        <table style="font-size:12px;margin-top:6px;"><thead><tr>${THANG.map(t => `<th style="text-align:right;">T${t}</th>`).join('')}</tr></thead>
+          <tbody><tr>${THANG.map(t => `<td style="text-align:right;${t < num(q.tuThang) ? 'color:#9aa0a6;' : ''}">${soNgayTxt((d.quy.pTheoThang || [])[t]) === '0' ? '' : soNgayTxt((d.quy.pTheoThang || [])[t])}</td>`).join('')}</tr></tbody></table>`;
+    const donRows = d.donCuaToi || [];
+    const bangDon = `<table style="font-size:13px;"><thead><tr><th>Số</th><th>Loại</th><th>Từ</th><th>Đến</th><th style="text-align:right;">Ngày</th><th>Lý do</th><th>Trạng thái</th><th></th></tr></thead>
+      <tbody>${donRows.map(r => `<tr${r.TrangThai === 'Từ chối' || r.TrangThai === 'Đã huỷ' ? ' style="color:#9aa0a6;"' : ''}><td>${escapeHtml(r.SoPhieu || '')}</td><td>${escapeHtml(LOAI[r.Loai] || r.Loai)}</td><td>${ddmmyyyy(r.TuNgay)}</td><td>${ddmmyyyy(r.DenNgay)}</td><td style="text-align:right;">${soNgayTxt(r.SoNgay)}</td>
+        <td>${escapeHtml(r.LyDo || '')}${r.LyDoTuChoi ? `<br><small style="color:#c0392b;">Từ chối: ${escapeHtml(r.LyDoTuChoi)}</small>` : ''}</td>
+        <td style="font-weight:600;color:${mauTT[r.TrangThai] || '#5f6368'};white-space:nowrap;">${escapeHtml(r.TrangThai || '')}${r.TenNguoiDuyetTK ? `<br><small style="font-weight:400;color:#5f6368;">${escapeHtml(r.TenNguoiDuyetTK)}</small>` : ''}</td>
+        <td>${r.TrangThai === 'Chờ duyệt' ? `<button type="button" class="btn small secondary np-rut" data-id="${r.PhieuNghiID}" data-so="${escapeHtml(r.SoPhieu || '')}">Rút đơn</button>` : ''}</td></tr>`).join('')
+        || `<tr><td colspan="8" class="empty-hint">Năm ${selNam} bạn chưa có đơn / giấy nghỉ nào.</td></tr>`}</tbody></table>`;
+    const homNay = new Date(); const pad = (n) => String(n).padStart(2, '0');
+    const sHomNay = `${homNay.getFullYear()}-${pad(homNay.getMonth() + 1)}-${pad(homNay.getDate())}`;
+    const formDon = d.linked && d.coDuyet ? `<form id="npForm" style="border:1px solid #e0e0e0;border-radius:8px;padding:10px 12px;margin:8px 0;background:#fff;">
+        <div style="font-weight:600;margin-bottom:6px;">➕ Gửi đơn xin nghỉ</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px 16px;">
+          <div class="form-row" style="margin:0;"><label>Loại</label><select id="npLoai" data-nosearch><option value="P">Nghỉ phép năm (có lương nếu còn quỹ)</option><option value="KL">Nghỉ không lương</option></select></div>
+          <div class="form-row" style="margin:0;"><label>Từ ngày</label><input type="date" id="npTu" min="${sHomNay}" value="${sHomNay}"></div>
+          <div class="form-row" style="margin:0;"><label>Đến ngày</label><input type="date" id="npDen" min="${sHomNay}" value="${sHomNay}"></div>
+          <div class="form-row" style="margin:0;"><label>Nửa ngày</label><label style="font-weight:normal;"><input type="checkbox" id="npNua"> chỉ nghỉ ½ ngày (Từ = Đến)</label></div>
+          <div class="form-row" style="margin:0;grid-column:1 / -1;"><label>Lý do</label><input id="npLyDo" maxlength="255" placeholder="VD: việc gia đình"></div>
+        </div>
+        <div id="npBao" style="font-size:12.5px;color:#5f6368;margin-top:6px;"></div>
+        <div style="margin-top:8px;display:flex;justify-content:flex-end;"><button type="submit" class="btn">📨 Gửi đơn</button></div></form>`
+      : (d.linked && !d.coDuyet ? '<div class="empty-hint" style="text-align:left;">Máy chủ chưa chạy migration_v916.sql — chưa gửi đơn trực tuyến được, báo HR tạo giấy giúp.</div>' : '');
+    const cd = d.choDuyet || [];
+    const khoiDuyet = (d.laHR || d.laQuanLy) ? `<h3 style="margin-top:18px;">⏳ Đơn chờ tôi duyệt${d.laHR ? ' <small style="font-weight:400;color:#5f6368;">(HR — mọi nhân viên)</small>' : ` <small style="font-weight:400;color:#5f6368;">(quản lý trực tiếp của ${(d.duoiQuyen || []).length} người)</small>`}</h3>
+      <table style="font-size:13px;"><thead><tr><th>Số</th><th>Nhân viên</th><th>Loại</th><th>Từ</th><th>Đến</th><th style="text-align:right;">Ngày</th><th>Lý do</th><th style="width:190px;"></th></tr></thead>
+      <tbody>${cd.map(r => `<tr><td>${escapeHtml(r.SoPhieu || '')}</td><td>${escapeHtml(r.HoTen || '')}${r.TenBoPhan ? ` <small style="color:#5f6368;">(${escapeHtml(r.TenBoPhan)})</small>` : ''}</td><td>${escapeHtml(LOAI[r.Loai] || r.Loai)}</td><td>${ddmmyyyy(r.TuNgay)}</td><td>${ddmmyyyy(r.DenNgay)}</td><td style="text-align:right;">${soNgayTxt(r.SoNgay)}</td><td>${escapeHtml(r.LyDo || '')}</td>
+        <td><button type="button" class="btn small np-duyet" data-id="${r.PhieuNghiID}" data-so="${escapeHtml(r.SoPhieu || '')}">✅ Duyệt</button> <button type="button" class="btn small danger np-tuchoi" data-id="${r.PhieuNghiID}" data-so="${escapeHtml(r.SoPhieu || '')}">✕ Từ chối</button></td></tr>`).join('')
+        || '<tr><td colspan="8" class="empty-hint">Không có đơn nào đang chờ.</td></tr>'}</tbody></table>` : '';
+    /* Khối "từ tiêu đề trở lên" cố định khi cuộn (luật chung: bọc .toolbar, không tự viết sticky). */
+    container.innerHTML = `<div class="toolbar" style="display:block;">${periodBar()}<h3 style="margin:0;">Nghỉ phép của tôi — năm ${selNam}</h3></div>${khoiQuy}${formDon}
+      <h4 style="margin:12px 0 4px;">Đơn / giấy nghỉ của tôi năm ${selNam}</h4>${bangDon}${khoiDuyet}`;
+    wirePeriod();
+    const form = container.querySelector('#npForm');
+    if (form) {
+      const tu = form.querySelector('#npTu'), den = form.querySelector('#npDen'), bao = form.querySelector('#npBao');
+      const baoTruoc = () => {
+        if (!q || form.querySelector('#npLoai').value !== 'P' || !tu.value || !den.value) { bao.textContent = ''; return; }
+        /* Ước số ngày làm việc (bỏ CN) để báo trước — máy chủ mới là số chính thức (bỏ cả lễ chung). */
+        let n = 0; const a = new Date(tu.value + 'T00:00:00'), b = new Date(den.value + 'T00:00:00');
+        for (let x = new Date(a); x <= b && n < 400; x.setDate(x.getDate() + 1)) if (x.getDay() !== 0) n++;
+        if (form.querySelector('#npNua').checked) n = 0.5;
+        const con = Number(q.conLai) || 0;
+        bao.innerHTML = n > con ? `<span style="color:#c0392b;">⚠️ Xin ${soNgayTxt(n)} ngày nhưng quỹ chỉ còn ${soNgayTxt(con)} — <b>${soNgayTxt(Math.round((n - con) * 10) / 10)} ngày vượt sẽ KHÔNG lương</b> (vẫn gửi được).</span>` : `Xin ${soNgayTxt(n)} ngày, quỹ còn ${soNgayTxt(con)} — còn lại sau khi nghỉ: ${soNgayTxt(Math.round((con - n) * 10) / 10)}.`;
+      };
+      tu.addEventListener('change', () => { if (!den.value || den.value < tu.value) den.value = tu.value; baoTruoc(); });
+      den.addEventListener('change', baoTruoc); form.querySelector('#npLoai').addEventListener('change', baoTruoc); form.querySelector('#npNua').addEventListener('change', baoTruoc);
+      baoTruoc();
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = { loai: form.querySelector('#npLoai').value, tuNgay: tu.value, denNgay: den.value, nuaNgay: form.querySelector('#npNua').checked, lyDo: form.querySelector('#npLyDo').value.trim() };
+        if (!payload.tuNgay || !payload.denNgay) { toast('Chọn từ ngày / đến ngày.', 'error'); return; }
+        if (payload.nuaNgay && payload.tuNgay !== payload.denNgay) { toast('Nghỉ nửa ngày: Từ ngày phải bằng Đến ngày.', 'error'); return; }
+        try {
+          const r = (await apiPost('/api/payroll/chamcong/phieunghi/cuatoi', payload)).data || {};
+          toast(`Đã gửi đơn ${r.SoPhieu || ''} (${soNgayTxt(r.SoNgay)} ngày) — chờ duyệt.` + (num(r.vuot) > 0 ? ` ⚠️ ${soNgayTxt(r.vuot)} ngày vượt quỹ sẽ không lương.` : ''), num(r.vuot) > 0 ? 'error' : 'success');
+          drawNghiPhep();
+        } catch (err) { toast(err.message, 'error'); }
+      });
+    }
+    container.querySelectorAll('.np-rut').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm(`Rút đơn ${b.dataset.so || ''}?`)) return;
+      try { await apiDelete('/api/payroll/chamcong/phieunghi/cuatoi/' + b.dataset.id); toast('Đã rút đơn.', 'success'); drawNghiPhep(); } catch (err) { toast(err.message, 'error'); }
+    }));
+    container.querySelectorAll('.np-duyet').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm(`Duyệt đơn ${b.dataset.so || ''}? Ngày nghỉ sẽ ghi vào bảng chấm công ngay.`)) return;
+      try {
+        const r = (await apiPost('/api/payroll/chamcong/phieunghi/' + b.dataset.id + '/duyet', {})).data || {};
+        toast(`Đã duyệt ${r.SoPhieu || ''}.` + (num(r.vuot) > 0 ? ` ⚠️ Vượt quỹ ${soNgayTxt(r.vuot)} ngày — phần vượt không lương.` : ''), num(r.vuot) > 0 ? 'error' : 'success');
+        drawNghiPhep();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+    container.querySelectorAll('.np-tuchoi').forEach(b => b.addEventListener('click', async () => {
+      const ly = prompt(`Lý do từ chối đơn ${b.dataset.so || ''} (nhân viên sẽ thấy):`);
+      if (ly == null) return;
+      if (!ly.trim()) { toast('Ghi lý do từ chối.', 'error'); return; }
+      try { await apiPost('/api/payroll/chamcong/phieunghi/' + b.dataset.id + '/tuchoi', { lyDo: ly.trim() }); toast('Đã từ chối.', 'success'); drawNghiPhep(); } catch (err) { toast(err.message, 'error'); }
+    }));
   }
 
   async function draw() {
@@ -307,7 +416,12 @@ window.ModuleMyPay = (function () {
           ? (o.DuHet
               ? `<span style="color:#1e8e3e;font-weight:600;">✔ Đủ cả ${num(o.SoCongDoan)} công đoạn</span>`
               : (thieu.length
-                  ? `<span style="color:#b06000;">Thiếu: ${thieu.map(t => `${escapeHtml(t.ten)} <b>${num(t.thieu)}</b>`).join(' · ')}</span>`
+                  /* 🔴 v10.18 (Nguyen 26/11: *"Mỗi công đoạn 1 dòng như cột đã may"*): trước đây nối
+                     tất cả bằng dấu `·` thành một đoạn văn dài — lệnh 17 công đoạn là một khối chữ
+                     không ai dò nổi, trong khi cột "Đã may" ngay bên cạnh đã xuống dòng từng công
+                     đoạn. Nay dùng ĐÚNG khuôn <div> của cột đó để hai cột đọc ngang hàng nhau. */
+                  ? `<div style="color:#b06000;font-weight:600;margin-bottom:2px;">Còn thiếu:</div>`
+                    + thieu.map(t => `<div style="color:#b06000;">${escapeHtml(t.ten)}: <b>${num(t.thieu)}</b></div>`).join('')
                   : '<span style="color:#5f6368;">chưa khai công đoạn may</span>'))
           : '<span style="color:#b06000;">chưa ghi sổ cắt — không có mốc để so</span>';
         return `<tr data-madh="${escapeHtml(o.MaDH)}">

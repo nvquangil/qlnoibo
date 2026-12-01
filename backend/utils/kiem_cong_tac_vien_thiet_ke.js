@@ -56,7 +56,11 @@ kiem('migration_v896: bang CongTacVien (DonGiaThietKe, TrangThai) + cot DonHangS
   const i0 = q.indexOf('async function timLenhChuaGhi('), i1 = q.indexOf("router.get('/sanluong/lenh'");
   kiem('cat duoc timLenhChuaGhi', i0 > 0 && i1 > i0);
   const cau = [];
-  const ctx = { sanLuongLenh: { coBang: async () => true }, sql: new Proxy({}, { get(_, k) { const f = () => k; f.toString = () => String(k); return f; } }) };
+  /* SỬA 24/11: v9.78 cho timLenhChuaGhi gọi thêm maRapTheoDon(pool) (gắn mã rập vào ô chọn lệnh) mà
+     ngữ cảnh giả này chưa có ⇒ "ReferenceError: maRapTheoDon is not defined", CẢ BỘ vỡ từ 19/11.
+     Stub trả {} — mục này chỉ kiểm câu SQL + tham số, không kiểm mã rập (đã có bộ riêng). */
+  const ctx = { sanLuongLenh: { coBang: async () => true }, maRapTheoDon: async () => ({}),
+    sql: new Proxy({}, { get(_, k) { const f = () => k; f.toString = () => String(k); return f; } }) };
   vm.createContext(ctx);
   vm.runInContext(q.slice(i0, i1) + '\nthis.timLenhChuaGhi = timLenhChuaGhi;', ctx, { filename: 'tim_lenh_gia.js' });
   const poolGia = { request: () => { const inp = {}; const rq = { input(k, t, v) { inp[k] = v; return rq; }, async query(s) { cau.push({ s: String(s).replace(/\s+/g, ' '), inp: { ...inp } }); return { recordset: [] }; } }; return rq; } };

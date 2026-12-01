@@ -65,7 +65,11 @@ console.log('\n=== 1. BIEN DICH ===');
   const pool = { request: () => ({ async query(q) { const s = String(q).replace(/\s+/g, ' ').trim(); daChay.push(s); if (/OBJECT_ID\(/.test(s)) return { recordset: [{ t: 1 }] }; return { recordset: [{ MaHangID: 1, SLMua: 10, TienMua: 100000, GiaVon: null, NguonGia: null, MaDHNguon: null }] }; } }) };
   const mp = await mapGiaNhap(pool);
   const cau = daChay.find(x => /OUTER APPLY/.test(x)) || '';
-  kiem('cau BQGQ: p.LoaiNhap IN (N\'NhaCungCap\', N\'TonDauKy\'), KHONG co SanXuat, van bo phieu huy + dong tien 0', /p\.LoaiNhap IN \(N'NhaCungCap', N'TonDauKy'\)/.test(cau) && !/SanXuat/.test(cau) && /p\.TrangThai <> N'Đã hủy'/.test(cau) && /ISNULL\(ct\.ThanhTien, 0\) > 0/.test(cau), cau.slice(0, 300));
+  /* SỬA 24/11: câu SQL trong giaNhapHangHoa.js mang chú thích SQL "v9.66: ... SanXuat van khong" ngay sau điều kiện IN —
+     phép "KHÔNG chứa SanXuat" so trên chuỗi thô nên bắt nhầm chữ trong chú thích. Lọc comment trước rồi mới so (luật
+     "KHÔNG chứa X" phải lọc comment). Điều kiện thật vẫn là IN (NhaCungCap, TonDauKy), không có SanXuat. */
+  const cauSach = boComment(cau);
+  kiem('cau BQGQ: p.LoaiNhap IN (N\'NhaCungCap\', N\'TonDauKy\'), KHONG co SanXuat, van bo phieu huy + dong tien 0', /p\.LoaiNhap IN \(N'NhaCungCap', N'TonDauKy'\)/.test(cauSach) && !/SanXuat/.test(cauSach) && /p\.TrangThai <> N'Đã hủy'/.test(cauSach) && /ISNULL\(ct\.ThanhTien, 0\) > 0/.test(cauSach), cauSach.slice(0, 300));
   kiem('mapGiaNhap van chay: 100.000/10 = 10.000', mp.get(1) && mp.get(1).gia === 10000, mp.get(1));
   Module._load = gocLoad;
 

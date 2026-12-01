@@ -14,13 +14,18 @@ const fs = require('fs');
 const path = require('path');
 const doc = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let dat = 0, truot = 0;
-const kiem = (ok, ten, them) => { if (ok) { dat++; console.log('   ✓ ' + ten); } else { truot++; console.log('   ✗ ' + ten + (them ? '  → ' + them : '')); } };
+/* SỬA 24/11: phép đỏ in bằng "❌" (không phải "✗") để kiem_tat_ca.js đếm và in ra được — trước đây bộ này đỏ 2 phép mà
+   runner không hiện dòng nào. */
+const kiem = (ok, ten, them) => { if (ok) { dat++; console.log('   ✓ ' + ten); } else { truot++; console.log('  ❌ ' + ten + (them ? '  → ' + them : '')); } };
 
 const sBH = doc('../frontend/js/module.khohang.js');
 const sNK = doc('../frontend/js/module.nhapkho.js');
 const sCss = doc('../frontend/css/style.css');
 const sIndex = doc('../frontend/index.html');
-const boComment = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+/* SỬA 24/11: module.khohang.js có ô <input accept="image/*"> (dòng 996, 1178 — form thẻ kho) — chuỗi image/* không phải
+   mở comment nhưng regex cũ coi là mở rồi nuốt tới dấu đóng kế tiếp (996 -> 1077, 1178 -> 1190). Hai vùng đó chưa dính
+   phép nào của bộ này (bẫy ngầm, đã làm đỏ oan kiem_san_luong_theo_lenh ở module.qlsx.js) — vô hiệu image/* trước cho chắc. */
+const boComment = (s) => s.replace(/image\/\*/g, 'image/').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 // ------------------------------------------------------------------------------------------------
 console.log('=== 1. CSS khung 2 cột ===');
@@ -35,7 +40,9 @@ kiem(/\.p2-tien \{[^}]*justify-content: space-between/.test(sCss), '.p2-tien: nh
 
 console.log('\n=== 2. Hai màn đều dùng khung đó ===');
 [['Bán hàng', sBH], ['Nhập kho', sNK]].forEach(([ten, s]) => {
-  kiem(/class="phieu-2cot"/.test(s), `${ten}: có <div class="phieu-2cot">`);
+  /* SỬA 24/11: v9.91 phiếu bán hàng thêm biến thể "co-dinh" ⇒ class="phieu-2cot co-dinh"; regex cũ đòi dấu nháy ngay sau
+     phieu-2cot nên đỏ oan ở Bán hàng (mục 7 đã kiểm riêng co-dinh có/không ở từng màn). */
+  kiem(/class="phieu-2cot( co-dinh)?"/.test(s), `${ten}: có <div class="phieu-2cot">`);
   kiem(/class="p2-trai"/.test(s), `${ten}: có cột trái`);
   kiem(/class="p2-phai"/.test(s), `${ten}: có cột phải`);
 });
@@ -127,6 +134,24 @@ kiem(/classList\.add\('bh-rong'\)/.test(sBH) && (sBH.match(/classList\.add\('bh-
   'gắn class ở CẢ hai đường: nhiều tab + một phiếu', (sBH.match(/classList\.add\('bh-rong'\)/g) || []).length + ' chỗ');
 kiem(/if \(!khung\) modal\.classList\.add\('bh-rong'\)/.test(sBH), 'đường một phiếu gác !khung (nhánh có khung thì modal là PANE, không phải backdrop)');
 
+// ------------------------------------------------------------------------------------------------
+console.log('\n=== 7d. v10.07 — phiếu NHẬP KHO cùng kích thước phiếu bán hàng (Nguyen: "cũng cho kích thước bằng phiếu bán hàng") ===');
+/* Dùng lại ĐÚNG class bh-rong (không class mới) ⇒ hai phiếu không bao giờ lệch nhau. Chỉ gắn ở form
+   lập/sửa (openForm), KHÔNG gắn ở cửa sổ xem phiếu (xemPhieu) — bán hàng cũng chỉ nới form. */
+const nkSach = boComment(sNK);
+const thanOpenForm = (nkSach.match(/async function openForm\([\s\S]*?\n  async function xemPhieu\(/) || [''])[0];
+kiem(thanOpenForm.length > 1000, 'cắt được thân openForm (tới khai báo xemPhieu kế tiếp)', thanOpenForm.length);
+kiem(/modal\.classList\.add\('bh-rong'\)/.test(thanOpenForm), 'openForm gắn bh-rong lên backdrop (cùng class với phiếu bán hàng)');
+kiem((nkSach.match(/classList\.add\('bh-rong'\)/g) || []).length === 1, 'chỉ form lập/sửa nới rộng; cửa sổ XEM phiếu giữ 1240px như bán hàng', (nkSach.match(/classList\.add\('bh-rong'\)/g) || []).length + ' chỗ');
+/* Bảng dòng hàng từng ghim max-height:340px NGAY TRONG HTML — inline thắng mọi rule CSS, nên cửa sổ có cao
+   thêm bảng vẫn bé. Phải gỡ khỏi HTML để CSS quyết. */
+kiem(!/id="nkfBang"[^>]*max-height/.test(sNK), '🔴 #nkfBang KHÔNG còn max-height inline (inline thắng CSS ⇒ bảng không cao lên được)');
+kiem(/#nkfBang \{ max-height: 340px; overflow: auto; \}/.test(sCss), 'CSS: #nkfBang mặc định 340px (cửa sổ thường / CSS cũ không vỡ)');
+kiem(/\.modal-backdrop\.bh-rong #nkfBang \{ max-height: calc\(100vh - 300px\); \}/.test(sCss), 'CSS: trong cửa sổ rộng, bảng hàng ăn phần dọc còn dư (100vh − 300px)');
+kiem(/\.modal-backdrop\.bh-rong \.phieu-2cot > \.p2-phai \{ flex-basis: 380px; \}/.test(sCss), 'CSS: cột phải 380px như phiếu bán hàng');
+/* Quyết định v9.89/v9.91 giữ nguyên: nhập kho vẫn 2 cột THƯỜNG (mục 7 đã khoá "không co-dinh") — v10.07 chỉ đổi KÍCH THƯỚC. */
+kiem(/\.modal \{[^}]*max-width: 1240px/.test(sCss), '🔴 .modal CHUNG vẫn 1240px sau v10.07');
+
 console.log('\n=== 8. v9.91 — ẩn Shop bán lẻ + NVKD nhưng KHÔNG đánh mất giá trị ===');
 /* Ẩn mà xóa luôn trường thì phiếu MỚI lấy từ đơn (shop / NVKD Đi tuyến) mất giá trị điền sẵn
    ⇒ doanh số NVKD hụt âm thầm. Phải là hidden giữ nguyên name + value. */
@@ -147,7 +172,9 @@ kiem(soKhung === 3, 'cả 3 chỗ mở phiếu (Lập phiếu / Sửa / Lấy t�
    — người dùng tưởng tính năng lúc có lúc không. Chỉ được đúng 1 lệnh gọi, nằm trong themTab(). */
 const soThang = (bhSach.match(/openPhieuBanHangForm\(perm/g) || []).length - 1;
 kiem(soThang === 1, 'chỉ CÒN ĐÚNG MỘT chỗ gọi openPhieuBanHangForm (bên trong themTab)', 'đang ' + soThang);
-kiem(/const modal = khung \? khung\.veVao\(noiDungForm\) : openModal\(noiDungForm\)/.test(bhSach),
+/* SỬA 24/11: đường modal riêng nay gọi openModal(noiDungForm, { rong: true }) (ghi chú ngay trên dòng đó: 2 cột cố định cần
+   ~820px) — regex cũ ghim đúng 1 tham số nên đỏ oan. Chỉ bắt tên hàm + tham số đầu, không ghim phần tuỳ chọn. */
+kiem(/const modal = khung \? khung\.veVao\(noiDungForm\) : openModal\(noiDungForm[,)]/.test(bhSach),
   'form vẽ được vào pane HOẶC modal riêng (đường cũ còn nguyên)');
 kiem(/const dongChoNay = \(\) => \{ if \(khung\) khung\.dongTab\(\); else closeModal\(\); \}/.test(bhSach),
   'Hủy / lưu xong: có khung thì đóng TAB, không thì đóng modal');

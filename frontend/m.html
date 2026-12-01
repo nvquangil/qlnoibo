@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MOYN — bản di động</title>
+<link rel="stylesheet" href="/css/style.css?v=10.14">
+<!-- 🔴 mobile.css nạp SAU style.css để đè lên. Đừng đổi thứ tự. -->
+<link rel="stylesheet" href="/css/mobile.css?v=10.34">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1f2430">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+</head>
+<!--
+================================================================================================
+  m.html — v10.33. BẢN DI ĐỘNG (Nguyen 27/11: *"làm riêng giao diện cho mobile… giống m.facebook.com"*).
+
+  🔴 ĐỌC TRƯỚC KHI SỬA — đây KHÔNG phải một phần mềm thứ hai.
+
+  Khung DOM dưới đây giữ **y nguyên mọi id** của `index.html` (`#sidebar`, `#navMenu`, `#content`,
+  `#pageTitle`, `#userInfo`, `#btnLogout`, `#btnHamburger`, chuông thông báo…). Nhờ vậy `app.js` và
+  toàn bộ `module.*.js` chạy **y như trên máy tính, không sửa một dòng nào** — mọi phân hệ đều có
+  mặt, dữ liệu là một, nghiệp vụ sửa MỘT lần.
+
+  Khác biệt nằm ở ĐÚNG HAI chỗ:
+    1. `css/mobile.css` — bố cục một cột, menu trượt, bảng tự xếp thành thẻ, nút đủ to cho ngón tay.
+    2. `js/m.js`        — thanh phím tắt dưới đáy + biến bảng thành thẻ sau mỗi lần vẽ.
+
+  ⚠️ LUẬT: thêm/bớt `<script>` ở `index.html` thì PHẢI thêm/bớt y hệt ở đây. Hai danh sách lệch nhau
+  là bản di động thiếu phân hệ mà không báo lỗi gì. Bộ kiểm `kiem_mobile_m.js` so hai danh sách này
+  và báo đỏ nếu khác.
+================================================================================================
+-->
+<body class="m-body">
+  <div class="shell">
+    <div class="mobile-overlay" id="mobileOverlay"></div>
+    <aside class="sidebar" id="sidebar">
+      <h2>🏭 MOYN</h2>
+      <nav id="navMenu"></nav>
+      <div class="userbox">
+        <div id="userInfo"></div>
+        <button id="btnChangePassword" class="secondary">Đổi mật khẩu</button>
+        <button id="btnLogout">Đăng xuất</button>
+        <a href="/" class="m-sang-pc">🖥️ Sang bản máy tính</a>
+      </div>
+    </aside>
+    <div class="main">
+      <div class="topbar">
+        <button class="hamburger" id="btnHamburger" aria-label="Menu" type="button">☰</button>
+        <div class="topbar-title" id="pageTitle">Trang chủ</div>
+        <div class="notif-wrap">
+          <button class="notif-bell" id="btnNotifBell" type="button" aria-label="Thông báo">
+            🔔<span class="notif-badge" id="notifBadge" style="display:none;">0</span>
+          </button>
+          <div class="notif-panel" id="notifPanel" style="display:none;">
+            <div class="notif-panel-head">
+              <b>Thông báo</b>
+              <button type="button" id="btnNotifReadAll" class="btn small secondary">Đã đọc hết</button>
+            </div>
+            <div class="notif-panel-head" id="pushBox" style="display:none;gap:6px;">
+              <span id="pushTrangThai" style="font-size:12px;color:#5f6368;flex:1;"></span>
+              <button type="button" id="btnBatPush" class="btn small">🔔 Bật trên máy này</button>
+              <button type="button" id="btnThuPush" class="btn small secondary" style="display:none;">Gửi thử</button>
+            </div>
+            <div id="notifList" class="notif-list"><div class="empty-hint">Đang tải...</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="content" id="content"><div class="empty-hint">Đang tải...</div></div>
+    </div>
+  </div>
+
+  <!-- Thanh phím tắt dưới đáy — do js/m.js dựng, chỉ có ở bản di động. -->
+  <nav class="m-day" id="mDay"></nav>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+  <!-- ⚠️ DANH SÁCH DƯỚI ĐÂY PHẢI GIỐNG HỆT index.html (xem ghi chú đầu file). -->
+  <script src="/js/common.js?v=10.30"></script>
+  <script src="/js/module.danhmuc.js?v=9.92"></script>
+  <script src="/js/module.users.js?v=9.71"></script>
+  <script src="/js/module.saoluu.js?v=9.44"></script>
+  <script src="/js/module.qlsx.js?v=10.44"></script>
+  <script src="/js/module.tailieukythuat.js?v=10.44"></script>
+  <script src="/js/module.bangkebtp.js?v=9.14"></script>
+  <script src="/js/module.khovai.js?v=10.06"></script>
+  <script src="/js/module.khohang.js?v=10.44"></script>
+  <script src="/js/module.zalo.js?v=10.45"></script>
+  <script src="/js/module.nhaplai.js?v=10.44"></script>
+  <script src="/js/module.kygui.js?v=9.75"></script>
+  <script src="/js/module.nhapkho.js?v=10.44"></script>
+  <script src="/js/module.phukien.js?v=9.05"></script>
+  <script src="/js/module.congno.js?v=10.13"></script>
+  <script src="/js/module.hoadon.js?v=9.65"></script>
+  <script src="/js/module.baocao.js?v=9.86"></script>
+  <script src="/js/module.dms.js?v=9.05"></script>
+  <script src="/js/module.dashboard.js?v=10.13"></script>
+  <script src="/js/module.hrm.js?v=10.42"></script>
+  <script src="/js/module.payroll.js?v=10.42"></script>
+  <script src="/js/module.mypay.js?v=10.42"></script>
+  <script src="/js/kysoclient.js?v=9.62"></script>
+  <script src="/js/module.hopdong.js?v=9.62"></script>
+  <!-- 🔴 chat.js và m.js PHẢI đứng TRƯỚC app.js — app.js tính "dấu vân phiên bản" ngay lúc nó chạy,
+       thẻ đứng sau nó chưa vào DOM ⇒ trang báo "có bản cập nhật" và tải lại vô tận (xem §47.4c). -->
+  <script src="/js/chat.js?v=10.36"></script>
+  <script src="/js/m.js?v=10.35"></script>
+  <script src="/js/app.js?v=9.71"></script>
+</body>
+</html>

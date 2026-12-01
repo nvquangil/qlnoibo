@@ -1,6 +1,8 @@
 /* ================================================================================================
-   PHIEU NHAP LAI (hang khach tra)   (v6.66)
+   PHIEU NHAP LAI (hang khach tra)   (v6.66 → v10.44)
    Tab nam TRONG phan he "The kho hang hoa", quyen KHOHANG/nhaplai.
+   v10.44 (Nguyen 1/12): man Zalo ban hang goi NGUYEN form nay — openForm(null, { khachMacDinh, sauKhiLuu }) qua
+   ModuleNhapLai.moPhieuNhapLaiTuZalo(); than phieu (htmlPhieuNhapLaiDayDu) dung chung cho ban in va anh gui Zalo.
 
    LUONG LAM PHIEU (dung yeu cau nguoi dung):
      1. Chon KHACH HANG
@@ -196,8 +198,13 @@
      quyết, nên hai form rời chỉ tạo đường trôi khỏi nhau (bài học "một nghiệp vụ = một luồng").
      ⚠️ Mọi lời gọi API lấy dòng/tính tiền ở chế độ sửa phải kèm `boPhieuNLID` — nếu thiếu, chính các
      dòng của phiếu đang sửa bị coi là "đã trả hết" và biến mất khỏi form. */
-  async function openForm(suaId) {
+  /* v10.44: `tuyChon` (tuỳ chọn, từ màn Zalo bán hàng — "gọi NGUYÊN luồng phiếu nhập lại"):
+       { khachMacDinh: 'Tên khách' — chọn sẵn ô khách và nạp luôn phiếu xuất của khách đó,
+         sauKhiLuu(kq.data) — lưu xong gọi hàm này THAY VÌ mở bản xem (bảng danh sách vẫn tải lại nếu đang mở) }
+     Không truyền thì y như cũ. */
+  async function openForm(suaId, tuyChon) {
     const sua = !!suaId;
+    const tc = tuyChon || {};
     let pCu = null, ctCu = [];
     if (sua) {
       const kqP = await apiGet('/api/nhaplai/phieu/' + suaId);
@@ -590,6 +597,12 @@
           + ' — trừ công nợ ' + fmtTien(kq.data.tongThanhToan) + ' đ', 'success');
         closeModal();
         taiBang();   // tự đỡ lỗi bên trong, không bao giờ reject (v9.06)
+        /* v10.44: mở từ màn Zalo thì giao phiếu cho nơi gọi (gửi ảnh cho khách) thay vì mở bản xem. Lỗi của nơi gọi
+           tự nó báo — không rơi vào catch bên dưới như thể LƯU thất bại. */
+        if (typeof tc.sauKhiLuu === 'function') {
+          Promise.resolve().then(() => tc.sauKhiLuu(kq.data)).catch(err => toast('Phiếu đã lưu — bước sau lỗi: ' + err.message, 'error', 8000));
+          return;
+        }
         /* xemPhieu không await: phiếu ĐÃ lưu, mở bản xem lỗi thì chỉ báo riêng việc mở,
            tuyệt đối không để nó rơi vào catch bên dưới như thể LƯU thất bại. */
         xemPhieu(kq.data.phieuNLID).catch(err =>
@@ -670,6 +683,18 @@
       const soDongKhongGan = ctCu.filter(d => !d.PhieuBHChiTietID).length;
       if (soDongKhongGan) {
         toast(`Phiếu có ${soDongKhongGan} dòng cũ không gắn với dòng phiếu bán nào — sửa và lưu sẽ BỎ các dòng đó. Nếu không muốn, bấm Hủy.`, 'error', 10000);
+      }
+    } else if (tc.khachMacDinh) {
+      /* v10.44: mở từ màn Zalo — chọn sẵn khách đã gắn với hội thoại (so tên không phân biệt hoa/thường, khoảng trắng)
+         và nạp luôn danh sách phiếu xuất của khách. Khách chưa có phiếu bán nào thì nói rõ, form vẫn mở để chọn tay. */
+      const chuan = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const op = Array.from($('nlfKhach').options).find(o => o.value && chuan(o.value) === chuan(tc.khachMacDinh));
+      if (op) {
+        $('nlfKhach').value = op.value;
+        try { await $('nlfKhach').onchange(); }
+        catch (err) { toast('Không nạp được phiếu xuất của khách: ' + err.message, 'error', 8000); }
+      } else {
+        toast('Khách "' + tc.khachMacDinh + '" chưa có phiếu bán hàng nào còn hiệu lực — không có gì để nhập lại. Chọn khách khác nếu cần.', 'error', 9000);
       }
     }
   }
@@ -816,11 +841,9 @@
     document.getElementById('nlvIn').onclick = () => inPhieu(h, ct);
   }
 
-  function inPhieu(h, ct) {
-    /* Ten file PDF: Chrome lay TITLE cua trang chinh lam ten mac dinh khi "Luu thanh PDF"
-       (printHtml v6.65 da doi title trang chinh trong luc in). Bo ky tu Windows cam trong ten file. */
-    const tieuDe = `PhieuNhapLai ${h.SoPhieu || ''}${h.TenKhach ? ' - ' + String(h.TenKhach).replace(/[\\/:*?"<>|]/g, '-') : ''}`;
-    printHtml(tieuDe, `
+  /* v10.44: THÂN phiếu (không có tiêu đề công ty) — bản in và ảnh gửi Zalo cùng dùng, không thể lệch nhau. */
+  function htmlPhieuNhapLaiDayDu(h, ct) {
+    const than = `
       ${phieuHeaderHtml('PHIẾU NHẬP LẠI HÀNG (KHÁCH TRẢ)', h.NgayNhap, h.SoPhieu)}
       ${dauPhieuHtml(h)}
       ${bangChiTietHtml(ct, h, true)}
@@ -830,8 +853,22 @@
         <tr><td><b>NGƯỜI TRẢ HÀNG</b><br><i>(Ký, ghi rõ họ tên)</i></td>
             <td><b>THỦ KHO</b><br><i>(Ký, ghi rõ họ tên)</i></td>
             <td><b>NGƯỜI LẬP PHIẾU</b><br><i>(Ký, ghi rõ họ tên)</i></td></tr>
-      </table>`);
+      </table>`;
+    return { than };
   }
 
-  window.ModuleNhapLai = { render, xemPhieu };
+  function inPhieu(h, ct) {
+    /* Ten file PDF: Chrome lay TITLE cua trang chinh lam ten mac dinh khi "Luu thanh PDF"
+       (printHtml v6.65 da doi title trang chinh trong luc in). Bo ky tu Windows cam trong ten file. */
+    const tieuDe = `PhieuNhapLai ${h.SoPhieu || ''}${h.TenKhach ? ' - ' + String(h.TenKhach).replace(/[\\/:*?"<>|]/g, '-') : ''}`;
+    printHtml(tieuDe, htmlPhieuNhapLaiDayDu(h, ct).than);
+  }
+
+  /* v10.44: màn Zalo bán hàng gọi NGUYÊN form này với khách chọn sẵn; lưu xong giao phiếu cho `sauKhiLuu(kq.data)`
+     ({ phieuNLID, soPhieu, tongThanhToan }) để nơi gọi dựng ảnh gửi khách. Quyền: backend /api/nhaplai vẫn kiểm. */
+  function moPhieuNhapLaiTuZalo(tenKhach, sauKhiLuu) {
+    return openForm(null, { khachMacDinh: tenKhach, sauKhiLuu });
+  }
+
+  window.ModuleNhapLai = { render, xemPhieu, moPhieuNhapLaiTuZalo, htmlPhieuNhapLaiDayDu };   // v10.44: + hai hàm cho màn Zalo
 })();

@@ -183,8 +183,18 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
     luong = r0(luongCB / CC * congQuyDoi);
     mucGio = luongCB / CC / gioNgay;
   }
+  /* v10.42 (Nguyen 30/11: "nghỉ phép được hưởng nguyên lương cơ bản nếu vẫn còn phép năm"):
+     e.phepCoLuong = số ngày P của tháng NẰM TRONG quỹ phép năm (payroll.js tính qua utils/phepNam.js,
+     thứ tự tháng — tháng trước dùng trước; không có quỹ / chưa migration_v916 ⇒ undefined ⇒ 0 = luật cũ).
+     Trả ĐÚNG mức lương cơ bản một ngày: kiểu Tháng = LuongCoBan ÷ công chuẩn, kiểu Ngày = đơn giá ngày
+     (KHÔNG nhân tỷ lệ thử việc — phép chỉ tích luỹ sau thử việc). Phần P vượt quỹ vẫn không lương.
+     Chỉ đụng LƯƠNG: chuyên cần / xăng / ăn ca / tỷ lệ công giữ nguyên luật v9.72–v9.79 (phép vẫn là ngày nghỉ). */
+  const phepCoLuong = Math.max(0, Math.min(soPhep, so(e.phepCoLuong)));
+  const phepKhongLuong = Math.max(0, soPhep - phepCoLuong);
+  const luongPhep = luongCoDinh > 0 ? 0 : r0((kieuLuong === 'Ngay' ? donGiaNgay : luongCB / CC) * phepCoLuong);
+  luong += luongPhep;
   /* Lương cố định tháng: GHI ĐÈ bất kể công (O Tám 10tr/tháng dù 31 ngày). Chỉ ghi đè phần LƯƠNG,
-     các khoản khác vẫn tính theo công. */
+     các khoản khác vẫn tính theo công. (Phép có lương đã nằm trong số cố định — không cộng thêm.) */
   if (luongCoDinh > 0) luong = r0(luongCoDinh);
 
   /* ---- Tăng ca: MỘT công thức cho mọi người, mọi loại giờ (Nguyen 11/11) ---- */
@@ -293,6 +303,7 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
   return {
     kieuLuong, kieuThuong,
     congThuViec: congTV, congChinhThuc: congCT, congLe, soPhep, soNgayMuon, cong: tongCong, congLam,
+    phepCoLuong, phepKhongLuong, luongPhep,   // v10.42: phép trong quỹ năm trả nguyên lương CB ngày (đã cộng vào luongNgayCong)
     soKhongPhep: so(e.soKhongPhep),   // v9.55: route đếm (demKhongPhep), chỉ chép vào snapshot — không vào tiền
     luongCB, donGiaNgay, luongNgayCong: luong,
     gioOT, donGiaGioOT: Math.round(donGiaGioOT * 100) / 100, tangCa,
