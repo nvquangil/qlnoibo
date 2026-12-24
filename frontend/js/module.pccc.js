@@ -7,6 +7,9 @@
         Socket.io và cấm mở EventSource thứ hai (module.zalo.js:41). Popup đỏ toàn màn + còi (WebAudio,
         không cần file âm thanh) + nút xác nhận. Lúc tải trang hỏi /alerts/moi để người vào muộn vẫn thấy.
      B. TRANG QUẢN LÝ — mục menu PCCC, 3 tab: camera · lichsu · cauhinh (key = MaChucNang, migration_v930).
+     v11.54 (Nguyen 24/12: "A+C — nhớ báo giả chỉ theo hình ảnh, ảnh gửi AI để xác minh"): cảnh báo bị máy TỰ LỌC (giống báo giả
+        đã học / AI nói không) chỉ hiện toast nhẹ qua 'pccc_tu_loc' (không popup, không còi), nằm trong Lịch sử với badge "Tự lọc";
+        bấm ✅ Cháy thật ở đó là máy bỏ mẫu đã lọc nhầm. Tab Kênh báo có mục 🧠 Học báo giả & AI; nút 🤖 Hỏi AI ở Lịch sử.
 
    Còi: trình duyệt chặn âm thanh khi chưa có thao tác người dùng. Mở AudioContext ở cú bấm/phím ĐẦU
    TIÊN trên trang để lúc cháy còi kêu được; vẫn bị chặn thì popup hiện nút "🔊 Bật còi" thật to.
@@ -67,6 +70,7 @@ window.ModulePCCC = (function () {
       <div style="font-size:clamp(28px,6vw,56px);font-weight:900;letter-spacing:2px;animation:pcccNhay 1s infinite;">🚨 ${nhanLoai(d.loai)} 🚨</div>
       <div style="font-size:clamp(18px,3vw,28px);margin:6px 0 2px;"><b>${escapeHtml(d.tenCamera || '')}</b>${d.khuVuc ? ' — ' + escapeHtml(d.khuVuc) : ''}</div>
       <div style="opacity:.9;margin-bottom:10px;">Độ tin cậy ${phanTram(d.doTinCay)} · ${escapeHtml(fmtDateTime(d.luc) || '')} · #${d.id}</div>
+      ${d.aiKetLuan ? `<div style="opacity:.95;margin:-4px 0 10px;font-size:15px;background:rgba(0,0,0,.25);padding:4px 10px;border-radius:6px;">🤖 ${escapeHtml(d.aiKetLuan)}</div>` : ''}
       ${d.anhUrl ? `<img src="${escapeHtml(d.anhUrl)}" alt="Ảnh hiện trường" style="max-width:min(92vw,900px);max-height:52vh;border:4px solid #fff;border-radius:6px;background:#000;">` : '<div style="opacity:.8;">(không có ảnh)</div>'}
       <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:16px;">
         ${coiBat ? '' : '<button id="pcccBatCoi" style="font-size:20px;padding:12px 22px;background:#ffd600;color:#000;border:0;border-radius:8px;font-weight:700;cursor:pointer;">🔊 Bật còi</button>'}
@@ -101,6 +105,14 @@ window.ModulePCCC = (function () {
       if (!window.ChatNoiBo || typeof window.ChatNoiBo.nghe !== 'function') return false;
       window.ChatNoiBo.nghe('pccc_emergency', (ev) => { try { hienCanhBao(JSON.parse(ev.data || '{}')); } catch (e) { console.error('[pccc]', e); } });
       window.ChatNoiBo.nghe('pccc_da_xac_nhan', (ev) => { try { const d = JSON.parse(ev.data || '{}'); if (popupId && Number(d.id) === Number(popupId)) dongPopup(); } catch (e) { /* bỏ qua */ } });
+      /* v11.54: máy TỰ LỌC (giống báo giả đã học / AI nói không) — toast nhẹ, không popup, không còi; chỉ ai có mục PCCC trên menu. */
+      window.ChatNoiBo.nghe('pccc_tu_loc', (ev) => {
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          if (!document.querySelector('#navMenu a.nav-fn[data-code="PCCC"]')) return;
+          toast(`🛈 Tự lọc cảnh báo #${d.id} — ${d.tenCamera || ''}: ${d.lyDo || ''}. Xem PCCC › Lịch sử; nếu là cháy thật hãy bấm ✅ Cháy thật ở đó.`, 'info', 9000);
+        } catch (e) { /* bỏ qua */ }
+      });
       return true;
     };
     if (!gan()) { let n = 0; const t = setInterval(() => { if (gan() || ++n > 20) clearInterval(t); }, 500); }
@@ -145,7 +157,8 @@ window.ModulePCCC = (function () {
     }
     return `<span style="color:#137333;">● Đang giám sát (${escapeHtml(noi)})</span> <span style="color:#5f6368;">`
       + `(model ${escapeHtml(w.model || '')}${(w.tenLop || []).length ? ' · lớp: ' + escapeHtml((w.tenLop || []).join(', ')) : ''}`
-      + `${w.soCanhBao ? ' · đã báo ' + w.soCanhBao : ''}${w.soLanDungLai ? ' · dựng lại ' + w.soLanDungLai + ' lần' : ''})</span>`;
+      + `${w.soCanhBao ? ' · đã báo ' + w.soCanhBao : ''}${w.soLanDungLai ? ' · dựng lại ' + w.soLanDungLai + ' lần' : ''}`
+      + `${w.soMauGia != null ? ' · nhớ ' + w.soMauGia + ' mẫu báo giả' + (w.hocBat === false ? ' (tắt)' : '') : ''}${w.aiBat ? ' · AI xác minh' : ''}${w.hocThieuCot ? ' · <span style="color:#c0392b;">chưa chạy migration_v941</span>' : ''})</span>`;
   }
 
   /* ---------- Tab Camera ---------- */
@@ -430,6 +443,16 @@ window.ModulePCCC = (function () {
   }
 
   /* ---------- Tab Lịch sử ---------- */
+  /* v11.54: ô Trạng thái. Dòng bị máy TỰ LỌC (chưa ai xác nhận) không đỏ, ghi rõ lý do; "(mẫu đã bỏ)" = mẫu từng làm sót cháy thật. */
+  function trangThaiHtml(r) {
+    if (!r.DaXacNhan) {
+      return r.TuLoc
+        ? `<span class="badge" style="background:#eceff1;color:#455a64;">Tự lọc</span><div style="font-size:11px;color:#5f6368;max-width:240px;">${escapeHtml(r.TuLoc)}</div>`
+        : '<span class="badge warn">Chưa xác nhận</span>';
+    }
+    if (r.LaChayThat) return '<span class="badge danger">Cháy thật</span>' + (r.TuLoc ? `<div style="font-size:11px;color:#c0392b;max-width:240px;">máy đã lọc nhầm: ${escapeHtml(r.TuLoc)}</div>` : '');
+    return '<span class="badge">Báo giả</span>' + (r.BoMau ? ' <span style="font-size:11px;color:#a06800;" title="Mẫu này từng làm bỏ sót cháy thật — không dùng để lọc nữa">(mẫu đã bỏ)</span>' : '');
+  }
   async function renderLichSu(perm) {
     const body = container.querySelector('#pcBody');
     let cams = [];
@@ -442,7 +465,7 @@ window.ModulePCCC = (function () {
           <label>Từ <input type="date" id="lsTu" value="${iso(truoc)}"></label>
           <label>Đến <input type="date" id="lsDen" value="${iso(homNay)}"></label>
           <select id="lsCam"><option value="">Mọi camera</option>${cams.map(c => `<option value="${c.Id}">${escapeHtml(c.TenCamera)}</option>`).join('')}</select>
-          <select id="lsTT"><option value="">Mọi trạng thái</option><option value="chua">Chưa xác nhận</option><option value="that">Cháy thật</option><option value="gia">Báo giả</option></select>
+          <select id="lsTT"><option value="">Mọi trạng thái</option><option value="chua">Chưa xác nhận</option><option value="that">Cháy thật</option><option value="gia">Báo giả</option><option value="tuloc">Tự lọc (máy hạ cấp)</option></select>
           <button class="btn secondary" id="lsXem">Xem</button>
           <span id="lsDem" style="color:#5f6368;"></span>
         </div>
@@ -456,22 +479,31 @@ window.ModulePCCC = (function () {
       const rows = d.rows || [];
       body.querySelector('#lsDem').textContent = `${rows.length} cảnh báo`;
       body.querySelector('#lsBang').innerHTML = `<table><thead><tr><th>#</th><th>Lúc</th><th>Camera</th><th>Loại</th><th>Tin cậy</th><th>Ảnh</th><th>Trạng thái</th><th>Người xác nhận</th><th>Ghi chú</th><th style="width:220px">Thao tác</th></tr></thead>
-        <tbody>${rows.map(r => `<tr${!r.DaXacNhan ? ' style="background:#fff3f3;"' : ''}>
+        <tbody>${rows.map(r => `<tr${r.DaXacNhan ? '' : (r.TuLoc ? ' style="background:#f3f5f7;"' : ' style="background:#fff3f3;"')}>
           <td>${r.Id}</td><td>${escapeHtml(r.ThoiGianPhatHien)}</td><td><b>${escapeHtml(r.TenCamera)}</b>${r.KhuVuc ? '<div style="font-size:11px;color:#5f6368;">' + escapeHtml(r.KhuVuc) + '</div>' : ''}</td>
           <td>${nhanLoai(r.LoaiCanhBao)}</td><td>${phanTram(r.DoTinCay)}</td>
-          <td>${r.DuongDanAnh ? `<a href="javascript:void(0)" class="ls-anh" data-id="${r.Id}"><img src="/api/pccc/alerts/${r.Id}/anh" style="width:72px;height:48px;object-fit:cover;border-radius:3px;" alt=""></a>` : '—'}</td>
-          <td>${!r.DaXacNhan ? '<span class="badge warn">Chưa xác nhận</span>' : (r.LaChayThat ? '<span class="badge danger">Cháy thật</span>' : '<span class="badge">Báo giả</span>')}</td>
+          <td>${r.DuongDanAnh ? `<a href="javascript:void(0)" class="ls-anh" data-id="${r.Id}"><img src="/api/pccc/alerts/${r.Id}/anh" style="width:72px;height:48px;object-fit:cover;border-radius:3px;" alt=""></a>` : '—'}${r.AnhGoc ? `<div><a href="/api/pccc/alerts/${r.Id}/anh?goc=1" target="_blank" rel="noopener" style="font-size:11px;">ảnh gốc</a></div>` : ''}</td>
+          <td>${trangThaiHtml(r)}</td>
           <td>${escapeHtml(r.TenNguoiXacNhan || '')}${r.ThoiGianXacNhan ? '<div style="font-size:11px;color:#5f6368;">' + escapeHtml(r.ThoiGianXacNhan) + '</div>' : ''}</td>
-          <td>${escapeHtml(r.GhiChuXuLy || '')}</td>
-          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button>` : ''}</td>
+          <td>${escapeHtml(r.GhiChuXuLy || '')}${r.AIKetLuan ? '<div style="font-size:11px;color:#5f6368;">🤖 ' + escapeHtml(r.AIKetLuan) + '</div>' : ''}</td>
+          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button> ` : ''}${perm.canEdit && r.DuongDanAnh ? `<button class="btn small secondary act-ai" data-id="${r.Id}" title="Gửi ảnh này cho AI hỏi có lửa/khói thật không — chỉ ghi kết luận, không đổi trạng thái">🤖 Hỏi AI</button>` : ''}</td>
         </tr>`).join('') || '<tr><td colspan="10" class="empty-hint">Không có cảnh báo trong khoảng này.</td></tr>'}</tbody></table>`;
       body.querySelectorAll('.ls-anh').forEach(a => a.addEventListener('click', () => {
         const r = rows.find(x => x.Id === Number(a.dataset.id));
         openModal(`<h3 style="margin:0 0 6px;">${nhanLoai(r.LoaiCanhBao)} — ${escapeHtml(r.TenCamera)} · ${escapeHtml(r.ThoiGianPhatHien)}</h3><img src="/api/pccc/alerts/${r.Id}/anh" style="max-width:min(92vw,1100px);max-height:75vh;display:block;" alt="">`);
       }));
-      const hoiGhiChu = (laThat) => laThat ? (prompt('Ghi chú xử lý (tuỳ chọn):') || '') : (prompt('Vì sao là báo giả? (giúp chỉnh vùng loại trừ / ngưỡng)') || '');
+      const hoiGhiChu = (laThat) => laThat ? (prompt('Ghi chú xử lý (tuỳ chọn):') || '') : (prompt('Vì sao là báo giả? (tuỳ chọn — máy sẽ NHỚ hình này: lần sau thấy hình giống, ở bất kỳ đâu, sẽ hạ cấp cảnh báo)') || '');
       body.querySelectorAll('.act-that').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), true, hoiGhiChu(true))) taiBang(); }));
       body.querySelectorAll('.act-gia').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), false, hoiGhiChu(false))) taiBang(); }));
+      /* v11.54: hỏi AI tay — thử AI với chính các ảnh báo giả cũ trước khi tin nó. Chỉ ghi kết luận. */
+      body.querySelectorAll('.act-ai').forEach(b => b.addEventListener('click', async () => {
+        b.disabled = true; b.textContent = '🤖 Đang hỏi…';
+        try {
+          const r = (await apiPost(`/api/pccc/alerts/${b.dataset.id}/ai`, {})).data;
+          toast(`${r.chu} · ${r.nha || ''} ${r.model || ''} · ${Math.round((r.ms || 0) / 100) / 10}s${r.loc ? ' ⇒ cảnh báo kiểu này sẽ được HẠ CẤP' : ' ⇒ vẫn BÁO TO'}`, r.loc ? 'info' : 'success', 9000);
+          taiBang();
+        } catch (e) { toast('AI: ' + e.message, 'error'); b.disabled = false; b.textContent = '🤖 Hỏi AI'; }
+      }));
     };
     body.querySelector('#lsXem').addEventListener('click', taiBang);
     taiBang();
@@ -553,6 +585,10 @@ window.ModulePCCC = (function () {
     /* v11.46: cấu hình gọi điện (kênh 5) + trạng thái khoá API từ máy chủ. */
     const g = Object.assign({ bat: false, nhaCungCap: '', soDienThoai: [], imGiay: 300, maSo: '114', esmsTemplateId: '' }, d.goi || {});
     const kg = (d.kenh && d.kenh.goi) || {};
+    /* v11.54: học báo giả theo hình + AI xác minh — cấu hình và trạng thái (số mẫu đang nhớ, thiếu cột v941, khoá AI). */
+    const h = Object.assign({ bat: true, nguongKhac: 10, soNgay: 30 }, d.hoc || {});
+    const a = Object.assign({ bat: true, nguongTinCay: 0.7, hetGioGiay: 15, model: '' }, d.ai || {});
+    const kh = (d.kenh && d.kenh.hoc) || {}, ka = (d.kenh && d.kenh.ai) || {};
     const veThreads = () => {
       const el = body.querySelector('#chThreads');
       el.innerHTML = threads.length ? threads.map((t, i) => `<div style="display:flex;gap:8px;align-items:center;margin:3px 0;"><span>${t.laNhom ? '👥' : '👤'} <b>${escapeHtml(t.ten || '(không tên)')}</b> <code>${escapeHtml(t.threadId)}</code></span>${perm.canEdit ? `<a href="javascript:void(0)" data-i="${i}" class="chBo">✕</a>` : ''}</div>`).join('')
@@ -610,6 +646,18 @@ window.ModulePCCC = (function () {
         ${perm.canEdit ? `<div class="form-row"><label>Gọi thử</label>
           <input id="chGoiSoThu" placeholder="số nhận cuộc gọi thử" style="width:180px;font-family:monospace;"> <button class="btn small secondary" id="chGoiThu">📞 Gọi thử</button> <span id="chGoiKq" style="font-size:13px;color:#5f6368;"></span>
           <span style="color:#5f6368;font-size:12px;">💾 Lưu trước rồi mới gọi thử. Gọi thử tính tiền như gọi thật, bỏ qua khoảng im lặng.</span></div>` : ''}
+        <h4 style="margin:14px 0 6px;">🧠 Học báo giả &amp; AI xác minh <span style="font-weight:400;color:#5f6368;font-size:12px;">(chỉ HẠ CẤP: vẫn ghi Lịch sử + báo nhẹ trong app, không gọi / Telegram / Zalo / đẩy)</span></h4>
+        ${kh.thieuCot ? '<div style="color:#c0392b;background:#fdecea;border:1px solid #f5c6c2;border-radius:4px;padding:6px 8px;margin:0 0 6px;">Máy chủ chưa chạy <code>database\\migration_v941.sql</code> — chưa nhớ được mẫu, AI chưa xác minh. Chạy: <code>sqlcmd -S . -E -d QLNoiBo -i database\\migration_v941.sql</code> (không cần restart).</div>' : ''}
+        <div class="form-row"><label><input type="checkbox" id="chHocBat" ${h.bat ? 'checked' : ''} ${perm.canEdit ? '' : 'disabled'}> Nhớ ảnh báo giả — lần sau thấy <b>hình giống</b> (bất kỳ chỗ nào, camera nào) thì hạ cấp</label>
+          <span style="color:#5f6368;font-size:12px;">Đang nhớ <b>${Number(kh.soMau) || 0}</b> mẫu = các dòng bạn bấm 🚫 Báo giả trong ${Number(h.soNgay)} ngày qua (so bằng mã băm VÙNG phát hiện trên ảnh gốc, không so vị trí). Bấm ✅ Cháy thật trên dòng bị tự lọc là mẫu đó bị bỏ.</span></div>
+        <div class="form-row"><label>Độ giống tối đa</label><input id="chHocNguong" type="number" min="0" max="32" value="${Number(h.nguongKhac)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> bit khác / 64
+          <span style="color:#5f6368;font-size:12px;">— 10 = khá giống (mặc định); 5 = rất chặt (ít lọc); 16 = lỏng (dễ lọc nhầm cháy thật).</span></div>
+        <div class="form-row"><label>Nhớ mẫu trong</label><input id="chHocNgay" type="number" min="1" max="365" value="${Number(h.soNgay)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> ngày</div>
+        <div class="form-row"><label><input type="checkbox" id="chAiBat" ${a.bat ? 'checked' : ''} ${perm.canEdit ? '' : 'disabled'}> Gửi ảnh cho AI xác minh trước khi báo (Gemini / ChatGPT — khoá và model của Báo cáo › AI rà soát)</label>
+          <span style="color:#5f6368;font-size:12px;">Khoá AI: ${ka.coKhoa ? '<span style="color:#137333;">● có (' + escapeHtml(ka.nha || '') + ' · ' + escapeHtml(ka.model || '') + ')</span>' : '<span style="color:#c0392b;">● chưa có</span> — nhập ở Báo cáo › AI rà soát › Cấu hình hoặc GEMINI_API_KEY / OPENAI_API_KEY trong .env'}. AI lỗi, hết giờ hay không chắc ⇒ <b>vẫn báo to</b>. Ảnh camera xưởng sẽ gửi ra Google/OpenAI; mỗi cảnh báo tốn một lần gọi API.</span></div>
+        <div class="form-row"><label>AI phải chắc từ</label><input id="chAiNguong" type="number" step="0.05" min="0.5" max="1" value="${Number(a.nguongTinCay)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> mới được hạ cấp
+          · chờ AI tối đa <input id="chAiGio" type="number" min="5" max="60" value="${Number(a.hetGioGiay)}" style="width:70px;" ${perm.canEdit ? '' : 'disabled'}> giây (gọi điện / Telegram chậm thêm chừng đó)
+          · model riêng <input id="chAiModel" value="${escapeHtml(a.model || '')}" placeholder="(theo AI rà soát)" style="width:200px;font-family:monospace;" ${perm.canEdit ? '' : 'disabled'}></div>
         <div class="form-row"><label><input type="checkbox" id="chCoi" ${d.coiBaoDong !== false ? 'checked' : ''} ${perm.canEdit ? '' : 'disabled'}> Phát còi trên trình duyệt khi có cảnh báo</label></div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
           ${perm.canEdit ? '<button class="btn" id="chLuu">💾 Lưu</button><button class="btn secondary" id="chTest">📨 Gửi thử Telegram + Zalo</button>' : ''}
@@ -635,7 +683,9 @@ window.ModulePCCC = (function () {
           soDienThoai: body.querySelector('#chGoiSo').value, imGiay: Number(body.querySelector('#chGoiIm').value) || 300,
           maSo: body.querySelector('#chGoiMa').value.trim(), esmsTemplateId: body.querySelector('#chGoiTpl').value.trim()
         };
-        await apiPut('/api/pccc/cauhinh', { zaloNguoiGuiUserId: Number(body.querySelector('#chNguoiGui').value), zaloThreads: threads, coiBaoDong: body.querySelector('#chCoi').checked, goi });
+        const hoc = { bat: body.querySelector('#chHocBat').checked, nguongKhac: Number(body.querySelector('#chHocNguong').value), soNgay: Number(body.querySelector('#chHocNgay').value) };
+        const ai = { bat: body.querySelector('#chAiBat').checked, nguongTinCay: Number(body.querySelector('#chAiNguong').value), hetGioGiay: Number(body.querySelector('#chAiGio').value), model: body.querySelector('#chAiModel').value.trim() };
+        await apiPut('/api/pccc/cauhinh', { zaloNguoiGuiUserId: Number(body.querySelector('#chNguoiGui').value), zaloThreads: threads, coiBaoDong: body.querySelector('#chCoi').checked, goi, hoc, ai });
         toast('Đã lưu kênh báo.', 'success');
       } catch (e) { toast(e.message, 'error'); }
     });

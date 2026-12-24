@@ -13,8 +13,10 @@
         ├─ ghi nhịp tim backend\pccc_alerts\_worker.json
         └─ POST /api/pccc/alert  (header x-internal-key = PCCC_INTERNAL_KEY trong .env)
      Node (file này)
-        ├─ lưu CanhBaoChay, trả 202 NGAY cho worker
-        └─ rồi mới phát 4 kênh (utils/pcccThongBao.js): SSE + Web Push + Telegram + Zalo
+        ├─ lưu CanhBaoChay (v11.54: qua pcccGiamSat.ghiCanhBao — cùng chỗ ghi với luồng giám sát trong Node), trả 202 NGAY
+        └─ rồi mới phát (pcccGiamSat.phatSauKhiGhi): khớp mẫu báo giả / AI nói không ⇒ hạ cấp; còn lại 5 kênh (utils/pcccThongBao.js)
+     v11.54 (Nguyen 24/12: "A+C"): học báo giả theo HÌNH (pcccHocGia) + AI xác minh (pcccAI); 7 cột migration_v941 trên CanhBaoChay;
+       confirm "Cháy thật" trên dòng bị tự lọc ⇒ bỏ mẫu (BoMau = 1); POST /alerts/:id/ai hỏi AI tay; Lịch sử lọc "Tự lọc".
 
    Dự án KHÔNG có Socket.io và KHÔNG có ffmpeg — xem ghi chú ở pcccThongBao.js và fire_worker.py.
    ================================================================================================ */
@@ -83,28 +85,18 @@ router.post('/alert', express.json({ limit: '64kb' }), async (req, res) => {
     if (!(cameraId > 0) || !['FIRE', 'SMOKE'].includes(loai) || !(doTinCay >= 0 && doTinCay <= 1)) {
       return res.status(400).json({ success: false, message: 'Thiếu/sai cameraId, loai (FIRE|SMOKE) hoặc doTinCay (0..1).' });
     }
-    const cam = (await pool.request().input('id', sql.Int, cameraId)
-      .query('SELECT Id, TenCamera, KhuVuc FROM CameraPCCC WHERE Id = @id')).recordset[0];
-    if (!cam) return res.status(404).json({ success: false, message: 'Camera không tồn tại: ' + cameraId });
-
-    const ins = (await pool.request()
-      .input('cam', sql.Int, cameraId).input('loai', sql.VarChar(10), loai)
-      .input('tc', sql.Float, doTinCay).input('anh', sql.NVarChar(260), tenFile)
-      .input('luc', sql.DateTime2, b.luc ? new Date(b.luc) : new Date())
-      .query(`INSERT INTO CanhBaoChay (CameraId, LoaiCanhBao, DoTinCay, DuongDanAnh, ThoiGianPhatHien)
-              OUTPUT INSERTED.Id, INSERTED.ThoiGianPhatHien
-              VALUES (@cam, @loai, @tc, @anh, @luc)`)).recordset[0];
+    /* v11.54: ghi + phát đi qua ĐÚNG đường của luồng giám sát trong Node (pcccGiamSat.ghiCanhBao / phatSauKhiGhi) — một chỗ ghi,
+       một chỗ quyết hạ cấp (học báo giả, AI xác minh). Worker ngoài có thể gửi kèm hash / hop (tỷ lệ) / anhGoc nếu tự tính được. */
+    let gs;
+    try { gs = require('../utils/pcccGiamSat'); }
+    catch (e) { return res.status(503).json({ success: false, message: 'Máy chủ thiếu utils/pcccGiamSat.js — chạy lại COPY_LEN_MAY_CHU.bat.' }); }
+    const luc = b.luc && !isNaN(new Date(b.luc)) ? new Date(b.luc) : new Date();
+    const cb = await gs.ghiCanhBao(pool, { cameraId, loai, doTinCay, tenFile, luc, hash: b.hash, hop: b.hop, anhGoc: b.anhGoc ? path.basename(String(b.anhGoc)) : null });
+    if (!cb) return res.status(404).json({ success: false, message: 'Camera không tồn tại: ' + cameraId });
 
     /* Trả lời worker NGAY — Telegram có thể mất tới 20 giây, worker không được đứng chờ. */
-    res.status(202).json({ success: true, data: { id: ins.Id } });
-
-    const cb = { Id: ins.Id, CameraId: cam.Id, TenCamera: cam.TenCamera, KhuVuc: cam.KhuVuc,
-      LoaiCanhBao: loai, DoTinCay: doTinCay, DuongDanAnh: tenFile, ThoiGianPhatHien: new Date() };   // v11.51: không dùng Date của mssql (lệch +7h), xem pcccGiamSat
-    setImmediate(() => {
-      thongBao.phatTatCa(pool, cb)
-        .then(kq => console.log(`[pccc] #${cb.Id} ${loai} ${cam.TenCamera}: sse=${kq.trongApp.sse} push=${kq.trongApp.push} telegram=${kq.telegram.ok ? 'ok' : (kq.telegram.boQua || kq.telegram.loi)} zalo=${kq.zalo.ok ? kq.zalo.gui : (kq.zalo.boQua || 'loi')}`))
-        .catch(e => console.error('[pccc] phat canh bao:', e.message));
-    });
+    res.status(202).json({ success: true, data: { id: cb.Id } });
+    setImmediate(() => { gs.phatSauKhiGhi(pool, cb).catch(e => console.error('[pccc] phat canh bao:', e.message)); });
   } catch (e) { if (!res.headersSent) loi(res, e, 500); else console.error('[pccc] alert:', e.message); }
 });
 
@@ -318,6 +310,10 @@ const COT_CB = `c.Id, c.CameraId, cam.TenCamera, cam.KhuVuc, c.LoaiCanhBao, c.Do
        c.DaXacNhan, c.LaChayThat, c.NguoiXacNhan, u.HoTen AS TenNguoiXacNhan,
        CONVERT(varchar(19), c.ThoiGianXacNhan, 120) AS ThoiGianXacNhan, c.GhiChuXuLy`;
 const TU_CB = `FROM CanhBaoChay c JOIN CameraPCCC cam ON cam.Id = c.CameraId LEFT JOIN Users u ON u.UserID = c.NguoiXacNhan`;
+/* v11.54: 6 cột của migration_v941 — có thì trả thêm (Lịch sử hiện Tự lọc / AI / mẫu đã bỏ / ảnh gốc), thiếu thì như cũ. */
+const COT_CB_V941 = `, c.TuLoc, c.TuLocTheoId, c.AIKetLuan, c.AnhGoc, c.Hop, c.BoMau`;
+async function coV941(pool) { try { return await require('../utils/pcccGiamSat').coCotV941(pool); } catch (e) { return false; } }
+async function cotCB(pool) { return COT_CB + ((await coV941(pool)) ? COT_CB_V941 : ''); }
 
 router.get('/alerts', ...XEM, requireChucNang('PCCC', 'lichsu'), async (req, res) => {
   try {
@@ -331,8 +327,10 @@ router.get('/alerts', ...XEM, requireChucNang('PCCC', 'lichsu'), async (req, res
     if (req.query.trangThai === 'chua') dk.push('c.DaXacNhan = 0');
     if (req.query.trangThai === 'that') dk.push('c.DaXacNhan = 1 AND c.LaChayThat = 1');
     if (req.query.trangThai === 'gia') dk.push('c.DaXacNhan = 1 AND c.LaChayThat = 0');
+    const co941 = await coV941(pool);
+    if (req.query.trangThai === 'tuloc' && co941) dk.push('c.TuLoc IS NOT NULL');   // v11.54: máy tự hạ cấp (giống báo giả / AI)
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
-    const rows = (await rq.query(`SELECT TOP ${limit} ${COT_CB} ${TU_CB} ${dk.length ? 'WHERE ' + dk.join(' AND ') : ''} ORDER BY c.ThoiGianPhatHien DESC`)).recordset;
+    const rows = (await rq.query(`SELECT TOP ${limit} ${await cotCB(pool)} ${TU_CB} ${dk.length ? 'WHERE ' + dk.join(' AND ') : ''} ORDER BY c.ThoiGianPhatHien DESC`)).recordset;
     res.json({ success: true, data: { coBang: true, rows } });
   } catch (e) { loi(res, e); }
 });
@@ -342,8 +340,9 @@ router.get('/alerts/moi', requireAuth, async (req, res) => {
   try {
     const pool = await getPool();
     if (!(await coBang(pool))) return res.json({ success: true, data: [] });
+    /* v11.54: dòng máy đã TỰ LỌC không kéo lên popup đỏ cho người vào muộn (chỉ còn trong Lịch sử). */
     const rows = (await pool.request().query(
-      `SELECT TOP 5 ${COT_CB} ${TU_CB} WHERE c.DaXacNhan = 0 AND c.ThoiGianPhatHien >= DATEADD(hour, -24, SYSDATETIME()) ORDER BY c.ThoiGianPhatHien DESC`)).recordset;
+      `SELECT TOP 5 ${await cotCB(pool)} ${TU_CB} WHERE c.DaXacNhan = 0${(await coV941(pool)) ? ' AND c.TuLoc IS NULL' : ''} AND c.ThoiGianPhatHien >= DATEADD(hour, -24, SYSDATETIME()) ORDER BY c.ThoiGianPhatHien DESC`)).recordset;
     res.json({ success: true, data: rows });
   } catch (e) { loi(res, e); }
 });
@@ -353,9 +352,11 @@ router.get('/alerts/moi', requireAuth, async (req, res) => {
 router.get('/alerts/:id/anh', requireAuth, async (req, res) => {
   try {
     const pool = await getPool();
+    const co941 = await coV941(pool);
     const r = (await pool.request().input('id', sql.Int, parseInt(req.params.id, 10) || 0)
-      .query('SELECT DuongDanAnh FROM CanhBaoChay WHERE Id=@id')).recordset[0];
-    const anh = r && thongBao.docAnh(r.DuongDanAnh);
+      .query(`SELECT DuongDanAnh${co941 ? ', AnhGoc' : ''} FROM CanhBaoChay WHERE Id=@id`)).recordset[0];
+    /* v11.54: ?goc=1 ⇒ ảnh GỐC chưa vẽ khung (nếu có) — để xem lại báo giả không bị khung đỏ đánh lừa. */
+    const anh = r && ((req.query.goc === '1' && co941 && thongBao.docAnh(r.AnhGoc)) || thongBao.docAnh(r.DuongDanAnh));
     if (!anh) return res.status(404).json({ success: false, message: 'Không có ảnh.' });
     res.set('Cache-Control', 'private, max-age=86400');
     res.type(anh.mime).send(anh.buffer);
@@ -374,12 +375,49 @@ router.put('/alerts/:id/confirm', requireAuth, async (req, res) => {
       .query(`UPDATE CanhBaoChay SET DaXacNhan = 1, LaChayThat = @that, NguoiXacNhan = @u, ThoiGianXacNhan = SYSDATETIME(), GhiChuXuLy = @gc
               WHERE Id = @id`);
     if (!r.rowsAffected[0]) return res.status(404).json({ success: false, message: 'Cảnh báo không tồn tại.' });
+    /* v11.54 — HỌC BÁO GIẢ: bấm 🚫 Báo giả ⇒ dòng này (có AnhHash) thành MẪU, lần sau hình giống thì hạ cấp.
+       Bấm ✅ Cháy thật trên dòng đã bị TỰ LỌC theo mẫu ⇒ mẫu đó BỎ (BoMau = 1) — mẫu từng làm bỏ sót cháy thật không được dùng nữa.
+       Cả hai: nạp lại mẫu vào luồng giám sát NGAY. Thiếu cột v941 / giám sát chưa bật / thiếu file ⇒ bỏ qua êm. */
+    try {
+      const gs = require('../utils/pcccGiamSat');
+      if (await gs.coCotV941(pool)) {
+        if (laThat) {
+          const bo = await pool.request().input('id', sql.Int, id)
+            .query('UPDATE m SET m.BoMau = 1 FROM CanhBaoChay m JOIN CanhBaoChay c ON c.TuLocTheoId = m.Id WHERE c.Id = @id AND m.BoMau = 0');
+          if (bo.rowsAffected[0]) console.warn(`[pccc] #${id} la chay that nhung da bi tu loc theo mau — da bo mau do (BoMau = 1).`);
+        }
+        gs.lamTuoiMauGia();
+      }
+    } catch (e) { /* giám sát chưa bật / thiếu file — bỏ qua */ }
     /* Báo cho mọi trình duyệt khác tắt popup — cùng đường SSE. */
     try {
       const bus = require('../utils/chatBus');
       bus.guiToi(bus.danhSachOnline(), 'pccc_da_xac_nhan', { id, laChayThat: laThat, boi: req.session.user.hoTen || req.session.user.username || '' });
     } catch (e) { /* bỏ qua */ }
     res.json({ success: true });
+  } catch (e) { loi(res, e); }
+});
+
+/* v11.54: HỎI AI TAY trên ảnh đã lưu — để thử AI với chính các ảnh báo giả cũ (áo đỏ…) trước khi tin nó. CHỈ ghi AIKetLuan,
+   KHÔNG đổi TuLoc / trạng thái (hạ cấp tự động chỉ xảy ra lúc cảnh báo mới về). Tính tiền API như một lần xác minh thật. */
+router.post('/alerts/:id/ai', ...SUA, requireChucNang('PCCC', 'lichsu'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10) || 0;
+    const gs = require('../utils/pcccGiamSat');
+    if (!(await gs.coCotV941(pool))) return res.status(503).json({ success: false, message: 'Máy chủ chưa chạy database\\migration_v941.sql (7 cột học báo giả / AI trên CanhBaoChay).' });
+    const r = (await pool.request().input('id', sql.Int, id).query(`SELECT ${COT_CB}${COT_CB_V941} ${TU_CB} WHERE c.Id = @id`)).recordset[0];
+    if (!r) return res.status(404).json({ success: false, message: 'Cảnh báo không tồn tại.' });
+    const goc = thongBao.docAnh(r.AnhGoc);
+    const anh = goc || thongBao.docAnh(r.DuongDanAnh);
+    if (!anh) return res.status(404).json({ success: false, message: 'Cảnh báo này không còn ảnh để hỏi AI.' });
+    let hop = null;
+    try { hop = JSON.parse(r.Hop || 'null'); } catch (e) { hop = null; }
+    const vung = goc && Array.isArray(hop) && hop.length === 4 ? hop.map(v => Math.round(Number(v) * 100)) : (goc ? null : 'khung');
+    const ch = await cauHinh.doc(pool);
+    const kq = await require('../utils/pcccAI').xacMinh(pool, { buffer: anh.buffer, mime: anh.mime, vung }, r, ch.ai);
+    await pool.request().input('id', sql.Int, id).input('ai', sql.NVarChar(500), kq.chu).query('UPDATE CanhBaoChay SET AIKetLuan = @ai WHERE Id = @id');
+    res.json({ success: true, data: { coChay: kq.coChay, coKhoi: kq.coKhoi, tinCay: kq.tinCay, lyDo: kq.lyDo, loc: kq.loc, chu: kq.chu, nha: kq.nha, model: kq.model, ms: kq.ms, anhGoc: !!goc } });
   } catch (e) { loi(res, e); }
 });
 
@@ -435,13 +473,21 @@ router.get('/cauhinh', ...XEM, requireChucNang('PCCC', 'cauhinh'), async (req, r
       /* zaloCaNhan.trangThai(uid) → { trangThai, dangNoi, tenZalo, … } — `dangNoi` = có api sống. */
       for (const u of users) { try { const t = Zc.trangThai(u.UserID); zalo[u.UserID] = !!(t && t.dangNoi); } catch (e) { zalo[u.UserID] = false; } }
     } catch (e) { zalo = null; }   // chưa cài zca-js
-    res.json({ success: true, data: { ...ch, kenh: cauHinh.trangThaiKenh(), users, zaloPhien: zalo } });
+    /* v11.54: trạng thái học báo giả (số mẫu đang nhớ, thiếu cột v941?) + AI (có khoá? nhà/model) — KHÔNG trả khoá ra ngoài. */
+    let hoc = { soMau: 0, thieuCot: true }, ai = { coKhoa: false, nha: '', model: '' };
+    try { const m = await require('../utils/pcccGiamSat').dsMauGia(pool, ch); hoc = { soMau: m.ds.length, thieuCot: m.thieuCot }; } catch (e) { /* thiếu file — bỏ qua */ }
+    try { ai = await require('../utils/pcccAI').trangThai(pool, ch.ai && ch.ai.model); } catch (e) { /* thiếu file — bỏ qua */ }
+    res.json({ success: true, data: { ...ch, kenh: Object.assign(cauHinh.trangThaiKenh(), { hoc, ai }), users, zaloPhien: zalo } });
   } catch (e) { loi(res, e); }
 });
 
 router.put('/cauhinh', ...SUA, requireChucNang('PCCC', 'cauhinh'), async (req, res) => {
-  try { res.json({ success: true, data: await cauHinh.luu(await getPool(), req.body || {}) }); }
-  catch (e) { loi(res, e); }
+  try {
+    const ch = await cauHinh.luu(await getPool(), req.body || {});
+    /* v11.54: ngưỡng giống / số ngày / bật-tắt học đổi ⇒ đẩy sang luồng giám sát ngay. */
+    try { require('../utils/pcccGiamSat').lamTuoiMauGia(); } catch (e) { /* chưa bật — bỏ qua */ }
+    res.json({ success: true, data: ch });
+  } catch (e) { loi(res, e); }
 });
 
 /* Gửi thử Telegram + Zalo với một cảnh báo GIẢ (không ghi CSDL, không SSE/còi) để kiểm kênh. */

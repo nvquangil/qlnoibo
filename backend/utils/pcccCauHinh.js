@@ -18,7 +18,14 @@ const KHOA = 'PCCC';
 /* v11.46: goi — kênh 5 GỌI ĐIỆN (eSMS / SpeedSMS, xem utils/pcccGoiDien.js). Số điện thoại, bật/tắt, nhà cung cấp, mẫu, mã,
    khoảng im: chọn trên màn. Khoá API vẫn chỉ ở .env. */
 const GOI_MAC_DINH = Object.freeze({ bat: false, nhaCungCap: '', soDienThoai: Object.freeze([]), imGiay: 300, maSo: '114', esmsTemplateId: '' });
-const MAC_DINH = Object.freeze({ zaloNguoiGuiUserId: 0, zaloThreads: [], coiBaoDong: true, goi: GOI_MAC_DINH });
+/* v11.54 (Nguyen 24/12: "nhớ báo giả chỉ theo hình ảnh… ảnh gửi AI để xác minh"):
+     hoc — nhớ mẫu báo giả theo HÌNH (pcccHocGia): bật, số bit khác tối đa / 64 (10 = khá giống), nhớ bao nhiêu ngày.
+     ai  — AI xác minh trước khi báo (pcccAI): bật, AI phải chắc ≥ nguongTinCay mới được hạ cấp, chờ tối đa hetGioGiay, model riêng
+           (trống = theo AI rà soát). Khoá API vẫn chỉ ở AI_AUDIT / .env — không cấu hình AI thứ hai.
+   Mặc định BẬT cả hai: Nguyen đã chấp nhận ảnh camera đi ra Google/OpenAI; chưa có khoá thì AI tự bỏ qua (fail-open). */
+const HOC_MAC_DINH = Object.freeze({ bat: true, nguongKhac: 10, soNgay: 30 });
+const AI_MAC_DINH = Object.freeze({ bat: true, nguongTinCay: 0.7, hetGioGiay: 15, model: '' });
+const MAC_DINH = Object.freeze({ zaloNguoiGuiUserId: 0, zaloThreads: [], coiBaoDong: true, goi: GOI_MAC_DINH, hoc: HOC_MAC_DINH, ai: AI_MAC_DINH });
 let _cache = null;
 
 function chuan(v) {
@@ -31,7 +38,31 @@ function chuan(v) {
       .filter(t => t.threadId)
       .slice(0, 50),
     coiBaoDong: o.coiBaoDong !== false,
-    goi: chuanGoi(o.goi)
+    goi: chuanGoi(o.goi),
+    hoc: chuanHoc(o.hoc),
+    ai: chuanAI(o.ai)
+  };
+}
+
+/* v11.54: kẹp số cho chắc — bit khác 0..32 (quá 32/64 là "khác hẳn"), ngày 1..365. */
+function chuanHoc(h) {
+  const o = (h && typeof h === 'object') ? h : {};
+  const ng = parseInt(o.nguongKhac, 10), n = parseInt(o.soNgay, 10);
+  return {
+    bat: o.bat !== false,
+    nguongKhac: Number.isFinite(ng) ? Math.min(32, Math.max(0, ng)) : HOC_MAC_DINH.nguongKhac,
+    soNgay: Number.isFinite(n) ? Math.min(365, Math.max(1, n)) : HOC_MAC_DINH.soNgay
+  };
+}
+/* v11.54: ngưỡng chắc 0,5..1 (dưới 0,5 là AI đang đoán — không được phép hạ cấp), chờ 5..60 giây, model chỉ ký tự an toàn. */
+function chuanAI(a) {
+  const o = (a && typeof a === 'object') ? a : {};
+  const tc = Number(o.nguongTinCay), hg = parseInt(o.hetGioGiay, 10);
+  return {
+    bat: o.bat !== false,
+    nguongTinCay: Number.isFinite(tc) ? Math.min(1, Math.max(0.5, tc)) : AI_MAC_DINH.nguongTinCay,
+    hetGioGiay: Number.isFinite(hg) ? Math.min(60, Math.max(5, hg)) : AI_MAC_DINH.hetGioGiay,
+    model: String(o.model == null ? '' : o.model).trim().replace(/[^\w.\-:\/]/g, '').slice(0, 80)
   };
 }
 
@@ -106,4 +137,4 @@ function trangThaiKenh() {
   };
 }
 
-module.exports = { doc, luu, chuan, chuanGoi, trangThaiKenh, telegramChatIdPccc, KHOA, MAC_DINH };
+module.exports = { doc, luu, chuan, chuanGoi, chuanHoc, chuanAI, trangThaiKenh, telegramChatIdPccc, KHOA, MAC_DINH };

@@ -10479,3 +10479,66 @@ không thuộc bản này). 20 bộ kiểm 0 lỗi.
 
 **Giả định để Nguyen bác**: ảnh gửi **ngay** sau khi lưu phiếu, không hỏi lại (lưu phiếu đã là hành động chủ ý). Chữ kèm ảnh vẫn là một
 dòng "Phiếu bán hàng số … — tổng … đ" như nút 🖼️ cũ; muốn bỏ luôn dòng đó thì nói.
+
+## §130. v11.54 — PCCC **học báo giả theo HÌNH** (không theo chỗ) + **AI xác minh** ảnh trước khi báo — migration_v941
+
+> Nguyen 24/12/2026 (sau ảnh Lịch sử: 3 báo giả 66–74 %, 1 cháy thật 68 %, ghi chú "Áo mầu đỏ"): *"pccc có cơ chế học để loại giả dần không"*
+> → *"PCCC A+C nhớ báo giả nhưng chỉ theo hình ảnh, ko theo chỗ vì có thể di chuyển nhiều chỗ, ảnh gửi AI để xác minh chính xác"*
+
+**Trước**: bấm 🚫 Báo giả chỉ ghi CSDL; luồng phát hiện không đọc lại. Ba bộ lọc đều tĩnh (ngưỡng theo camera, vùng loại trừ vẽ tay,
+khung liên tiếp + cooldown). Độ tin cậy không tách được giả/thật (giả 66–74 %, thật 68 %).
+
+**Nay — hai lớp, cùng một luật an toàn "chỉ HẠ CẤP"**:
+- **A. Nhớ báo giả theo hình** (`utils/pcccHocGia.js`): mỗi cảnh báo luồng phụ ghi thêm **ảnh gốc** `goc_*.jpg` (chưa vẽ khung) và **mã băm
+  aHash 64 bit của VÙNG phát hiện** trên ảnh gốc (dùng lại `kiemVaiPhanTich.thuNho/aHash/hamming`, §0.2). **Mẫu** = chính dòng
+  `CanhBaoChay` mà NGƯỜI bấm 🚫 Báo giả (có `AnhHash`, `BoMau = 0`, xác nhận trong N ngày) — không bảng mới. Luồng chính đẩy mẫu sang
+  luồng phụ cùng nhịp 5 phút với camera và **ngay** khi có người xác nhận / lưu cấu hình. Phát hiện mới có hash khác ≤ N bit (mặc định
+  10/64) so với một mẫu bất kỳ — **không xét camera, không xét vị trí** — ⇒ `TuLoc = "Giống báo giả #12 (khác 6/64 bit)"`.
+  Bấm ✅ Cháy thật trên dòng bị tự lọc ⇒ mẫu #12 **bị bỏ** (`BoMau = 1`), nạp lại ngay. Dòng máy tự lọc **không** tự thành mẫu
+  (chỉ dòng người xác nhận) — máy không tự củng cố cái sai.
+- **C. AI xác minh** (`utils/pcccAI.js`): chưa khớp mẫu và AI bật ⇒ gửi **ảnh gốc** + vùng (%) cho Gemini/ChatGPT (lớp nối
+  `aiAudit/nhaCungCap.goi` có ảnh; nhà/khoá/model lấy từ AI rà soát qua hàm mới `aiAudit/cauHinh.nhaVaModel` — Kiểm vải v11.48 đổi sang
+  dùng chung). AI trả JSON `{coChay, coKhoi, tinCay, lyDo}`. **Chỉ hạ cấp khi KHÔNG lửa, KHÔNG khói và chắc ≥ 0,7** ⇒ `TuLoc = "AI: không
+  thấy lửa/khói (0.92) — áo đỏ trên bàn"`. 🔴 **Fail-open**: AI lỗi / hết giờ (mặc định 15 s) / chưa khoá / JSON hỏng / không chắc / có
+  khói ⇒ **báo to như không có AI**. AI nói CÓ cháy ⇒ kết luận AI đi kèm popup, Telegram, Zalo (`🤖 AI: có lửa (0.9) — …`).
+- **Hạ cấp** = vẫn ghi `CanhBaoChay` (cột `TuLoc`, `TuLocTheoId`, `AIKetLuan`), SSE nhẹ `pccc_tu_loc` ⇒ toast cho ai có mục PCCC;
+  **không** popup đỏ, còi, push, Telegram, Zalo, gọi điện. Lịch sử: badge **Tự lọc** + lý do, lọc "Tự lọc (máy hạ cấp)", link **ảnh gốc**,
+  nút **🤖 Hỏi AI** (thử AI với chính ảnh báo giả cũ — chỉ ghi kết luận, không đổi trạng thái), "(mẫu đã bỏ)", "máy đã lọc nhầm".
+  `/alerts/moi` không kéo dòng tự lọc lên popup cho người vào muộn.
+- **Một chỗ ghi**: `pcccGiamSat.ghiCanhBao` + `phatSauKhiGhi` dùng cho cả luồng phụ lẫn webhook `POST /api/pccc/alert` (worker Python
+  ngoài — route không còn INSERT riêng). Thiếu cột v941 ⇒ ghi như cũ, không học, không AI, màn Kênh báo nói rõ (§0.1-3).
+- **Cấu hình** (Kênh báo › 🧠 Học báo giả & AI xác minh, lưu trong CauHinh PCCC `hoc` / `ai`): bật nhớ, độ giống tối đa (bit), nhớ bao nhiêu
+  ngày (30); bật AI, AI phải chắc từ (0,7), chờ tối đa (15 s), model riêng. **Mặc định bật cả hai** (Nguyen đã chấp nhận ảnh đi ra
+  Google/OpenAI; chưa có khoá thì AI tự bỏ qua). Dòng trạng thái giám sát: "nhớ N mẫu báo giả · AI xác minh".
+- **migration_v941.sql**: 7 cột `CanhBaoChay` (AnhHash, Hop, AnhGoc, TuLoc, TuLocTheoId, AIKetLuan, BoMau), gác COL_LENGTH, chỉ `--`;
+  đã gộp vào `CAI_DAT_DAY_DU.sql` (173 mục); `kiem_cot_migration` biết v941. Không cần restart: giám sát dò cột ở cảnh báo kế tiếp.
+
+**Bộ kiểm** `kiem_pccc.js` mục 17 (chạy thật): `soKhop`/`chuanHash`/`hopTyLe`; **chứng minh "theo hình, không theo chỗ"** bằng sharp — cùng một
+vật ở hai chỗ khác nhau ⇒ hash khác ≤ 4 bit, vật khác ở cùng chỗ ⇒ khác > 10 bit; `phanTichJson`/`quyetDinh` (không chắc 0,6 hay có khói ⇒
+không hạ cấp); `xacMinh` với nhaCungCap giả (gọi đúng tham số, model riêng thắng, lỗi ⇒ ném, treo ⇒ hết giờ 1 s ⇒ ném, chữ không JSON ⇒ ném);
+cấu hình kẹp; worker/giamSat/route/thông báo/màn hình/migration/.bat/?v=. Ba phép kiểm cũ đổi theo (§5): 202 qua `gs.phatSauKhiGhi`,
+giờ = `luc`, Lưu gửi `goi, hoc, ai`. Vấp trong phiên: (1) bộ kiểm đoán sai `ff…00` chỉ cách `ff…ff` 8 bit (≤ 10 ⇒ khớp) — sửa dữ liệu thử;
+(2) `setTimeout(...).unref()` trong hẹn giờ AI làm Node **thoát giữa chừng** khi không còn việc khác (bộ kiểm) — bỏ unref, luôn clearTimeout.
+Kết quả 20 bộ kiểm 0 lỗi; `kiem_ai_audit` vẫn 6 đỏ cũ.
+
+**Nguyen làm**:
+1. `COPY_LEN_MAY_CHU.bat` (20 file, tự restart).
+2. Trên máy chủ: `sqlcmd -S . -E -d QLNoiBo -i database\migration_v941.sql` (hoặc chạy `CAI_DAT_DAY_DU.sql` khi cài mới). Không cần restart.
+3. Khoá AI: đã có ở Báo cáo › AI rà soát (hoặc `GEMINI_API_KEY`/`OPENAI_API_KEY` trong `.env`) thì AI chạy ngay; Kênh báo hiện "Khoá AI: ● có".
+4. Thử ngay với dữ liệu cũ: PCCC › Lịch sử › dòng #1/#2 (áo đỏ) › **🤖 Hỏi AI** → đọc kết luận. Bấm 🚫 Báo giả trên các dòng mới (có hash) để
+   máy bắt đầu nhớ (3 báo giả cũ chưa có hash — chưa thành mẫu).
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Chạy migration xong, mở Kênh báo | mục 🧠 hiện "Đang nhớ 0 mẫu", "Khoá AI: ● có (gemini · model)"; không còn dòng đỏ nhắc migration |
+| 2 | Cảnh báo mới (áo đỏ) lần đầu | AI xem: nói không ⇒ toast "🛈 Tự lọc cảnh báo #n — Kênh 2: AI: không thấy lửa/khói (0.9) — áo đỏ…", **không** popup/còi/Telegram/gọi; Lịch sử badge Tự lọc |
+| 3 | Dòng tự lọc đó bấm 🚫 Báo giả; áo đỏ ấy lại xuất hiện ở **bàn khác / camera khác** | Lịch sử "Giống báo giả #n (khác ≤10/64 bit)" — không gọi AI, không báo to; Kênh báo "Đang nhớ 1 mẫu" |
+| 4 | Dòng bị tự lọc theo mẫu bấm ✅ Cháy thật | dòng mẫu hiện "(mẫu đã bỏ)"; cảnh báo sau cùng hình **báo to** lại |
+| 5 | Tắt mạng Internet rồi tạo cảnh báo | AI hết giờ (15 s) ⇒ vẫn popup + Telegram + gọi; Lịch sử không có 🤖 |
+| 6 | Cháy thật (đốt giấy trước camera) | AI nói có lửa ⇒ báo to, popup/Telegram có dòng "🤖 AI: có lửa (0.9) — …" |
+| 7 | Gửi thử Telegram + Zalo ở Kênh báo | như cũ (không qua AI) |
+
+**Giả định để Nguyen bác**: (a) mặc định bật cả hai lớp; (b) độ giống 10/64 bit — hay bỏ sót thì giảm xuống 6–8, hay lọt giả thì tăng 12–14;
+(c) hạ cấp vẫn ghi lịch sử + toast, không tắt hẳn; (d) cooldown 60 s/camera vẫn áp dụng sau một cảnh báo bị tự lọc (cháy thật nổ ngay sau
+một cái áo đỏ cùng camera có thể chậm tối đa 60 s) — muốn rút ngắn thì nói; (e) ảnh gốc `goc_*.jpg` giữ cùng chỗ ảnh có khung (ổ đĩa thêm
+~100–300 KB mỗi cảnh báo, §6) — là dữ liệu để sau này huấn luyện lại model (D) nếu anh muốn.

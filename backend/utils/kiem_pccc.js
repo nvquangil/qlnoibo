@@ -57,7 +57,8 @@ kiem(/-d QLNoiBo/.test(sMig), 'ghi ro -d QLNoiBo');
 console.log('\n=== 3. Webhook noi bo ===');
 kiem(/router\.post\('\/alert', express\.json/.test(sRoute) && !/router\.post\('\/alert', requireAuth/.test(sRoute), 'POST /alert KHONG qua requireAuth (worker khong co phien)');
 kiem(/crypto\.timingSafeEqual\(a, b\)/.test(sRoute) && /mong\.length < 16\) return false/.test(sRoute), '🔴 so khoa bang timingSafeEqual; khoa < 16 ky tu = DONG webhook');
-kiem(/res\.status\(202\)\.json\(\{ success: true, data: \{ id: ins\.Id \} \}\);/.test(sRoute) && /setImmediate\(\(\) => \{\s*thongBao\.phatTatCa/.test(sRoute), '🔴 tra 202 cho worker TRUOC, phat kenh SAU (Telegram co the mat 20s)');
+/* v11.54: route ghi qua gs.ghiCanhBao va phat qua gs.phatSauKhiGhi (phep kiem v10.88 doi theo — §5). */
+kiem(/res\.status\(202\)\.json\(\{ success: true, data: \{ id: cb\.Id \} \}\);/.test(sRoute) && /setImmediate\(\(\) => \{ gs\.phatSauKhiGhi\(pool, cb\)/.test(sRoute), '🔴 tra 202 cho worker TRUOC, phat kenh SAU (Telegram co the mat 20s) — v11.54 qua gs.phatSauKhiGhi');
 kiem(/\['FIRE', 'SMOKE'\]\.includes\(loai\)/.test(sRoute) && /doTinCay >= 0 && doTinCay <= 1/.test(sRoute), 'kiem loai + do tin cay');
 kiem(/path\.basename\(String\(b\.tenFile\)\)/.test(sRoute), 'ten file chi lay basename (chan ../)');
 
@@ -340,14 +341,181 @@ kiem(/goiDien\(cb, ch\)/.test(sTB) && /return \{ trongApp, telegram, zalo, goi \
   'phatTatCa: kenh 5 song song (nap luoi), khong chan kenh khac');
 kiem(/router\.post\('\/cauhinh\/goithu', \.\.\.SUA, requireChucNang\('PCCC', 'cauhinh'\)/.test(sRoute) && /boQuaIm: true/.test(sRoute), 'route goi thu rieng (quyen sua Kenh bao), bo qua khoang im');
 kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.test(sFe) && /id="chGoiMa"/.test(sFe) && /id="chGoiIm"/.test(sFe) && /id="chGoiThu"/.test(sFe)
-  && /cauhinh\/goithu/.test(sFe) && /confirm\('Gọi thử tới/.test(sFe) && /coiBaoDong: body\.querySelector\('#chCoi'\)\.checked, goi \}/.test(sFe),
+  && /cauhinh\/goithu/.test(sFe) && /confirm\('Gọi thử tới/.test(sFe) && /coiBaoDong: body\.querySelector\('#chCoi'\)\.checked, goi, hoc, ai \}/.test(sFe),
   'man Kenh bao: muc Goi dien (bat, nha, so, mau, ma, im) + Goi thu co hoi lai + Luu gui goi');
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 17. v11.54 — HOC BAO GIA THEO HINH (khong theo cho) + AI XAC MINH truoc khi bao (Nguyen 24/12: "A+C") ===');
+const sHoc = doc('utils/pcccHocGia.js');
+const sAI = doc('utils/pcccAI.js');
+const sMig941 = doc('../database/migration_v941.sql');
+const sCaiDat = doc('../database/tao_file_cai_dat.js');
+const sCaiDatDD = doc('../database/CAI_DAT_DAY_DU.sql');
+const sAiCH = doc('utils/aiAudit/cauHinh.js');
+const sKvAI = doc('utils/kiemVaiAI.js');
+kiem(!!sHoc && !!sAI && !!sMig941, 'co pcccHocGia.js, pcccAI.js, migration_v941.sql');
+/* 17a. nho bao gia — ham thuan, chay that */
+try {
+  const HG = require('./pcccHocGia');
+  kiem(HG.chuanHash(' ABCDEF0123456789 ') === 'abcdef0123456789' && HG.chuanHash('xyz') === '' && HG.chuanHash(null) === '', 'chuanHash: 16 hex thuong, sai => rong');
+  const ds = [{ id: 1, hash: '0000000000000007', cameraId: 2 }, { id: 2, hash: '0000000000000001', cameraId: 9 }, { id: 3, hash: 'ffffffffffffffff' }, { id: 4, hash: 'hong' }];
+  const k = HG.soKhop('0000000000000000', ds, 10);
+  kiem(!!k && k.id === 2 && k.khac === 1 && k.cameraId === 9, 'soKhop: lay mau GAN NHAT (khac 1 bit) — khong xet camera, khong xet cho', JSON.stringify(k));
+  kiem(HG.soKhop('0000000000000000', ds, 0) === null && HG.soKhop('0000000000000001', ds, 0).id === 2, 'nguong 0 = chi khop y het');
+  kiem(HG.soKhop('f0f0f0f0f0f0f0f0', ds, 10) === null && HG.soKhop('bay', ds, 10) === null && HG.soKhop('0000000000000000', [], 10) === null, 'khong mau nao gan (f0f0... cach moi mau >= 32 bit) / hash hong / danh sach rong => null');
+  kiem(HG.soKhop('0000000000000000', ds, 99).id === 2 && HG.soKhop('0000000000000000', ds, 'x').id === 2, 'nguong kep 0..64, chu => 10');
+  kiem(HG.tenGoc('alert_3_20261224093744.jpg') === 'goc_3_20261224093744.jpg' && HG.tenGoc('') === '', 'ten anh goc: alert_ => goc_');
+  kiem(JSON.stringify(HG.hopTyLe([192, 108, 384, 216], 1920, 1080)) === '[0.1,0.1,0.2,0.2]' && HG.hopTyLe([1, 2, 3], 10, 10) === null, 'hopTyLe: pixel => ty le 0..1 (3 so le), hop sai => null');
+} catch (e) { NO('chay that pcccHocGia: ' + e.message); }
+/* 17b. AI — ham thuan, chay that */
+try {
+  const AI = require('./pcccAI');
+  const j = AI.phanTichJson('Kết quả:\n```json\n{"coChay": false, "coKhoi": false, "tinCay": 0.92, "lyDo": "áo đỏ trên bàn"}\n```');
+  kiem(j.coChay === false && j.coKhoi === false && j.tinCay === 0.92 && j.lyDo === 'áo đỏ trên bàn', 'phanTichJson: JSON trong ``` + chu thua');
+  const q1 = AI.quyetDinh(j, 0.7);
+  kiem(q1.loc === true && q1.chu === 'AI: không thấy lửa/khói (0.92) — áo đỏ trên bàn', 'quyetDinh: khong lua, khong khoi, chac 0.92 >= 0.7 => HA CAP', q1.chu);
+  kiem(AI.quyetDinh({ coChay: true, coKhoi: false, tinCay: 0.95, lyDo: 'lửa thật' }, 0.7).loc === false && /AI: có lửa \(0\.95\)/.test(AI.quyetDinh({ coChay: true, coKhoi: false, tinCay: 0.95 }, 0.7).chu), 'AI noi CO lua => khong ha cap, chu "có lửa"');
+  kiem(AI.quyetDinh({ coChay: false, coKhoi: false, tinCay: 0.6 }, 0.7).loc === false && AI.quyetDinh({ coChay: false, coKhoi: true, tinCay: 0.99 }, 0.7).loc === false && /có khói/.test(AI.quyetDinh({ coChay: false, coKhoi: true, tinCay: 0.99 }, 0.7).chu),
+    '🔴 khong chac (0.6 < 0.7) hay co khoi => KHONG ha cap');
+  kiem(AI.quyetDinh({ coChay: false, coKhoi: false, tinCay: 0.6 }, 0.2).loc === true && AI.quyetDinh({ coChay: false, coKhoi: false, tinCay: 0.4 }, 0.2).loc === false && AI.quyetDinh(null, 0.7).loc === false, 'nguong kep >= 0.5 (0.2 => 0.5); khong ket qua => khong ha cap');
+  kiem(AI.phanTichJson('{"coChay":"true","coKhoi":0,"tinCay":"1.7"}').coChay === true && AI.phanTichJson('{"coChay":"true","coKhoi":0,"tinCay":"1.7"}').tinCay === 1 && AI.phanTichJson('{}').tinCay === 0, 'phanTichJson: chu "true" => true, tinCay kep 0..1, thieu => 0');
+  let nem = false; try { AI.phanTichJson('xin lỗi tôi không thể'); } catch (e) { nem = /không trả JSON/.test(e.message); }
+  kiem(nem, 'AI tra chu thuong => NEM (nguoi goi fail-open => bao to)');
+  kiem(/ngang 10%–30%, dọc 20%–40%/.test(AI.cauHoi({ LoaiCanhBao: 'FIRE', DoTinCay: 0.66, TenCamera: 'Kênh 2' }, [10, 20, 30, 40])) && /LỬA với độ tin cậy 66%/.test(AI.cauHoi({ LoaiCanhBao: 'FIRE', DoTinCay: 0.66 }, null)) && /trong khung màu/.test(AI.cauHoi({}, 'khung')) && /KHÓI/.test(AI.cauHoi({ LoaiCanhBao: 'SMOKE' })),
+    'cauHoi: vung theo %, loai, do tin cay, "trong khung mau" khi anh da ve khung');
+  kiem(/Trả lời CHỈ bằng MỘT JSON/.test(AI.HE_THONG) && /màu đỏ, cam, vàng/.test(AI.HE_THONG) && /không chắc thì để tinCay thấp/.test(AI.HE_THONG), 'prompt he thong: ep JSON, ke ro cac thu hay nham (ao do...), khong chac thi noi khong chac');
+} catch (e) { NO('chay that pcccAI: ' + e.message); }
+/* 17c. cau hinh */
+try {
+  const CH = require('./pcccCauHinh');
+  const c0 = CH.chuan({});
+  kiem(c0.hoc.bat === true && c0.hoc.nguongKhac === 10 && c0.hoc.soNgay === 30 && c0.ai.bat === true && c0.ai.nguongTinCay === 0.7 && c0.ai.hetGioGiay === 15 && c0.ai.model === '', 'mac dinh: hoc bat, 10 bit, 30 ngay; AI bat, chac 0.7, 15 s (Nguyen chap nhan gui anh ra AI)');
+  const c1 = CH.chuan({ hoc: { bat: false, nguongKhac: 99, soNgay: 0 }, ai: { bat: false, nguongTinCay: 0.2, hetGioGiay: 999, model: 'gemini-2.5 flash!' } });
+  kiem(c1.hoc.bat === false && c1.hoc.nguongKhac === 32 && c1.hoc.soNgay === 1 && c1.ai.bat === false && c1.ai.nguongTinCay === 0.5 && c1.ai.hetGioGiay === 60 && c1.ai.model === 'gemini-2.5flash', 'kep: bit 0..32, ngay 1..365, chac 0.5..1, gio 5..60, model chi ky tu an toan', JSON.stringify([c1.hoc, c1.ai]));
+  kiem(!!c0.goi && Array.isArray(c0.zaloThreads) && c0.coiBaoDong === true, 'khong lam hong cau hinh cu (goi, zalo, coi)');
+} catch (e) { NO('chay that pcccCauHinh v11.54: ' + e.message); }
+/* 17d. worker */
+kiem(/let hocGia = null;\s*\n\s*try \{ hocGia = require\('\.\/pcccHocGia'\); \}/.test(sGsW) && /m\.kieu === 'maugia'/.test(sGsW) && /hash = await hocGia\.hashVung\(r\.buf, totNhat\.hop\);/.test(sGsW) && /if \(hocBat\) khop = hocGia\.soKhop\(hash, mauGia, NGUONG_KHAC\);/.test(sGsW),
+  'worker: nap pcccHocGia (thieu file => chay nhu cu), nhan mau qua tin "maugia", bam VUNG tren anh GOC r.buf (chua ve khung), so khi hoc bat');
+kiem(/tenGoc = hocGia\.tenGoc\(ten\); ghiAtomic\(path\.join\(THU_MUC_ANH, tenGoc\), r\.buf\);/.test(sGsW) && /tuLocTheoId: khop \? khop\.id : null, khacBit: khop \? khop\.khac : null/.test(sGsW) && /hop: hocGia \? hocGia\.hopTyLe\(totNhat\.hop, W, H\) : null/.test(sGsW),
+  'worker: ghi anh goc goc_*.jpg, bao ve luong chinh kem hash + hop ty le + tuLocTheoId (khop VAN bao ve de ghi lich su)');
+kiem(!/require\('\.\.\/db'\)/.test(sGsW) && !/require\(['"]mssql['"]\)/.test(sGsW), 'worker van KHONG dung SQL (mau do luong chinh day sang)');
+/* 17e. giam sat (luong chinh) */
+kiem(/async function ghiCanhBao\(pool, m\)/.test(sGs) && /async function phatSauKhiGhi\(pool, cb\)/.test(sGs) && /const cb = await ghiCanhBao\(pool, m\);\s*\n\s*if \(cb\) await phatSauKhiGhi\(pool, cb\);/.test(sGs),
+  'giamSat: GHI va PHAT tach hai ham, nhanCanhBao di qua ca hai');
+kiem(/if \(cb\.TuLoc\) \{\s*\n\s*const q = await thongBao\.phatTuLoc\(pool, cb\);/.test(sGs) && /return \{ tuLoc: true, trongApp: q \};/.test(sGs), 'giamSat: khop mau => CHI phatTuLoc (bao nhe) roi return — khong phatTatCa');
+kiem(/ch\.ai\.bat && cb\.Id > 0 && \(await coCotV941\(pool\)\)/.test(sGs) && /const kq = await pcccAI\.xacMinh\(pool, \{ buffer: anh\.buffer, mime: anh\.mime, vung \}, cb, ch\.ai\);/.test(sGs) && /if \(kq\.loc\) \{[\s\S]*?phatTuLoc\(pool, cb\)[\s\S]*?return \{ tuLoc: true, ai: kq/.test(sGs),
+  'giamSat: AI bat + co cot => xacMinh; AI noi KHONG va chac => phatTuLoc + return');
+kiem(/catch \(e\) \{ console\.error\(`\[pccc\] #\$\{cb\.Id\} AI xác minh lỗi — báo như thường:`, e\.message\); \}\s*\n\s*\}\s*\n\s*const kq = await thongBao\.phatTatCa\(pool, cb\);/.test(sGs),
+  '🔴 FAIL-OPEN: AI loi / het gio / chua khoa => catch => roi xuong phatTatCa (bao to)');
+kiem(/const goc = thongBao\.docAnh\(cb\.AnhGoc\);\s*\n\s*const anh = goc \|\| thongBao\.docAnh\(cb\.DuongDanAnh\);/.test(sGs) && /\(goc \? null : 'khung'\)/.test(sGs), 'giamSat: AI xem anh GOC; khong co (worker ngoai) thi anh co khung + noi "trong khung mau"');
+kiem(/NguoiXacNhan IS NOT NULL AND AnhHash IS NOT NULL AND BoMau = 0/.test(sGs) && /ThoiGianXacNhan >= DATEADD\(day, -@ngay, SYSDATETIME\(\)\)/.test(sGs) && /SELECT TOP 500 Id, CameraId, AnhHash FROM CanhBaoChay/.test(sGs),
+  'mau = dong NGUOI xac nhan Bao gia (khong lay dong may tu loc), co hash, chua bo, trong N ngay, toi da 500');
+kiem(/worker\.postMessage\(\{ kieu: 'maugia', ds: m\.ds, nguong: ch\.hoc \? ch\.hoc\.nguongKhac : 10, bat: tt\.hocBat \}\)/.test(sGs) && /\n  napMauGiaVaoWorker\(\);\n\}/.test(sGs) && /function lamTuoiMauGia\(\) \{ return napMauGiaVaoWorker\(\); \}/.test(sGs),
+  'giamSat: day mau sang worker cung nhip 5 phut voi camera + lamTuoiMauGia cho route goi ngay');
+kiem(/COL_LENGTH\('dbo\.CanhBaoChay','AnhHash'\) AS a, COL_LENGTH\('dbo\.CanhBaoChay','BoMau'\) AS b/.test(sGs) && /if \(co941\) \{/.test(sGs) && /cot \+= ', AnhHash, Hop, AnhGoc, TuLoc, TuLocTheoId'/.test(sGs) && /sql\.Char\(16\), hash/.test(sGs),
+  'giamSat: do cot v941 TRUOC khi ghi (§0.1-3) — thieu thi INSERT nhu cu; hash ghi CHAR(16) sau chuan hoa');
+kiem(/module\.exports = \{ batDau, dung, trangThai, lamTuoiCamera, lamTuoiMauGia, thieuGi, duongModel, ghiCanhBao, phatSauKhiGhi, dsMauGia, coCotV941 \};/.test(sGs), 'giamSat xuat ghiCanhBao / phatSauKhiGhi / dsMauGia / coCotV941 / lamTuoiMauGia');
+/* 17f. route */
+kiem(/const cb = await gs\.ghiCanhBao\(pool, \{ cameraId, loai, doTinCay, tenFile, luc, hash: b\.hash, hop: b\.hop, anhGoc: b\.anhGoc \? path\.basename\(String\(b\.anhGoc\)\) : null \}\);/.test(sRoute) && !/INSERT INTO CanhBaoChay/.test(sRoute),
+  'route /alert (worker ngoai): ghi qua gs.ghiCanhBao — KHONG con INSERT rieng trong route (§0.2)');
+kiem(/UPDATE m SET m\.BoMau = 1 FROM CanhBaoChay m JOIN CanhBaoChay c ON c\.TuLocTheoId = m\.Id WHERE c\.Id = @id AND m\.BoMau = 0/.test(sRoute) && /if \(laThat\) \{/.test(sRoute) && /gs\.lamTuoiMauGia\(\);/.test(sRoute),
+  'confirm: Chay that tren dong bi tu loc => BO mau da khop (BoMau = 1); moi xac nhan => nap lai mau ngay');
+{
+  const a = sRoute.indexOf("router.post('/alerts/:id/ai'");
+  const than = a > 0 ? sRoute.slice(a, sRoute.indexOf('\n});', a)) : '';
+  kiem(a > 0 && /\.\.\.SUA, requireChucNang\('PCCC', 'lichsu'\)/.test(than) && /UPDATE CanhBaoChay SET AIKetLuan = @ai WHERE Id = @id/.test(than) && !/TuLoc = /.test(than) && /thongBao\.docAnh\(r\.AnhGoc\)/.test(than),
+    'POST /alerts/:id/ai: hoi AI tay tren anh da luu (uu tien anh goc) — chi ghi AIKetLuan, KHONG doi TuLoc / trang thai');
+}
+kiem(/' AND c\.TuLoc IS NULL'/.test(sRoute) && /trangThai === 'tuloc'/.test(sRoute) && /c\.TuLoc IS NOT NULL/.test(sRoute), '/alerts/moi KHONG keo dong tu loc len popup; /alerts loc duoc "tuloc"');
+kiem(/const COT_CB_V941 = `, c\.TuLoc, c\.TuLocTheoId, c\.AIKetLuan, c\.AnhGoc, c\.Hop, c\.BoMau`;/.test(sRoute) && /async function cotCB\(pool\)/.test(sRoute) && /req\.query\.goc === '1'/.test(sRoute), 'cot v941 chi them khi co; ?goc=1 xem anh goc');
+kiem(/\{ hoc, ai \}/.test(sRoute) && /dsMauGia\(pool, ch\)/.test(sRoute) && /pcccAI'\)\.trangThai\(pool, ch\.ai && ch\.ai\.model\)/.test(sRoute) && /lamTuoiMauGia\(\); \} catch \(e\)/.test(sRoute), 'GET /cauhinh tra so mau + AI co khoa (khong tra khoa); PUT /cauhinh xong nap lai mau');
+/* 17g. thong bao */
+{
+  const m = sTB.match(/async function phatTuLoc\(pool, cb\) \{[\s\S]*?\n\}/);
+  kiem(!!m && /'pccc_tu_loc'/.test(m[0]) && !/guiPush|fetch\(|guiTin|goiTatCa|phatTatCa/.test(m[0]), 'phatTuLoc: CHI SSE pccc_tu_loc — khong push, khong Telegram / Zalo / goi');
+  kiem(/aiKetLuan: cb\.AIKetLuan \|\| null/.test(sTB) && /cb\.AIKetLuan \? `🤖 \$\{cb\.AIKetLuan\}` : null/.test(sTB) && /\]\.filter\(Boolean\)\.join\('\\n'\)/.test(sTB) && /phatTuLoc, /.test(sTB),
+    'bao to: ket luan AI (khi AI noi CO chay) di kem popup + Telegram + Zalo; xuat phatTuLoc');
+}
+/* 17h. man hinh */
+kiem(/window\.ChatNoiBo\.nghe\('pccc_tu_loc'/.test(sFe) && /#navMenu a\.nav-fn\[data-code="PCCC"\]/.test(sFe) && /toast\(`🛈 Tự lọc cảnh báo/.test(sFe), 'man hinh: tu loc => toast nhe, chi ai co muc PCCC; khong popup, khong coi');
+kiem(/d\.aiKetLuan \? `<div[^`]*🤖 \$\{escapeHtml\(d\.aiKetLuan\)\}/.test(sFe) && /<option value="tuloc">/.test(sFe) && /class="badge" style="background:#eceff1;color:#455a64;">Tự lọc<\/span>/.test(sFe) && /\(mẫu đã bỏ\)/.test(sFe) && /act-ai/.test(sFe) && /alerts\/\$\{b\.dataset\.id\}\/ai/.test(sFe) && /anh\?goc=1/.test(sFe) && /máy đã lọc nhầm/.test(sFe),
+  'man hinh: popup co dong AI; lich su loc "Tu loc", badge Tu loc + ly do, "(mau da bo)", "may da loc nham", nut Hoi AI, link anh goc');
+kiem(['chHocBat', 'chHocNguong', 'chHocNgay', 'chAiBat', 'chAiNguong', 'chAiGio', 'chAiModel'].every(id => sFe.indexOf('id="' + id + '"') > 0) && /migration_v941\.sql/.test(sFe) && /coiBaoDong: body\.querySelector\('#chCoi'\)\.checked, goi, hoc, ai \}/.test(sFe),
+  'man Kenh bao: muc Hoc bao gia & AI (7 o) + nhac migration_v941 + Luu gui hoc/ai');
+kiem(/nhớ ' \+ w\.soMauGia \+ ' mẫu báo giả/.test(sFe) && /soMauGia: tt\.soMauGia/.test(sGs) && /chưa chạy migration_v941/.test(sFe), 'dong trang thai giam sat: nho N mau, AI xac minh, nhac migration');
+/* 17i. migration + cai dat + .bat + ?v= */
+kiem(['AnhHash CHAR(16)', 'Hop NVARCHAR(100)', 'AnhGoc NVARCHAR(260)', 'TuLoc NVARCHAR(200)', 'TuLocTheoId INT', 'AIKetLuan NVARCHAR(500)', 'BoMau BIT NOT NULL CONSTRAINT DF_CanhBaoChay_BoMau DEFAULT 0'].every(c => sMig941.indexOf('ADD ' + c) > 0) && (sMig941.match(/IF COL_LENGTH\('dbo\.CanhBaoChay', '\w+'\) IS NULL/g) || []).length === 7,
+  'migration_v941: 7 cot, moi cot gac COL_LENGTH (chay lai an toan)');
+kiem(!/\/\*/.test(sMig941) && /-d QLNoiBo/.test(sMig941) && /RAISERROR\(N'Chua co bang CanhBaoChay/.test(sMig941), 'migration_v941: chi chu thich --, nhac -d QLNoiBo, gac bang');
+kiem(/'migration_v941 \(v11\.54\)', 'CanhBaoChay', 'AnhHash'/.test(sKiemMig) && /'migration_v941 \(v11\.54\)', 'CanhBaoChay', 'BoMau'/.test(sKiemMig), 'kiem_cot_migration biet v941');
+kiem(/'migration_v941\.sql'/.test(sCaiDat) && /migration_v941/.test(sCaiDatDD), 'tao_file_cai_dat BO_SUNG + CAI_DAT_DAY_DU.sql da gop v941');
+kiem(/async function nhaVaModel\(pool, modelOverride\)/.test(sAiCH) && /nhaVaModel, MODEL_GEMINI/.test(sAiCH) && /aiCauHinh\.nhaVaModel\(pool, o\.modelOverride\)/.test(sKvAI) && !/const k = await aiCauHinh\.khoaThat\(pool\);/.test(sKvAI),
+  'chon nha / khoa / model doi ve aiAudit/cauHinh.nhaVaModel — kiemVaiAI va pcccAI dung chung (§0.2)');
+['backend\\utils\\pcccHocGia.js', 'backend\\utils\\pcccAI.js', 'database\\migration_v941.sql', 'backend\\utils\\aiAudit\\cauHinh.js', 'backend\\utils\\kiemVaiAI.js', 'database\\CAI_DAT_DAY_DU.sql', 'backend\\utils\\kiem_cot_migration.js', 'database\\tao_file_cai_dat.js', 'backend\\utils\\pcccCauHinh.js', 'backend\\utils\\pcccGiamSat.worker.js', 'backend\\utils\\pcccGiamSat.js', 'backend\\utils\\pcccThongBao.js', 'backend\\routes\\pccc.js', 'frontend\\js\\module.pccc.js']
+  .forEach(f => kiem(sBat.indexOf('set DS=!DS! ' + f + '\r\n') >= 0, '.bat co ' + f));
+{
+  const vI = (sIndex.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1], vM = (sM.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1];
+  kiem(!!vI && vI === vM && vI !== '11.46', 'index.html + m.html cung ?v= module.pccc.js, da bump khoi 11.46 (' + vI + ')');
+}
+/* 17j. BAT DONG BO — chay that hashVung (can sharp) va xacMinh (nhaCungCap / cauHinh gia qua require.cache). Muc 14 doi hen17 xong moi tong ket. */
+const hen17 = (async () => {
+  try {
+    const sharp = require('sharp');
+    const HG = require('./pcccHocGia');
+    const PT = require('./kiemVaiPhanTich');
+    const o = (w, h, r, g, b) => sharp({ create: { width: w, height: h, channels: 3, background: { r, g, b } } }).png().toBuffer();
+    /* "cai ao do co soc ngang" 60x60 */
+    const vat = await sharp(await o(60, 60, 200, 30, 30)).composite([{ input: await o(60, 12, 250, 250, 250), left: 0, top: 24 }]).png().toBuffer();
+    const nen = async (v, left, top) => sharp(await o(320, 240, 120, 120, 120)).composite([{ input: v, left, top }]).jpeg({ quality: 90 }).toBuffer();
+    const anhA = await nen(vat, 40, 30), anhB = await nen(vat, 220, 160);
+    const hA = await HG.hashVung(anhA, [40, 30, 100, 90]), hB = await HG.hashVung(anhB, [220, 160, 280, 220]);
+    kiem(/^[0-9a-f]{16}$/.test(hA) && PT.hamming(hA, hB) <= 4, `🔴 CHUNG MINH "theo hinh, khong theo cho": cung vat o hai cho khac nhau => hash gan nhau (khac ${PT.hamming(hA, hB)} bit)`);
+    const vatKhac = await sharp(await o(60, 60, 30, 30, 200)).composite([{ input: await o(12, 60, 255, 255, 255), left: 24, top: 0 }]).png().toBuffer();
+    const hC = await HG.hashVung(await nen(vatKhac, 40, 30), [40, 30, 100, 90]);
+    kiem(PT.hamming(hA, hC) > 10, `vat khac (soc doc thay vi soc ngang) o CUNG cho => hash khac han (${PT.hamming(hA, hC)} bit) — khong lam dung theo cho`);
+    const mau = [{ id: 12, hash: hA }];
+    kiem(!!HG.soKhop(hB, mau, 10) && HG.soKhop(hB, mau, 10).id === 12 && HG.soKhop(hC, mau, 10) === null, 'soKhop voi hash that: vat cu cho moi => khop #12, vat khac => khong');
+    kiem(/^[0-9a-f]{16}$/.test(await HG.hashVung(anhA, null)), 'khong co hop => bam ca anh, van ra 16 hex');
+  } catch (e) { NO('chay that hashVung (can sharp): ' + e.message); }
+  try {
+    const AI = require('./pcccAI');
+    const Module = require('module');
+    const pNcc = require.resolve('./aiAudit/nhaCungCap'), pCh = require.resolve('./aiAudit/cauHinh');
+    const cuNcc = require.cache[pNcc], cuCh = require.cache[pCh];
+    const gia = (p, exports) => { const m = new Module(p); m.filename = p; m.loaded = true; m.exports = exports; require.cache[p] = m; return m; };
+    const goiDa = [];
+    const mNcc = gia(pNcc, { goi: async (ten, o) => { goiDa.push({ ten, o }); return { vanBan: '{"coChay": false, "coKhoi": false, "tinCay": 0.9, "lyDo": "cuộn vải cam"}', ms: 5, token: 1 }; } });
+    gia(pCh, { nhaVaModel: async (pool, md) => ({ ten: 'gemini', apiKey: 'K', model: md || 'gemini-thu' }) });
+    try {
+      const kq = await AI.xacMinh(null, { buffer: Buffer.from('anh'), mime: 'image/jpeg', vung: [1, 2, 3, 4] }, { LoaiCanhBao: 'SMOKE', DoTinCay: 0.7, TenCamera: 'K2' }, { nguongTinCay: 0.7, hetGioGiay: 15, model: '' });
+      kiem(kq.loc === true && kq.nha === 'gemini' && kq.model === 'gemini-thu' && goiDa.length === 1 && goiDa[0].o.anh.buffer.length === 3 && goiDa[0].o.maxOutputTokens === 512 && /KHÓI/.test(goiDa[0].o.noiDung) && goiDa[0].o.apiKey === 'K',
+        'xacMinh: goi nhaCungCap.goi(ten, {model, apiKey, heThong, noiDung, anh}) => loc + nha/model/ms', JSON.stringify(kq));
+      const kq2 = await AI.xacMinh(null, { buffer: Buffer.from('x') }, {}, { model: 'gpt-x', nguongTinCay: 0.95 });
+      kiem(kq2.model === 'gpt-x' && kq2.loc === false, 'model rieng cua PCCC thang model AI ra soat; chac 0.9 < 0.95 => khong ha cap');
+      mNcc.exports.goi = async () => { throw new Error('quota'); };
+      let loiAI = ''; try { await AI.xacMinh(null, { buffer: Buffer.from('x') }, {}, {}); } catch (e) { loiAI = e.message; }
+      kiem(loiAI === 'quota', 'AI loi => NEM ra (pcccGiamSat bat va bao to)');
+      mNcc.exports.goi = () => new Promise(() => {});   // treo mai
+      const t0 = Date.now();
+      let loiGio = ''; try { await AI.xacMinh(null, { buffer: Buffer.from('x') }, {}, { hetGioGiay: 1 }); } catch (e) { loiGio = e.message; }
+      kiem(/AI quá 1 giây/.test(loiGio) && Date.now() - t0 < 4000, '🔴 AI treo => het gio (1 s trong bo kiem, 5..60 s that) => nem => bao to');
+      mNcc.exports.goi = async () => ({ vanBan: 'Tôi không chắc lắm' });
+      let loiJ = ''; try { await AI.xacMinh(null, { buffer: Buffer.from('x') }, {}, {}); } catch (e) { loiJ = e.message; }
+      kiem(/không trả JSON/.test(loiJ), 'AI tra chu khong JSON => nem => bao to');
+    } finally {
+      if (cuNcc) require.cache[pNcc] = cuNcc; else delete require.cache[pNcc];
+      if (cuCh) require.cache[pCh] = cuCh; else delete require.cache[pCh];
+    }
+  } catch (e) { NO('chay that xacMinh: ' + e.message); }
+})();
+
 console.log('\n=== 16. v11.51 — gio canh bao: Telegram bao 16:37 khi camera 09:37 (mssql doc DATETIME2 nhu UTC, lech +7h) ===');
-kiem(/ThoiGianPhatHien: new Date\(\) \}/.test(sGs) && !/ThoiGianPhatHien: ins\.ThoiGianPhatHien/.test(sGs), 'pcccGiamSat: gio canh bao = new Date() cua Node, KHONG lay Date tu mssql');
-kiem(/ThoiGianPhatHien: new Date\(\) \}/.test(sRoute) && !/ThoiGianPhatHien: ins\.ThoiGianPhatHien/.test(sRoute), 'routes/pccc /alert: nhu tren');
+/* v11.54: ghi doi ve ghiCanhBao — gio van la Date cua Node (luc = m.luc hop le hoac new Date()), khong bao gio lay Date mssql tra ve. */
+kiem(/const luc = m\.luc instanceof Date && !isNaN\(m\.luc\) \? m\.luc : new Date\(\);/.test(sGs) && /ThoiGianPhatHien: luc \}/.test(sGs) && !/ins\.ThoiGianPhatHien/.test(sGs) && !/OUTPUT INSERTED\.ThoiGianPhatHien/.test(sGs),
+  'pcccGiamSat.ghiCanhBao: gio canh bao = Date cua Node (luc), KHONG OUTPUT/khong lay Date tu mssql');
+kiem(/const luc = b\.luc && !isNaN\(new Date\(b\.luc\)\) \? new Date\(b\.luc\) : new Date\(\);/.test(sRoute) && !/ins\.ThoiGianPhatHien/.test(sRoute), 'routes/pccc /alert: luc = Date cua Node (b.luc hop le) roi dua vao ghiCanhBao');
 kiem(/const dt = d instanceof Date \? d : new Date\(d \|\| Date\.now\(\)\);/.test(sTB) && /dt\.getHours\(\)/.test(sTB), 'dauThoiGian in GIO MAY (getHours) — dung voi Date local');
 try {
   const mTB = sTB.match(/function dauThoiGian\(d\) \{[\s\S]*?\n\}/);
@@ -430,10 +598,10 @@ try {
     finally {
       global.fetch = fetchCu;
       for (const [k, v] of [['SMS_PROVIDER', envCu.p], ['SMS_API_KEY', envCu.k], ['SMS_SECRET', envCu.s], ['PCCC_GOI_API_KEY', envCu.pk], ['PCCC_GOI_SECRET', envCu.ps]]) { if (v == null) delete process.env[k]; else process.env[k] = v; }
-      ketThuc();
+      hen17.then(ketThuc, ketThuc);   // v11.54: doi muc 17 (bat dong bo) xong moi tong ket
     }
   })();
-} catch (e) { NO('chay that goi dien: ' + e.message); ketThuc(); }
+} catch (e) { NO('chay that goi dien: ' + e.message); hen17.then(ketThuc, ketThuc); }
 
 /* v11.46: muc 14 co phep kiem BAT DONG BO (fetch gia) => tong ket do muc 14 goi khi xong, khong in som roi exit. */
 function ketThuc() {

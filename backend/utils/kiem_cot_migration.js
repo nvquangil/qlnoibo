@@ -54,6 +54,8 @@ const CAN_CO = [
   ['migration_v940 (v11.48)', 'CameraPCCC', 'MucDich', 'tách camera soi vải khỏi camera cháy — thiếu thì Kho vải › Kiểm vải báo chạy migration_v940'],
   ['migration_v940 (v11.48)', 'PhienKiemVai', 'CameraIds', 'phiên kiểm vải — thiếu bảng thì không bắt đầu kiểm được'],
   ['migration_v940 (v11.48)', 'VaiLoi', 'PHash', 'lỗi vải + mã băm ảnh để tìm lỗi giống — thiếu bảng thì không ghi được lỗi'],
+  ['migration_v941 (v11.54)', 'CanhBaoChay', 'AnhHash', 'PCCC học báo giả theo hình — thiếu thì không nhớ được mẫu và AI không xác minh (màn Kênh báo nói rõ)'],
+  ['migration_v941 (v11.54)', 'CanhBaoChay', 'BoMau', 'mẫu báo giả bị bỏ khi từng làm sót cháy thật — thiếu là migration_v941 chưa chạy đủ'],
 ];
 
 (async () => {

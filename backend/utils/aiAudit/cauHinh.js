@@ -136,4 +136,19 @@ async function choManHinh(pool) {
   };
 }
 
-module.exports = { doc, luu, khoaThat, choManHinh, cheKhoa, chuanModel, MODEL_GEMINI, MODEL_OPENAI, MAC_DINH };
+/* v11.54: chọn NHÀ + KHOÁ + MODEL cho một lời gọi có ảnh (Kiểm vải v11.48, PCCC xác minh cháy v11.54) — MỘT chỗ (§0.2):
+   khoá .env thắng CSDL (khoaThat); nhà theo cấu hình, thiếu khoá thì tự đổi sang nhà còn khoá; modelOverride (ô "model riêng"
+   của màn gọi) thắng model AI_AUDIT nếu đúng hình dạng. Không khoá nào ⇒ ném lỗi nói rõ chỗ nhập — người gọi tự quyết fail-open. */
+async function nhaVaModel(pool, modelOverride) {
+  const ch = await doc(pool);
+  const k = await khoaThat(pool);
+  let ten = ch.nhaCungCap === 'openai' ? 'openai' : 'gemini';
+  if (ten === 'gemini' && !k.gemini && k.openai) ten = 'openai';
+  if (ten === 'openai' && !k.openai && k.gemini) ten = 'gemini';
+  const apiKey = k[ten];
+  if (!apiKey) throw new Error('Chưa có khoá API AI — nhập ở Báo cáo › AI rà soát › Cấu hình, hoặc GEMINI_API_KEY / OPENAI_API_KEY trong backend\\.env.');
+  const model = chuanModel(modelOverride, '') || (ten === 'gemini' ? ch.geminiModel : ch.openaiModel);
+  return { ten, apiKey, model };
+}
+
+module.exports = { doc, luu, khoaThat, choManHinh, cheKhoa, chuanModel, nhaVaModel, MODEL_GEMINI, MODEL_OPENAI, MAC_DINH };

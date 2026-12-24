@@ -13,14 +13,24 @@
    🔴 LUỒNG PHỤ KHÔNG ĐỤNG SQL. Danh sách camera do luồng chính đẩy sang mỗi 5 phút. Nhờ vậy bỏ
    được hẳn pyodbc + ODBC Driver — đúng cái đã làm anh vấp hôm 11/12.
 
-   Tin nhắn nhận:  { kieu:'camera', ds:[…] } · { kieu:'dung' }
+   Tin nhắn nhận:  { kieu:'camera', ds:[…] } · { kieu:'maugia', ds:[{id,hash}], nguong, bat } (v11.54) · { kieu:'dung' }
    Tin nhắn gửi:   { kieu:'sansang'|'loi'|'canhbao'|'trangthai'|'nhatky', … }
+
+   v11.54 (Nguyen 24/12: "nhớ báo giả chỉ theo hình ảnh, ko theo chỗ"): mỗi cảnh báo ghi thêm ảnh GỐC (goc_*.jpg, chưa vẽ khung),
+   băm VÙNG phát hiện trên ảnh gốc (pcccHocGia.hashVung) và so với danh sách mẫu báo giả luồng chính đẩy sang. Khớp ⇒ VẪN báo về
+   luồng chính (để ghi lịch sử) kèm tuLocTheoId — luồng chính chỉ HẠ CẤP (không gọi/Telegram/Zalo). Không xét camera, không xét chỗ.
    ================================================================================================ */
 const { parentPort, workerData } = require('worker_threads');
 const fs = require('fs');
 const path = require('path');
 const yolo = require('./pcccYolo');
 const anhCam = require('./pcccAnhCamera');
+/* v11.54: nhớ báo giả theo hình. Thiếu file ⇒ chạy như cũ (không băm, không lọc) — §0.1-4. */
+let hocGia = null;
+try { hocGia = require('./pcccHocGia'); } catch (e) { hocGia = null; }
+let mauGia = [];            // [{ id, hash, cameraId }] — luồng chính đẩy sang cùng nhịp với danh sách camera
+let NGUONG_KHAC = 10;       // số bit khác tối đa / 64 để coi là "giống"
+let hocBat = true;
 
 const C = workerData || {};
 const THU_MUC_ANH = C.thuMucAnh;
@@ -95,6 +105,17 @@ async function xetMotCamera(muc) {
 
   const totNhat = co[loaiBao].reduce((a, b) => (b.conf > a.conf ? b : a));
   const ten = `alert_${cam.Id}_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}.jpg`;
+  /* v11.54: ảnh GỐC (chưa vẽ khung — AI xem ảnh này; sau này huấn luyện lại cũng từ đây) + băm VÙNG phát hiện trên ảnh gốc
+     + so với mẫu báo giả. Băm trên r.buf (gốc), KHÔNG băm ảnh đã vẽ khung đỏ (khung và chữ làm hỏng mã băm). */
+  const W = mt.width || 1, H = mt.height || 1;
+  let tenGoc = null, hash = null, khop = null;
+  if (hocGia) {
+    try { tenGoc = hocGia.tenGoc(ten); ghiAtomic(path.join(THU_MUC_ANH, tenGoc), r.buf); } catch (e) { tenGoc = null; nhatKy('ghi ảnh gốc hỏng: ' + e.message); }
+    try {
+      hash = await hocGia.hashVung(r.buf, totNhat.hop);
+      if (hocBat) khop = hocGia.soKhop(hash, mauGia, NGUONG_KHAC);
+    } catch (e) { nhatKy('băm ảnh hỏng: ' + e.message); }
+  }
   try {
     const veRa = await yolo.veKhung(r.buf, giuLai, `${cam.TenCamera}${cam.KhuVuc ? ' · ' + cam.KhuVuc : ''} · ${dauThoiGian()}`);
     ghiAtomic(path.join(THU_MUC_ANH, ten), veRa);
@@ -103,7 +124,9 @@ async function xetMotCamera(muc) {
   muc.coolTo = bayGio + COOLDOWN_MS;
   muc.lienTiep = { FIRE: 0, SMOKE: 0 };
   muc.tt.coolTo = muc.coolTo;
-  bao({ kieu: 'canhbao', cameraId: cam.Id, loai: loaiBao, doTinCay: Math.round(totNhat.conf * 1e4) / 1e4, tenFile: ten });
+  if (khop) muc.tt.tuLoc = (muc.tt.tuLoc || 0) + 1;
+  bao({ kieu: 'canhbao', cameraId: cam.Id, loai: loaiBao, doTinCay: Math.round(totNhat.conf * 1e4) / 1e4, tenFile: ten,
+    anhGoc: tenGoc, hash, hop: hocGia ? hocGia.hopTyLe(totNhat.hop, W, H) : null, tuLocTheoId: khop ? khop.id : null, khacBit: khop ? khop.khac : null });
 }
 
 async function vongLap() {
@@ -140,6 +163,7 @@ function datCamera(ds) {
 parentPort.on('message', async (m) => {
   if (!m) return;
   if (m.kieu === 'camera') { datCamera(m.ds); return; }
+  if (m.kieu === 'maugia') { mauGia = Array.isArray(m.ds) ? m.ds : []; NGUONG_KHAC = Number.isFinite(Number(m.nguong)) ? Number(m.nguong) : 10; hocBat = m.bat !== false; return; }   // v11.54
   if (m.kieu === 'dung') { dungLai = true; return; }
 });
 

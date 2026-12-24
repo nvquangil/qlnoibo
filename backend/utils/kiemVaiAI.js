@@ -43,14 +43,8 @@ function phanTichJson(vanBan) {
 
 async function hoiAI(pool, buf, b) {
   const o = b || {};
-  const ch = await aiCauHinh.doc(pool);
-  const k = await aiCauHinh.khoaThat(pool);
-  let ten = ch.nhaCungCap === 'openai' ? 'openai' : 'gemini';
-  if (ten === 'gemini' && !k.gemini && k.openai) ten = 'openai';
-  if (ten === 'openai' && !k.openai && k.gemini) ten = 'gemini';
-  const apiKey = k[ten];
-  if (!apiKey) throw new Error('Chưa có khoá API AI — nhập ở Báo cáo › AI rà soát › Cấu hình, hoặc GEMINI_API_KEY / OPENAI_API_KEY trong backend\\.env.');
-  const model = String(o.modelOverride || '').trim() || (ten === 'gemini' ? ch.geminiModel : ch.openaiModel);
+  /* v11.54: chọn nhà / khoá / model dời sang aiAudit/cauHinh.nhaVaModel — PCCC xác minh cháy (pcccAI) dùng chung (§0.2). */
+  const { ten, apiKey, model } = await aiCauHinh.nhaVaModel(pool, o.modelOverride);
   const r = await nhaCungCap.goi(ten, { model, apiKey, heThong: HE_THONG, noiDung: cauHoi(o), anh: { buffer: buf, mime: 'image/jpeg' }, maxOutputTokens: 2048 });
   return Object.assign(phanTichJson(r.vanBan), { nha: ten, model, ms: r.ms, token: r.token });
 }

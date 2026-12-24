@@ -54,6 +54,7 @@ async function phatTrongApp(pool, cb) {
       id: cb.Id, cameraId: cb.CameraId, tenCamera: cb.TenCamera, khuVuc: cb.KhuVuc,
       loai: cb.LoaiCanhBao, doTinCay: cb.DoTinCay, luc: cb.ThoiGianPhatHien,
       anhUrl: cb.DuongDanAnh ? `/api/pccc/alerts/${cb.Id}/anh` : null,
+      aiKetLuan: cb.AIKetLuan || null,   // v11.54: AI đã xem và nói CÓ cháy ⇒ popup ghi thêm một dòng
       coi: ch.coiBaoDong !== false
     });
     kq.sse = r.daGui.length;
@@ -77,8 +78,9 @@ async function guiTelegram(cb) {
     `🚨 ${nhanLoai(cb.LoaiCanhBao)} — ${cb.TenCamera}${cb.KhuVuc ? ' (' + cb.KhuVuc + ')' : ''}`,
     `Độ tin cậy: ${Math.round(cb.DoTinCay * 100)}%`,
     `Lúc: ${dauThoiGian(cb.ThoiGianPhatHien)}`,
+    cb.AIKetLuan ? `🤖 ${cb.AIKetLuan}` : null,   // v11.54
     `Mã cảnh báo #${cb.Id} — vào QLNoiBo › PCCC để xác nhận.`
-  ].join('\n');
+  ].filter(Boolean).join('\n');
   try {
     const anh = docAnh(cb.DuongDanAnh);
     let url, body;
@@ -110,6 +112,7 @@ async function guiZalo(pool, cb) {
   const anh = docAnh(cb.DuongDanAnh);
   const noiDung = `🚨 ${nhanLoai(cb.LoaiCanhBao)} — ${cb.TenCamera}${cb.KhuVuc ? ' (' + cb.KhuVuc + ')' : ''}\n`
     + `Độ tin cậy ${Math.round(cb.DoTinCay * 100)}% · ${dauThoiGian(cb.ThoiGianPhatHien)}\n`
+    + (cb.AIKetLuan ? `🤖 ${cb.AIKetLuan}\n` : '')   // v11.54
     + `Mã cảnh báo #${cb.Id} — vào QLNoiBo › PCCC để xác nhận.`;
   let gui = 0; const loi = [];
   for (const t of ch.zaloThreads) {
@@ -129,6 +132,22 @@ async function goiDien(cb, ch) {
   catch (e) { console.error('[pccc] goi dien:', e && e.message); return { ok: false, loi: e && e.message }; }
 }
 
+/* ---- v11.54: cảnh báo bị TỰ LỌC (giống báo giả đã học / AI nói không) — CHỈ SSE nhẹ (toast) cho người đang online.
+   KHÔNG push, KHÔNG Telegram / Zalo / gọi. Vẫn nằm trong Lịch sử để người kiểm lại và bấm "Cháy thật" nếu máy lọc sai. ---- */
+async function phatTuLoc(pool, cb) {
+  const kq = { sse: 0, loi: null };
+  try {
+    const tatCa = (await pool.request().query('SELECT UserID FROM Users WHERE ISNULL(IsActive, 1) = 1')).recordset.map(r => r.UserID);
+    const r = bus.guiToi(tatCa, 'pccc_tu_loc', {
+      id: cb.Id, cameraId: cb.CameraId, tenCamera: cb.TenCamera, khuVuc: cb.KhuVuc,
+      loai: cb.LoaiCanhBao, doTinCay: cb.DoTinCay, luc: cb.ThoiGianPhatHien, lyDo: cb.TuLoc || '',
+      anhUrl: cb.DuongDanAnh ? `/api/pccc/alerts/${cb.Id}/anh` : null
+    });
+    kq.sse = r.daGui.length;
+  } catch (e) { kq.loi = e.message; console.error('[pccc] SSE tu loc:', e.message); }
+  return kq;
+}
+
 /* Chạy CẢ NĂM kênh, kênh nào xong trước kệ kênh đó; không kênh nào chặn kênh nào. */
 async function phatTatCa(pool, cb) {
   let ch = null;
@@ -142,4 +161,4 @@ async function phatTatCa(pool, cb) {
   return { trongApp, telegram, zalo, goi };
 }
 
-module.exports = { phatTatCa, phatTrongApp, guiTelegram, guiZalo, goiDien, docAnh, THU_MUC_ANH, nhanLoai };
+module.exports = { phatTatCa, phatTrongApp, phatTuLoc, guiTelegram, guiZalo, goiDien, docAnh, THU_MUC_ANH, nhanLoai };
