@@ -10542,3 +10542,43 @@ Kết quả 20 bộ kiểm 0 lỗi; `kiem_ai_audit` vẫn 6 đỏ cũ.
 (c) hạ cấp vẫn ghi lịch sử + toast, không tắt hẳn; (d) cooldown 60 s/camera vẫn áp dụng sau một cảnh báo bị tự lọc (cháy thật nổ ngay sau
 một cái áo đỏ cùng camera có thể chậm tối đa 60 s) — muốn rút ngắn thì nói; (e) ảnh gốc `goc_*.jpg` giữ cùng chỗ ảnh có khung (ổ đĩa thêm
 ~100–300 KB mỗi cảnh báo, §6) — là dữ liệu để sau này huấn luyện lại model (D) nếu anh muốn.
+
+## §131. v11.55 — YOLO (PCCC + Kiểm vải) nhận model có **đầu vào chữ nhật cố định**; chỉ đường tải hai model lỗi vải công khai
+
+> Nguyen 24/12/2026: *"tôi đã tải về tạo đường dẫn như nào"* + ảnh hai thư mục `Fabric-main`, `industrial-visual-inspection-platform-main`.
+
+**Phân tích**: hai thư mục anh tải là **mã nguồn** (main.py, README, configs…), **không có file model**. Trọng số nằm trên Hugging Face:
+| Nguồn | File | Lớp | Đầu vào | Dùng được ngay? |
+|---|---|---|---|---|
+| `Umaar49/fabric-defect-yolov8` | `best.pt` 6,25 MB | Hole, Stain, Broken Needle, Thread, Yarn Short (5 lớp — đều ánh xạ được: Lỗ / Bẩn / Rút sợi) | 640×640 | **phải xuất .onnx** bằng ultralytics (cần Python) |
+| `bola23/visioninspect-fabric-defects` | `yolov8n.onnx` 12,7 MB (còn `unet.onnx` 97 MB — không dùng) | 1 lớp `defect` ⇒ dự án ghi "Khác" | **512×640 cố định** (TSFabrics, ảnh xám 800×640) | .onnx sẵn, nhưng mã v11.48 ép 640×640 ⇒ onnxruntime từ chối |
+
+**Sản phẩm** (`utils/pcccYolo.js` — dùng chung PCCC + Kiểm vải, §0.1 đã liệt kê hai nơi gọi): `napModel` đọc kích thước đầu vào cố định
+từ `inputMetadata[0].shape` (hoặc `dimensions` bản cũ) ⇒ `kichVao {w,h}`; `tienXuLy(buf, kich, kichCao)` letterbox vào khung **chữ nhật**
+(hàm thuần `tinhLetterbox` — vuông thì y hệt công thức cũ, PCCC không đổi hành vi); `suyLuan` dựng tensor `[1,3,H,W]` theo model. Số lớp
+đọc từ `shape` lẫn `dimensions`. Bộ kiểm mục 18 chạy thật: letterbox 800×640→640×512 không lề, 1920×1080→640×512 lề 76, hộp trả về đúng
+ảnh gốc; vuông 640 đúng số cũ (lề 140).
+
+**Nguyen làm** (chọn một hoặc cả hai, thử cái có sẵn .onnx trước):
+1. Tạo thư mục trên máy chủ: `D:\QLSX\services\kiemvai\models\` (không nằm trong repo, không chép bằng .bat — file nhị phân).
+2. **Cách nhanh (bola23, không cần Python)**: tải `https://huggingface.co/bola23/visioninspect-fabric-defects/resolve/main/yolov8n.onnx`
+   → đổi tên `vai_loi_bola23.onnx`, đặt vào thư mục trên.
+3. **Cách có tên lỗi (Umaar49)**: tải `https://huggingface.co/Umaar49/fabric-defect-yolov8/resolve/main/best.pt`, trên máy có Python:
+   `pip install ultralytics` rồi `yolo export model=best.pt format=onnx opset=12 imgsz=640` ⇒ `best.onnx` → đổi tên `vai_loi_umaar.onnx`, đặt
+   vào thư mục trên.
+4. Bấm `COPY_LEN_MAY_CHU.bat` (v11.55: pcccYolo.js). Kho vải › Kiểm vải › **Cấu hình & AI** › mục "Model YOLO lỗi vải" › ô Đường dẫn gõ
+   `services/kiemvai/models/vai_loi_bola23.onnx` (tương đối từ `D:\QLSX`, hoặc đường dẫn đầy đủ) → 💾 Lưu → ô bên cạnh phải hiện **● có file**.
+5. Model chỉ nạp **lúc bắt đầu phiên**: ▶ Bắt đầu kiểm một cây (phiên đang chạy thì ⏹ Dừng rồi bắt đầu lại). Dòng trạng thái phải ghi
+   `YOLO vai_loi_bola23.onnx · lớp: defect` (Umaar: `hole, stain, broken needle, thread, yarn short`). Hiện `lớp: lop0…` là file .onnx
+   không nhúng tên lớp — xuất lại bằng ultralytics.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Lưu đường dẫn | "● có file"; sai đường dẫn ⇒ "● không thấy file trên máy chủ" |
+| 2 | Bắt đầu phiên với model bola23 | trạng thái "YOLO … · lớp: defect", không còn lỗi "Got invalid dimensions / expected 512" trong `pm2 logs` |
+| 3 | Đưa vải có vết bẩn/lỗ qua camera | lỗi hiện với loại "Khác" (bola23) hoặc "Bẩn"/"Lỗ" (Umaar), ảnh có khung |
+| 4 | PCCC vẫn chạy | Camera tab "● Đang giám sát (model fire_smoke.onnx · lớp: smoke, fire)" — không đổi |
+
+**Giả định / rủi ro nói thẳng**: cả hai model **chưa ai kiểm chất lượng trên vải của xưởng** (bola23 học trên ảnh xám 800×640, camera màu có thể
+kém hơn; 1 lớp nên không phân biệt loại lỗi). `inputMetadata` của onnxruntime-node **chưa thử trên máy chủ** — nếu không đọc được, mã lùi về
+vuông 640 như cũ (model Umaar vẫn chạy; bola23 sẽ báo lỗi kích thước trong log ⇒ nói tôi, tôi thêm ô khai kích thước tay).

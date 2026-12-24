@@ -155,7 +155,7 @@ kiem(/try \{ ort = require\('onnxruntime-node'\); \}/.test(sYolo) && /npm instal
 kiem(!/onnxruntime-node/.test(sPkg),
   '🔴 CO Y khong them onnxruntime-node vao package.json (npm install cua nguoi khac khong keo them ~300MB)');
 kiem(/intraOpNumThreads/.test(sYolo), 'ghim so luong ONNX — khong an het loi cua SQL Server');
-kiem(/function tienXuLy\(buf, kich\)/.test(sYolo) && /background: \{ r: 114, g: 114, b: 114 \}/.test(sYolo)
+kiem(/function tienXuLy\(buf, kich, kichCao\)/.test(sYolo) && /background: \{ r: 114, g: 114, b: 114 \}/.test(sYolo)
   && /function nms\(ds, nguongIou\)/.test(sYolo),
   'tu viet letterbox (dem xam 114) + NMS — phan ultralytics lam ho ben Python');
 kiem(/f\[2 \* n \+ i\] = data\[i \* 3 \+ 2\] \/ 255;/.test(sYolo), 'xep NCHW float 0..1 dung thu tu kenh');
@@ -345,6 +345,29 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
   'man Kenh bao: muc Goi dien (bat, nha, so, mau, ma, im) + Goi thu co hoi lai + Luu gui goi');
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
+
+console.log('\n=== 18. v11.55 — YOLO nhan model co DAU VAO CHU NHAT co dinh (bola23 yolov8n.onnx 512x640) ===');
+try {
+  const Y = require('./pcccYolo');
+  kiem(JSON.stringify(Y.docKichVao({ shape: [1, 3, 512, 640] })) === '{"w":640,"h":512}' && JSON.stringify(Y.docKichVao({ dimensions: [1, 3, 640, 640] })) === '{"w":640,"h":640}', 'docKichVao: doc [1,3,H,W] tu shape (ort-common) hoac dimensions (ban cu)');
+  kiem(Y.docKichVao({ shape: [1, 3, 'height', 'width'] }) === null && Y.docKichVao({ shape: [1, 3, 640] }) === null && Y.docKichVao(null) === null && Y.docKichVao({ shape: [1, 3, 8, 8] }) === null, 'ky hieu / thieu / qua nho => null (theo imgsz vuong nhu truoc)');
+  const lb = Y.tinhLetterbox(800, 640, 640, 512);
+  kiem(lb.ty === 0.8 && lb.nw === 640 && lb.nh === 512 && lb.dx === 0 && lb.dy === 0, 'letterbox 800x640 vao 640x512: co 0.8, khong le (dung ty le)', JSON.stringify(lb));
+  const lb2 = Y.tinhLetterbox(1920, 1080, 640, 512);
+  kiem(Math.abs(lb2.ty - 1 / 3) < 1e-9 && lb2.nw === 640 && lb2.nh === 360 && lb2.dx === 0 && lb2.dy === 76, 'letterbox 1920x1080 vao 640x512: co 1/3, dem tren/duoi 76', JSON.stringify(lb2));
+  const lb3 = Y.tinhLetterbox(1920, 1080, 640, 640);
+  kiem(lb3.nh === 360 && lb3.dy === 140 && lb3.dx === 0, 'vuong 640: y het cong thuc cu (dem 140) — PCCC khong doi hanh vi', JSON.stringify(lb3));
+  /* toa do tra ve anh goc: hop (cx,cy,w,h) tren khung 640x512 cua anh 1920x1080 */
+  const bd = Object.assign({ W: 1920, H: 1080 }, lb2);
+  /* [1, 5, 8]: 5 kenh (cx, cy, w, h, diem lop 0) x 8 hop — hop 0 la hop thu, 7 hop con lai diem 0 (bi bo). hauXuLy nhan dang chieu bang 'kenh < so hop'. */
+  const out = new Float32Array(5 * 8); out[0] = 320; out[8] = 256; out[16] = 64; out[24] = 32; out[32] = 0.9;
+  const ds = Y.hauXuLy(out, [1, 5, 8], 0.5, bd, 0.45);
+  kiem(ds.length === 1 && Math.round(ds[0].hop[0]) === 864 && Math.round(ds[0].hop[1]) === 492 && Math.round(ds[0].hop[2]) === 1056 && Math.round(ds[0].hop[3]) === 588, 'hauXuLy voi le chu nhat: hop ve dung anh goc (bo dem doc 76 roi chia 1/3)', JSON.stringify(ds[0] && ds[0].hop.map(Math.round)));
+} catch (e) { NO('chay that docKichVao/tinhLetterbox: ' + e.message); }
+kiem(/kichVao = docKichVao\(s\.inputMetadata && s\.inputMetadata\[0\]\);/.test(sYolo) && /const kichW = kichVao \? kichVao\.w : \(o\.imgsz \|\| 640\), kichH = kichVao \? kichVao\.h : \(o\.imgsz \|\| 640\);/.test(sYolo) && /new ort\.Tensor\('float32', bd\.data, \[1, 3, kichH, kichW\]\)/.test(sYolo),
+  'suyLuan: model khai dau vao co dinh => tensor [1,3,H,W] theo model; khong thi vuong imgsz nhu truoc');
+kiem(/const raDims = ra && \(ra\.shape \|\| ra\.dimensions\);/.test(sYolo) && /\{ ty, nw, nh, dx, dy \} = tinhLetterbox\(W, H, kichW, kichH\)/.test(sYolo) && /top: dy, bottom: kichH - nh - dy, left: dx, right: kichW - nw - dx/.test(sYolo),
+  'so lop doc tu shape/dimensions; letterbox chu nhat dem dung bon canh');
 
 console.log('\n=== 17. v11.54 — HOC BAO GIA THEO HINH (khong theo cho) + AI XAC MINH truoc khi bao (Nguyen 24/12: "A+C") ===');
 const sHoc = doc('utils/pcccHocGia.js');

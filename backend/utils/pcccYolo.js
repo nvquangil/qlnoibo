@@ -32,6 +32,25 @@ function thieuGi() { napOrt(); return lyDoThieu; }
 
 /* ------------------------------------------------------------------ phiên model */
 let phien = null, tenLop = [], duongModel = '';
+/* v11.55: kích thước ĐẦU VÀO CỐ ĐỊNH của model (nếu model khai số, không khai ký hiệu). Model lỗi vải công khai
+   bola23/visioninspect-fabric-defects xuất với input [1,3,512,640] (chữ nhật) — ép 640×640 là onnxruntime từ chối. */
+let kichVao = null;   // { w, h } hoặc null = theo imgsz (vuông) như trước
+
+/* THUẦN: đọc [1,3,H,W] từ metadata đầu vào (onnxruntime-common đặt `shape`, bản cũ `dimensions`). Ký hiệu (chuỗi) / thiếu ⇒ null. */
+function docKichVao(meta) {
+  const dims = meta && (meta.shape || meta.dimensions);
+  if (!Array.isArray(dims) || dims.length !== 4) return null;
+  const h = Number(dims[2]), w = Number(dims[3]);
+  if (!Number.isInteger(h) || !Number.isInteger(w) || h < 32 || w < 32) return null;
+  return { w, h };
+}
+/* THUẦN: letterbox ảnh W×H vào khung kichW×kichH (có thể chữ nhật) — hệ số co + lề để trả toạ độ về ảnh gốc. */
+function tinhLetterbox(W, H, kichW, kichH) {
+  const ty = Math.min(kichW / W, kichH / H);
+  const nw = Math.round(W * ty), nh = Math.round(H * ty);
+  const dx = Math.floor((kichW - nw) / 2), dy = Math.floor((kichH - nh) / 2);
+  return { ty, nw, nh, dx, dy };
+}
 
 /* Tên lớp: ONNX do ultralytics xuất có nhúng metadata `names`. Đọc được thì dùng; không đọc được
    thì lùi về danh sách khai trong .env (PCCC_FIRE_CLASSES/PCCC_SMOKE_CLASSES theo THỨ TỰ chỉ số). */
@@ -60,9 +79,11 @@ async function napModel(duongDan, tenLopLui) {
   });
   phien = s; duongModel = duongDan;
   const ra = s.outputMetadata && s.outputMetadata[0];
-  const soLop = (ra && ra.dimensions && ra.dimensions.length === 3) ? (Number(ra.dimensions[1]) - 4) : 0;
+  const raDims = ra && (ra.shape || ra.dimensions);   // v11.55: onnxruntime-common gọi là `shape`; giữ `dimensions` cho bản cũ
+  const soLop = (Array.isArray(raDims) && raDims.length === 3) ? (Number(raDims[1]) - 4) : 0;
   tenLop = docTenLop(s.metadata || {}, soLop > 0 ? soLop : 2) || (tenLopLui || ['fire', 'smoke']);
-  return { tenLop, duongModel, soLop };
+  kichVao = docKichVao(s.inputMetadata && s.inputMetadata[0]);
+  return { tenLop, duongModel, soLop, kichVao };
 }
 
 function daNap() { return !!phien; }
@@ -70,28 +91,28 @@ function daNap() { return !!phien; }
 /* ------------------------------------------------------------------ letterbox + tiền xử lý */
 /* `sharp` đã có sẵn trong package.json. Trả { data(Float32Array NCHW), ty, dx, dy } — ty/dx/dy để
    đưa toạ độ hộp về ẢNH GỐC. Sai ba số này là khung đỏ vẽ lệch chỗ, và vùng loại trừ hết tác dụng. */
-async function tienXuLy(buf, kich) {
+/* v11.55: kichCao (tuỳ chọn) — khung chữ nhật kich×kichCao khi model khai đầu vào cố định; bỏ trống = vuông như trước. */
+async function tienXuLy(buf, kich, kichCao) {
+  const kichW = kich, kichH = kichCao || kich;
   const sharp = require('sharp');
   const g = sharp(buf, { failOn: 'none' });
   const mt = await g.metadata();
   const W = mt.width || 0, H = mt.height || 0;
   if (!W || !H) throw new Error('Ảnh không đọc được kích thước.');
-  const ty = Math.min(kich / W, kich / H);
-  const nw = Math.round(W * ty), nh = Math.round(H * ty);
-  const dx = Math.floor((kich - nw) / 2), dy = Math.floor((kich - nh) / 2);
+  const { ty, nw, nh, dx, dy } = tinhLetterbox(W, H, kichW, kichH);
   const { data } = await sharp(buf, { failOn: 'none' })
     .resize(nw, nh, { fit: 'fill', kernel: 'linear' })
-    .extend({ top: dy, bottom: kich - nh - dy, left: dx, right: kich - nw - dx, background: { r: 114, g: 114, b: 114 } })
+    .extend({ top: dy, bottom: kichH - nh - dy, left: dx, right: kichW - nw - dx, background: { r: 114, g: 114, b: 114 } })
     .removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
   /* HWC(RGB, 0..255) -> NCHW(float 0..1) */
-  const n = kich * kich;
+  const n = kichW * kichH;
   const f = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) {
     f[i] = data[i * 3] / 255;
     f[n + i] = data[i * 3 + 1] / 255;
     f[2 * n + i] = data[i * 3 + 2] / 255;
   }
-  return { data: f, ty, dx, dy, W, H };
+  return { data: f, ty, dx, dy, W, H, kichW, kichH };
 }
 
 /* ------------------------------------------------------------------ hậu xử lý */
@@ -147,9 +168,10 @@ function hauXuLy(out, dims, nguong, bd, nguongIou) {
 async function suyLuan(buf, opt) {
   if (!phien) throw new Error('Model chưa nạp.');
   const o = opt || {};
-  const kich = o.imgsz || 640;
-  const bd = await tienXuLy(buf, kich);
-  const t = new ort.Tensor('float32', bd.data, [1, 3, kich, kich]);
+  /* v11.55: model khai đầu vào cố định (vd 512×640) thì theo model; không thì vuông imgsz như trước. */
+  const kichW = kichVao ? kichVao.w : (o.imgsz || 640), kichH = kichVao ? kichVao.h : (o.imgsz || 640);
+  const bd = await tienXuLy(buf, kichW, kichH);
+  const t = new ort.Tensor('float32', bd.data, [1, 3, kichH, kichW]);
   const kq = await phien.run({ [phien.inputNames[0]]: t });
   const ra = kq[phien.outputNames[0]];
   const tho = hauXuLy(ra.data, ra.dims, o.nguong == null ? 0.65 : o.nguong, bd, o.nguongIou);
@@ -191,5 +213,5 @@ async function veKhung(buf, ds, ghiChu) {
     .jpeg({ quality: 85 }).toBuffer();
 }
 
-module.exports = { napModel, daNap, suyLuan, veKhung, tienXuLy, hauXuLy, nms, iou, thieuGi,
+module.exports = { napModel, daNap, suyLuan, veKhung, tienXuLy, hauXuLy, nms, iou, thieuGi, docKichVao, tinhLetterbox,
   tenLopHienTai: () => tenLop.slice() };
