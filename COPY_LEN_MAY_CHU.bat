@@ -147,6 +147,7 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
+set DS=!DS! backend\utils\kiem_cot_migration.js
 set DS=!DS! backend\utils\pcccYolo.js
 set DS=!DS! backend\utils\kiem_pccc.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
@@ -310,26 +311,38 @@ node utils\kiem_cot_migration.js
 set "MIGLOI=!errorlevel!"
 popd
 echo.
+rem v11.56: kiem_cot_migration.js thoat ma 2 = BO KIEM BI LOI (vi du mang CAN_CO hong), KHAC ma 1 = thieu cot that.
+rem   Ma 2: file da chep xong roi, KHONG restart la may chu chay nua cu nua moi => canh bao roi van restart.
+if "!MIGLOI!"=="2" (
+  echo ==================================================================
+  echo   [CANH BAO] bo kiem cot bi LOI - xem dong tren. Day la loi cua bo kiem, KHONG ket luan
+  echo              duoc thieu cot hay khong. File da chep xong nen van restart. Sau do chay tay:
+  echo                cd /d "%DICH%\backend" ^&^& node utils\kiem_cot_migration.js
+  echo ==================================================================
+  echo.
+  goto RESTART
+)
 if not "!MIGLOI!"=="0" (
   echo ==================================================================
   echo   [LOI] THIEU COT tren CSDL - DUNG LAI, KHONG restart.
-  echo         Chay migration truoc roi bam dup lai file nay:
-  echo           sqlcmd -S server -d QLNoiBo -i "%DICH%\database\migration_v931.sql"
+  echo         Chay DUNG file migration ghi o dau moi dong do ben tren, roi bam dup lai file nay:
+  echo           sqlcmd -S server -d QLNoiBo -i "%DICH%\database\migration_vNNN.sql"
   echo ==================================================================
   echo.
   goto HET
 )
 
+:RESTART
 echo --- Buoc 4b: khoi dong lai ---
 choice /C YN /N /T 5 /D Y /M "   Restart pm2 bay gio? [Y/N] - 5 giay nua tu dong Y: "
 if errorlevel 2 (
-  echo   Bo qua restart theo yeu cau. Ban moi CHUA chay - nho tu go: pm2 restart all
+  echo   Bo qua restart theo yeu cau. Ban moi CHUA chay - nho tu go: pm2 restart qlnoibo
   echo.
   goto HET
 )
-call pm2 restart all
+call pm2 restart qlnoibo
 if errorlevel 1 (
-  echo   [LOI] pm2 restart that bai - go tay: pm2 restart all
+  echo   [LOI] pm2 restart that bai - go tay: pm2 restart qlnoibo
   echo.
   goto HET
 )
@@ -386,10 +399,10 @@ echo   1. Kiem cot migration TRUOC khi restart ^(chi doc^):
 echo        pushd "%DICH%\backend"
 echo        node utils\kiem_cot_migration.js
 echo      Thieu cot thi chay:
-echo        sqlcmd -S server -d QLNoiBo -i "database\migration_v931.sql"
+echo        sqlcmd -S server -d QLNoiBo -i "database\migration_vNNN.sql"
 echo.
 echo   2. Khoi dong lai:
-echo        pm2 restart all
+echo        pm2 restart qlnoibo
 echo.
 echo   3. Chay bo kiem - PHAI ra "TAT CA PHEP KIEM DAT":
 echo        node utils\kiem_qlsx_v1091.js

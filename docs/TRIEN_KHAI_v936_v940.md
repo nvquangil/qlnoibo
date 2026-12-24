@@ -10582,3 +10582,33 @@ từ `inputMetadata[0].shape` (hoặc `dimensions` bản cũ) ⇒ `kichVao {w,h}
 **Giả định / rủi ro nói thẳng**: cả hai model **chưa ai kiểm chất lượng trên vải của xưởng** (bola23 học trên ảnh xám 800×640, camera màu có thể
 kém hơn; 1 lớp nên không phân biệt loại lỗi). `inputMetadata` của onnxruntime-node **chưa thử trên máy chủ** — nếu không đọc được, mã lùi về
 vuông 640 như cũ (model Umaar vẫn chạy; bola23 sẽ báo lỗi kích thước trong log ⇒ nói tôi, tôi thêm ô khai kích thước tay).
+
+## §132. v11.56 — `kiem_cot_migration.js` sập trên máy chủ ("reading '1'") vì **thiếu một dấu phẩy** ⇒ .bat tưởng thiếu cột, không restart
+
+> Nguyen 24/12/2026, ảnh màn hình .bat v11.55: *Buoc 4a … "Cannot read properties of undefined (reading '1')" … [LOI] THIEU COT tren CSDL - DUNG LAI, KHONG restart.*
+
+**Nguyên nhân** (lỗi của tôi từ bản gộp 0198f81, nay mới lộ): dòng `PhieuChiLaiID` trong mảng `CAN_CO` **thiếu dấu phẩy cuối**. JavaScript không
+báo lỗi cú pháp: hai mảng kề nhau `[...]` xuống dòng `[...]` được hiểu là **phép lấy chỉ số** (toán tử phẩy ⇒ `mảng['chuỗi cuối']`) ⇒ phần tử
+thành `undefined`, dòng `CameraPCCC.RtspUrl` bị "nuốt" ⇒ `c[1]` sập. `.bat` chỉ nhìn mã thoát ≠ 0 nên in "THIẾU CỘT" và dừng, lại gợi ý
+cứng `migration_v931.sql` (chuỗi cũ). Cột trên CSDL thật ra **đủ**.
+
+**Sửa**:
+1. `kiem_cot_migration.js`: thêm dấu phẩy; **tự gác hình dạng danh sách** trước khi nối CSDL (dòng nào không phải mảng 4 chuỗi ⇒ nói thẳng "lỗi
+   của chính file này, thiếu dấu phẩy dòng trước", thoát **mã 2**); sập giữa chừng cũng thoát mã 2 — **khác mã 1 = thiếu cột thật**.
+2. `.bat` Buoc 4a: mã 2 ⇒ `[CANH BAO] bo kiem cot bi LOI … van restart` (file đã chép xong, không restart là máy chủ chạy nửa cũ nửa mới —
+   tệ hơn) rồi `goto RESTART`; mã 1 ⇒ dừng như cũ, gợi ý đổi thành "chạy đúng file ghi ở đầu mỗi dòng đỏ" (bỏ chuỗi cứng v931).
+3. `kiem_pccc.js` mục 19 **chạy thật** mảng `CAN_CO` (29 dòng, dòng nào cũng 4 chuỗi, có `CameraPCCC.RtspUrl` và `CanhBaoChay.AnhHash`) +
+   kiểm `.bat` có nhánh mã 2 / nhãn `:RESTART` / hết chuỗi cứng v931.
+
+**Bài học (ghi bộ nhớ)**: mảng chữ nhiều dòng trong JS — thiếu dấu phẩy giữa hai `[...]` **không phải lỗi cú pháp**; `node --check` im lặng.
+Danh sách nào bộ kiểm/bat đọc thì phải **chạy thật** (eval) trong bộ kiểm, đừng chỉ grep chuỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (2 file + docs; lần này Buoc 4a phải in dấu ✓ từng cột rồi restart). v11.55 đã chép xong từ lần trước
+(pcccYolo.js — Kiểm vải nạp lại ở phiên mới, không cần restart) nhưng cứ để .bat restart cho sạch.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Bấm .bat | Buoc 4a liệt kê 29 dòng ✓ (kể cả `migration_v941 … CanhBaoChay.AnhHash` nếu đã chạy v941), rồi Buoc 4b restart |
+| 2 | Chưa chạy migration_v941 | hai dòng ❌ `CanhBaoChay.AnhHash / BoMau` ⇒ dừng, không restart — đúng luật |
+
+**Cùng bản (Nguyen 24/12: "file bat chỉ restart qlnoibo thôi, đang restart all")**: `.bat` đổi `pm2 restart all` ⇒ `pm2 restart qlnoibo` (4 chỗ) — pm2 trên máy chủ còn app `qltuyendung` (cổng 3001), không được kéo theo. 15 câu gợi ý "pm2 restart all" trong mã nguồn (PCCC, mã rập, khoản vay…) vẫn còn — chưa sửa, chỉ là chữ hướng dẫn.

@@ -346,6 +346,20 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 19. v11.56 — kiem_cot_migration.js: danh sach CAN_CO phai la mang cac mang 4 chuoi (vap that: thieu dau phay => undefined => .bat khong restart) ===');
+try {
+  const mCC = sKiemMig.match(/const CAN_CO = (\[[\s\S]*?\n\]);/);
+  const ds = new Function('return ' + mCC[1])();
+  const hong = ds.map((c, i) => (Array.isArray(c) && c.length === 4 && c.every(x => typeof x === 'string' && x)) ? null : i).filter(i => i != null);
+  kiem(ds.length >= 29 && hong.length === 0, 'CAN_CO: ' + ds.length + ' dong, dong nao cung la mang 4 chuoi (khong co phan tu undefined do thieu dau phay)', 'hong @ ' + hong.join(','));
+  kiem(ds.some(c => c[1] === 'CameraPCCC' && c[2] === 'RtspUrl') && ds.some(c => c[1] === 'CanhBaoChay' && c[2] === 'AnhHash'), 'dong CameraPCCC.RtspUrl (tung bi nuot) va CanhBaoChay.AnhHash co mat');
+  kiem(/process\.exit\(2\);\s*\n\}\s*\n/.test(sKiemMig) && /const dongHong = CAN_CO\.map/.test(sKiemMig) && /process\.exit\(2\); \}\);/.test(sKiemMig), 'tu gac hinh dang danh sach truoc khi noi CSDL; sap/hong => thoat ma 2 (khac ma 1 = thieu cot that)');
+} catch (e) { NO('chay that CAN_CO: ' + e.message); }
+/* sBatGoc khai o muc 15 (nam SAU muc nay trong file) — doc rieng de khong vap TDZ (CLAUDE.md §2). */
+const sBat19 = doc('../COPY_LEN_MAY_CHU.bat');
+kiem(/if "!MIGLOI!"=="2" \(/.test(sBat19) && /bo kiem cot bi LOI/.test(sBat19) && /goto RESTART/.test(sBat19) && /^:RESTART\r?$/m.test(sBat19) && !/migration_v931\.sql"/.test(sBat19), '.bat Buoc 4a: ma 2 (bo kiem hong) => canh bao, VAN restart; ma 1 (thieu cot) moi dung; bo goi y cung "migration_v931"');
+kiem(/call pm2 restart qlnoibo/.test(sBat19) && !/pm2 restart all/.test(sBat19), '.bat chi restart qlnoibo (Nguyen 24/12: pm2 con app qltuyendung) — khong con "pm2 restart all"');
+
 console.log('\n=== 18. v11.55 — YOLO nhan model co DAU VAO CHU NHAT co dinh (bola23 yolov8n.onnx 512x640) ===');
 try {
   const Y = require('./pcccYolo');

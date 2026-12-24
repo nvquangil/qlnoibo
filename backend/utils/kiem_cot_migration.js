@@ -44,7 +44,10 @@ const CAN_CO = [
   ['migration_v934 (v11.09)', 'DonHangSanXuat', 'GiaThanhCat', 'giá thành chia SỔ CẮT, số đem nhân % — CHỈ để báo giá, không bao giờ nạp vào giá vốn'],
   ['migration_v935 (v11.19)', 'PhieuThu', 'KhoanVayID', 'phiếu thu "thu từ vay" — thiếu thì giải ngân vẫn ghi được nhưng không tra ngược được khoản vay'],
   ['migration_v935 (v11.19)', 'KhoanVayKyTra', 'DaTraLai', 'tách trả LÃI / trả GỐC từng kỳ — thiếu thì chỉ trả được cả hai cùng lúc'],
-  ['migration_v935 (v11.19)', 'KhoanVayKyTra', 'PhieuChiLaiID', 'nối kỳ → phiếu chi trả lãi — thiếu thì phiếu chi trả nợ xoá lẻ được, kỳ vẫn ghi đã trả']
+  ['migration_v935 (v11.19)', 'KhoanVayKyTra', 'PhieuChiLaiID', 'nối kỳ → phiếu chi trả lãi — thiếu thì phiếu chi trả nợ xoá lẻ được, kỳ vẫn ghi đã trả'],
+  /* 🔴 v11.56 (24/12/2026, vấp thật trên máy chủ): dòng trên từng THIẾU DẤU PHẨY cuối. JS không báo lỗi cú pháp: hai mảng kề nhau
+     `[...]\n[...]` được hiểu là PHÉP LẤY CHỈ SỐ (toán tử phẩy ⇒ lấy phần tử theo chuỗi cuối) ⇒ một phần tử thành undefined ⇒
+     bộ kiểm sập "Cannot read properties of undefined (reading '1')" ⇒ .bat tưởng THIẾU CỘT, không restart. Nay có gác ở dưới. */
   ['migration_v930 (v10.88)', 'CameraPCCC', 'RtspUrl', 'PCCC — danh mục camera; thiếu bảng thì màn PCCC báo phải chạy migration_v930'],
   ['migration_v930 (v10.88)', 'CanhBaoChay', 'LoaiCanhBao', 'PCCC — nhật ký cảnh báo cháy/khói; thiếu thì không ghi được cảnh báo'],
   ['migration_v937 (v11.32)', 'DanhMucMaRap', 'MaRap', 'danh mục mã rập — thiếu bảng thì tab Danh mục mã rập báo 503 bảo chạy migration'],
@@ -57,6 +60,15 @@ const CAN_CO = [
   ['migration_v941 (v11.54)', 'CanhBaoChay', 'AnhHash', 'PCCC học báo giả theo hình — thiếu thì không nhớ được mẫu và AI không xác minh (màn Kênh báo nói rõ)'],
   ['migration_v941 (v11.54)', 'CanhBaoChay', 'BoMau', 'mẫu báo giả bị bỏ khi từng làm sót cháy thật — thiếu là migration_v941 chưa chạy đủ'],
 ];
+
+/* v11.56: tự kiểm hình dạng danh sách TRƯỚC khi nối CSDL — thiếu dấu phẩy / dòng hỏng thì nói thẳng là lỗi của chính file này,
+   thoát mã 2 (KHÁC mã 1 = thiếu cột thật) để .bat không hiểu nhầm thành "thiếu cột, dừng restart". */
+const dongHong = CAN_CO.map((c, i) => (Array.isArray(c) && c.length === 4 && c.every(x => typeof x === 'string' && x)) ? null : i).filter(i => i != null);
+if (dongHong.length) {
+  console.error('❌ LỖI CỦA CHÍNH kiem_cot_migration.js (không phải CSDL): dòng thứ ' + dongHong.map(i => i + 1).join(', ')
+    + ' trong CAN_CO không phải mảng 4 chuỗi — thường do THIẾU DẤU PHẨY ở cuối dòng ngay trước. Sửa file rồi chạy lại.');
+  process.exit(2);
+}
 
 (async () => {
   let pool;
@@ -101,4 +113,5 @@ const CAN_CO = [
   }
   console.log('='.repeat(78) + '\n');
   process.exit(thieu || khongCoBang ? 1 : 0);
-})().catch(e => { console.error('❌ ' + e.message); process.exit(1); });
+/* v11.56: sập giữa chừng (lỗi mã / lỗi truy vấn) ⇒ mã 2 — "bộ kiểm hỏng", KHÁC mã 1 "thiếu cột thật". .bat xử lý hai mã khác nhau. */
+})().catch(e => { console.error('❌ Bộ kiểm cột bị lỗi (không kết luận được thiếu cột hay không): ' + e.message); process.exit(2); });
