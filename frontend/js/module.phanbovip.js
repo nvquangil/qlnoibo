@@ -52,7 +52,7 @@ window.ModulePhanBoVip = (function () {
     if (!cfg) return '';
     return cfg.muc.map(m => '<b>' + esc(m.ten) + '</b> ' + fmtTien(m.tien) + ' đ').join(' · ')
       + ' — chia <b>' + (cfg.thuTu === 'thapTruoc' ? 'mốc thấp trước' : 'mốc cao trước') + '</b>'
-      + ' · doanh thu đã CK 33%, trước CK NPP, trước VAT' + (cfg.truTraLai ? ', trừ hàng trả lại' : '')
+      + ' · doanh thu đã CK 33%, trước CK NPP, trước VAT' + (cfg.truTraLai ? ', trừ hàng trả lại' : '') + (cfg.boPhieuSale ? ', bỏ phiếu hàng sale (CK NPP = 0)' : '')
       + ' · <b>' + cfg.khach.length + '</b> khách áp dụng'
       + (cfg.kyTu && cfg.kyDen ? ' · kỳ đã lưu <b>' + nhanThang(cfg.kyTu) + ' → ' + nhanThang(cfg.kyDen) + '</b>' : '');
   }
@@ -121,6 +121,7 @@ window.ModulePhanBoVip = (function () {
       </div>
       <div class="table-wrap"><table class="data-table" data-nostt><thead><tr>
         <th style="width:44px;">STT</th><th>Nhà phân phối</th><th class="num">Số phiếu</th>
+        ${d.cfg.boPhieuSale ? '<th class="num" title="Phiếu có CK NPP = 0 (hàng sale) — KHÔNG tính vào doanh thu mốc: số phiếu / tiền">Phiếu sale bỏ</th>' : ''}
         <th class="num" title="Dòng TỔNG CỘNG của phiếu: đã trừ CK shop ở từng dòng (quy chế ${esc(String(d.cfg.chietKhau))}%, khuyến mãi có thể khác), CHƯA trừ CK NPP, chưa VAT">Tổng cộng (đã CK shop)</th>
         ${d.cfg.truTraLai ? '<th class="num">Trả lại</th>' : ''}<th class="num">DT tính mốc</th>
         ${muc.map(m => `<th class="num">${esc(m.ten)}</th>`).join('')}<th class="num">Còn dư</th>
@@ -129,6 +130,7 @@ window.ModulePhanBoVip = (function () {
       </tr></thead><tbody>
         ${d.dong.map((r, i) => `<tr${r.datMoc ? '' : ' style="color:#9e9e9e;"'}>
           <td>${i + 1}</td><td><b>${esc(r.ten)}</b></td><td class="num">${fmtNumber(r.soPhieu)}</td>
+          ${d.cfg.boPhieuSale ? `<td class="num" style="color:#9e9e9e;">${r.soPhieuSale ? fmtNumber(r.soPhieuSale) + ' / ' + fmtTien(r.dtSale) : ''}</td>` : ''}
           <td class="num">${fmtTien(r.doanhThu)}</td>
           ${d.cfg.truTraLai ? `<td class="num">${r.traLai ? fmtTien(r.traLai) : ''}</td>` : ''}
           <td class="num" style="font-weight:700;">${fmtTien(r.dtTinh)}</td>
@@ -140,12 +142,13 @@ window.ModulePhanBoVip = (function () {
         </tr>`).join('')}
       </tbody><tfoot><tr data-tong style="font-weight:700;background:#f4f6f8;">
         <td colspan="2">TỔNG (${fmtNumber(t.soKhach)} NPP)</td><td class="num">${fmtNumber(t.soPhieu)}</td>
+        ${d.cfg.boPhieuSale ? `<td class="num">${t.soPhieuSale ? fmtNumber(t.soPhieuSale) + ' / ' + fmtTien(t.dtSale) : ''}</td>` : ''}
         <td class="num">${fmtTien(t.doanhThu)}</td>
         ${d.cfg.truTraLai ? `<td class="num">${fmtTien(t.traLai)}</td>` : ''}<td class="num">${fmtTien(t.dtTinh)}</td>
         ${t.soLuong.map(n => `<td class="num">${fmtNumber(n)}</td>`).join('')}<td></td>
         <td class="num">${fmtTien(t.tienCK)}</td><td class="num">${fmtTien(t.truocVAT)}</td><td></td>
       </tr></tfoot></table></div>
-      ${in_ ? '' : '<div class="empty-hint" style="text-align:left;font-size:12px;">Doanh thu tính mốc = "Tổng cộng" của phiếu bán hàng chưa huỷ trong kỳ — đã trừ CK shop ' + esc(String(d.cfg.chietKhau)) + '% ở từng dòng, CHƯA trừ CK NPP ở chân phiếu, chưa VAT' + (d.cfg.truTraLai ? ', trừ hàng trả lại' : '') + '. (Dashboard kinh doanh dùng số sau cả CK NPP — nên thấp hơn cột này.) Chia theo mốc: ' + (d.cfg.thuTu === 'thapTruoc' ? 'dành một suất mốc thấp nhất trước, phần còn lại chia mốc cao' : 'mốc cao trước, phần dư chia xuống mốc thấp') + '.</div>'}`;
+      ${in_ ? '' : '<div class="empty-hint" style="text-align:left;font-size:12px;">Doanh thu tính mốc = "Tổng cộng" của phiếu bán hàng chưa huỷ trong kỳ — đã trừ CK shop ' + esc(String(d.cfg.chietKhau)) + '% ở từng dòng, CHƯA trừ CK NPP ở chân phiếu, chưa VAT' + (d.cfg.truTraLai ? ', trừ hàng trả lại' : '') + (d.cfg.boPhieuSale ? ', BỎ phiếu có CK NPP = 0 (hàng sale) và hàng trả lại của phiếu đó' : '') + '. (Dashboard kinh doanh dùng số sau cả CK NPP — nên thấp hơn cột này.) Chia theo mốc: ' + (d.cfg.thuTu === 'thapTruoc' ? 'dành một suất mốc thấp nhất trước, phần còn lại chia mốc cao' : 'mốc cao trước, phần dư chia xuống mốc thấp') + '.</div>'}`;
   }
   function the(nhan, gt, mau, phu) {
     return `<div style="flex:1;min-width:160px;border:1px solid #cfd8dc;border-radius:6px;padding:8px 12px;background:#fff;">
@@ -181,6 +184,7 @@ window.ModulePhanBoVip = (function () {
         <div class="form-row"><label>% CK đã trừ (quy chế)</label><input type="number" id="pbCK" value="${esc(String(cfg.chietKhau))}" min="0" max="100" step="0.5" style="width:100px;">
           <span class="empty-hint" style="padding:0 8px;font-size:12px;">chỉ để ghi nhớ — là CK shop trên giá bán lẻ ở từng dòng phiếu; doanh thu tính mốc lấy đúng "Tổng cộng" của phiếu (trước CK NPP, trước VAT), không nhân thêm</span></div>
         <div class="form-row"><label>Hàng trả lại</label><label style="font-size:13px;"><input type="checkbox" id="pbTruTraLai"${cfg.truTraLai ? ' checked' : ''}> trừ hàng khách trả lại trong kỳ khỏi doanh thu tính mốc</label></div>
+        <div class="form-row"><label>Hàng sale</label><label style="font-size:13px;"><input type="checkbox" id="pbBoSale"${cfg.boPhieuSale ? ' checked' : ''}> bỏ phiếu bán hàng có <b>CK NPP = 0</b> (hàng sale) khỏi doanh thu tính mốc</label></div>
         <div class="form-row"><label>Ghi chú</label><textarea id="pbGhiChu" rows="2" maxlength="500" style="width:100%;">${esc(cfg.ghiChu || '')}</textarea></div>
       </div>
       <div class="modal-actions"><button type="button" class="btn secondary" id="pbHuy">Huỷ</button><button type="button" class="btn" id="pbLuuMoc">💾 Lưu</button></div>`);
@@ -209,7 +213,7 @@ window.ModulePhanBoVip = (function () {
       if (!muc.length) { toast('Phải có ít nhất một mốc tiền > 0.', 'error'); return; }
       try {
         cfg = (await apiPut(API + '/cauhinh', { muc, thuTu: thuTu(), chietKhau: Number(modal.querySelector('#pbCK').value) || 0,
-          truTraLai: modal.querySelector('#pbTruTraLai').checked, ghiChu: modal.querySelector('#pbGhiChu').value })).data;
+          truTraLai: modal.querySelector('#pbTruTraLai').checked, boPhieuSale: modal.querySelector('#pbBoSale').checked, ghiChu: modal.querySelector('#pbGhiChu').value })).data;
         closeModal(); toast('Đã lưu mốc & cách chia.', 'success'); veKhung(); await tinh();
       } catch (e) { toast(e.message, 'error', 8000); }
     });

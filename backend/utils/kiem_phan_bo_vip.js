@@ -151,6 +151,29 @@ ok(/apiPut\(API \+ '\/cauhinh', \{ kyTu: ky\.tu, kyDen: ky\.den \}\)/.test(fFe) 
 ok(/const ng = thangSangNgay\(ky\.tu, ky\.den\);/.test(fFe) && /encodeURIComponent\(ng\.tuNgay\)/.test(fFe), 'tính: tháng ⇒ ngày đầu / ngày cuối rồi mới gọi /bang (route vẫn theo ngày)');
 ok(/ky\.tu > ky\.den/.test(fFe), 'chặn tháng bắt đầu sau tháng kết thúc');
 
+console.log('\n=== 4. v11.49 — bỏ phiếu hàng sale (CK NPP = 0) khỏi doanh thu tính mốc ===');
+{
+  const { chuanHoaCauHinh, tinhBang } = require('./phanBoKhachVip');
+  ok(chuanHoaCauHinh({}).boPhieuSale === true && chuanHoaCauHinh({ boPhieuSale: false }).boPhieuSale === false && chuanHoaCauHinh({ boPhieuSale: 'x' }).boPhieuSale === true, 'cấu hình boPhieuSale: mặc định bật, tắt được');
+  /* NPP1: 14 phiếu 2,21 tỷ, trong đó 2 phiếu sale 200tr (CK NPP 0); trả lại 10tr thường + 5tr của phiếu sale */
+  const rows = [{ ten: 'NPP 1', soPhieu: 14, doanhThu: 2210000000, tienCK: 341700000, truocVAT: 2210000000 - 341700000, traLai: 15000000, soPhieuSale: 2, dtSale: 200000000, traLaiSale: 5000000 }];
+  const b = tinhBang(rows, { thuTu: 'caoTruoc', truTraLai: true, boPhieuSale: true });
+  ok(b.dong[0].soPhieu === 12 && b.dong[0].doanhThu === 2010000000 && b.dong[0].traLai === 10000000 && b.dong[0].dtTinh === 2000000000 && b.dong[0].soLuong.join(',') === '9,0', 'bật: 2,21 tỷ − 200tr sale − (15tr − 5tr trả sale) = 2 tỷ ⇒ 9 VIP; số phiếu 12', JSON.stringify([b.dong[0].soPhieu, b.dong[0].doanhThu, b.dong[0].traLai, b.dong[0].dtTinh]));
+  ok(b.dong[0].truocVAT === 2210000000 - 341700000 - 200000000 && b.dong[0].phanTramCK === 17 && b.dong[0].soPhieuSale === 2 && b.dong[0].dtSale === 200000000 && b.tong.soPhieuSale === 2 && b.tong.dtSale === 200000000, 'DT trước VAT bỏ phần sale; % CK NPP đối chiếu về đúng 17; tổng có soPhieuSale/dtSale', String(b.dong[0].truocVAT) + ' ' + b.dong[0].phanTramCK);
+  const b2 = tinhBang(rows, { thuTu: 'caoTruoc', truTraLai: true, boPhieuSale: false });
+  ok(b2.dong[0].soPhieu === 14 && b2.dong[0].dtTinh === 2195000000 && b2.dong[0].soLuong.join(',') === '9,1' && b2.dong[0].du === 85000000 && b2.dong[0].soPhieuSale === 0, 'tắt: tính cả sale: 2,21 tỷ − 15tr = 2,195 tỷ ⇒ 9 VIP + 1 thân thiết (dư 215tr còn đủ 1 suất 130tr), dư 85tr; soPhieuSale = 0 (không hiện)', JSON.stringify([b2.dong[0].soLuong, b2.dong[0].du]));
+  const b3 = tinhBang([{ ten: 'x', soPhieu: 3, doanhThu: 300000000, tienCK: 51000000, truocVAT: 249000000, traLai: 0 }], { boPhieuSale: true });
+  ok(b3.dong[0].doanhThu === 300000000 && b3.dong[0].soPhieu === 3 && b3.dong[0].truocVAT === 249000000, 'dòng không có số liệu sale (route cũ / thiếu cột) ⇒ y như trước');
+  ok(/ISNULL\(PhanTramCKNPP, 0\) <= 0 THEN TongTienHang ELSE 0 END\) AS DtSale/.test(fR) && /ISNULL\(PhanTramCKNPP, 0\) <= 0 THEN 1 ELSE 0 END\) AS SoPhieuSale/.test(fR), 'route: đếm TÁCH phiếu CK NPP = 0 (SoPhieuSale, DtSale) — không trừ ở SQL');
+  ok(/ISNULL\(PhanTramCKNPP, 0\) <= 0 THEN ISNULL\(TongTienHang, 0\) ELSE 0 END\) AS TraLaiSale/.test(fR) && /coCot\(pool, 'PhieuNhapLai', 'PhanTramCKNPP'\)/.test(fR), 'route: hàng trả lại của phiếu sale cũng tách (TraLaiSale), có gác cột');
+  ok(/coCot\(pool, 'PhieuBanHang', 'PhanTramCKNPP'\)/.test(fR) && /không nhận ra phiếu hàng sale/.test(fR) && /, 0 AS SoPhieuSale, 0 AS DtSale/.test(fR), 'route: thiếu cột ⇒ 0 + cảnh báo, không chết');
+  ok(/soPhieuSale: b \? so\(b\.SoPhieuSale\) : 0, dtSale: b \? so\(b\.DtSale\) : 0, traLaiSale: t \? so\(t\.TraLaiSale\) : 0/.test(fR), 'route truyền 3 số sale vào tinhBang (luật nằm MỘT chỗ)');
+  ok(/id="pbBoSale"/.test(fFe) && /boPhieuSale: modal\.querySelector\('#pbBoSale'\)\.checked/.test(fFe) && /Phiếu sale bỏ/.test(fFe) && /bỏ phiếu hàng sale \(CK NPP = 0\)/.test(fFe), 'màn: ô tick Hàng sale, cột "Phiếu sale bỏ", tóm tắt cấu hình');
+  const fI = doc('frontend', 'index.html'), fM = doc('frontend', 'm.html');
+  const vI = (fI.match(/module\.phanbovip\.js\?v=([\d.]+)/) || [])[1], vM = (fM.match(/module\.phanbovip\.js\?v=([\d.]+)/) || [])[1];
+  ok(vI && vI === vM && vI !== '11.36', 'index.html + m.html cùng ?v= cho module.phanbovip.js, đã bump khỏi 11.36 (' + vI + ')');
+}
+
 /* Lớp ký tự dựng bằng String.fromCharCode — không gõ thẳng vào file này. */
 const LOP = '[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(11)
           + String.fromCharCode(12) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + ']';

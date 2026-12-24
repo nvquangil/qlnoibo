@@ -25,6 +25,7 @@ const MAC_DINH = {
   thuTu: 'caoTruoc',
   chietKhau: 33,     // % CK shop đã trừ trên giá bán lẻ (quy chế) — chỉ để ghi nhớ, KHÔNG đem nhân vào doanh thu
   truTraLai: true,   // doanh thu thuần = bán − hàng trả lại (cùng Dashboard)
+  boPhieuSale: true, // v11.49 (Nguyen 24/12: "cột CK NPP nếu = 0 thì loại"): phiếu không có CK NPP = hàng sale ⇒ không tính
   ghiChu: '',
   kyTu: '', kyDen: '',   // v11.36: kỳ tính theo THÁNG 'YYYY-MM' (rỗng = màn hình tự lấy đầu năm → tháng này)
   khach: []          // [{ id, ten }] — khách (nhà phân phối) được áp dụng chương trình
@@ -50,6 +51,7 @@ function chuanHoaCauHinh(o) {
     thuTu: o.thuTu === 'thapTruoc' ? 'thapTruoc' : 'caoTruoc',
     chietKhau: Math.min(100, Math.max(0, so(o.chietKhau == null ? MAC_DINH.chietKhau : o.chietKhau))),
     truTraLai: o.truTraLai == null ? true : !!o.truTraLai,
+    boPhieuSale: o.boPhieuSale == null ? true : !!o.boPhieuSale,
     ghiChu: chuoi(o.ghiChu, 500),
     kyTu: /^\d{4}-(0[1-9]|1[0-2])$/.test(String(o.kyTu || '')) ? String(o.kyTu) : '',
     kyDen: /^\d{4}-(0[1-9]|1[0-2])$/.test(String(o.kyDen || '')) ? String(o.kyDen) : '',
@@ -73,22 +75,31 @@ function phanBo(doanhThu, cfg) {
   return { soLuong, du: con, muc: c.muc };
 }
 
-/* Bảng cho từng nhà phân phối: rows = [{ ten, soPhieu, doanhThu (TongTienHang), tienCK (CK NPP), truocVAT, traLai }] (đã gom theo tên).
+/* Bảng cho từng nhà phân phối: rows = [{ ten, soPhieu, doanhThu (TongTienHang), tienCK (CK NPP), truocVAT, traLai,
+   soPhieuSale, dtSale, traLaiSale (v11.49: phần thuộc phiếu KHÔNG có CK NPP — đã nằm trong các cột trên, bỏ ra khi boPhieuSale) }] (đã gom theo tên).
    phanTramCK = CK NPP thật trên phiếu (thường 17%) — chỉ hiện để đối chiếu. */
 function tinhBang(rows, cfg) {
   const c = chuanHoaCauHinh(cfg);
   const dong = (rows || []).map(r => {
-    const doanhThu = so(r.doanhThu), traLai = c.truTraLai ? so(r.traLai) : 0;
+    /* v11.49 (Nguyen 24/12: "cột CK NPP nếu = 0 thì loại"): phiếu không có CK NPP = hàng sale ⇒ bỏ khỏi số phiếu, doanh thu,
+       DT trước VAT (phiếu sale có TienCKNPP = 0 nên DT trước VAT của nó = TongTienHang) và cả hàng trả lại thuộc phiếu sale.
+       MỘT chỗ áp luật — route chỉ đếm tách phần sale ra, không trừ ở hai nơi. */
+    const boSale = c.boPhieuSale;
+    const soPhieuSale = boSale ? so(r.soPhieuSale) : 0, dtSale = boSale ? so(r.dtSale) : 0, traLaiSale = boSale ? so(r.traLaiSale) : 0;
+    const doanhThu = so(r.doanhThu) - dtSale, traLaiTinh = so(r.traLai) - traLaiSale;
+    const traLai = c.truTraLai ? traLaiTinh : 0;
     const dtTinh = Math.max(0, Math.round(doanhThu - traLai));
     const pb = phanBo(dtTinh, c);
     return Object.assign({}, r, {
-      doanhThu: Math.round(doanhThu), traLai: Math.round(so(r.traLai)), dtTinh, tienCK: Math.round(so(r.tienCK)), truocVAT: Math.round(so(r.truocVAT)),
+      soPhieu: so(r.soPhieu) - soPhieuSale, soPhieuSale, dtSale: Math.round(dtSale), traLaiSale: Math.round(traLaiSale),
+      doanhThu: Math.round(doanhThu), traLai: Math.round(traLaiTinh), dtTinh, tienCK: Math.round(so(r.tienCK)), truocVAT: Math.round(so(r.truocVAT) - dtSale),
       phanTramCK: doanhThu > 0 ? Math.round(so(r.tienCK) / doanhThu * 1000) / 10 : null,
       soLuong: pb.soLuong, du: pb.du, datMoc: pb.soLuong.some(n => n > 0)
     });
   });
   const tong = {
     soKhach: dong.length, soPhieu: dong.reduce((s, d) => s + so(d.soPhieu), 0),
+    soPhieuSale: dong.reduce((s, d) => s + so(d.soPhieuSale), 0), dtSale: dong.reduce((s, d) => s + so(d.dtSale), 0),
     doanhThu: dong.reduce((s, d) => s + d.doanhThu, 0), traLai: dong.reduce((s, d) => s + d.traLai, 0),
     dtTinh: dong.reduce((s, d) => s + d.dtTinh, 0),
     tienCK: dong.reduce((s, d) => s + d.tienCK, 0), truocVAT: dong.reduce((s, d) => s + d.truocVAT, 0),

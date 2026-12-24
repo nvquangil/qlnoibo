@@ -10,6 +10,10 @@
      Doanh thu TÍNH MỐC = SUM(TongTienHang): đã CK 33%, TRƯỚC CK NPP 17%, trước VAT. Hàng trả lại cùng lớp
      (PhieuNhapLai.TongTienHang). KHÁC Dashboard kinh doanh (Dashboard đọc TienTruocVAT = sau cả 17%) — cố ý,
      theo quy chế. Trả kèm TienCKNPP + TienTruocVAT để đối chiếu, không đem tính.
+   · v11.49 (Nguyen 24/12: *"thêm điều kiện doanh số trừ các phiếu bán hàng là hàng sale đi. các phiếu không có ck 17%"* →
+     *"cột CK NPP nếu = 0 thì loại"*): phiếu có PhanTramCKNPP = 0 (hoặc NULL) là HÀNG SALE ⇒ không tính (số phiếu, doanh thu,
+     DT trước VAT, hàng trả lại của phiếu đó). SQL chỉ ĐẾM TÁCH phần sale (SoPhieuSale / DtSale / TraLaiSale); luật bỏ hay
+     không nằm MỘT chỗ ở utils/phanBoKhachVip.tinhBang (cấu hình boPhieuSale, mặc định bật). Thiếu cột ⇒ tính cả + cảnh báo.
    · Quyền: phân hệ KHOHANG (view / edit) + chức năng KHOHANG/phanbovip (migration_v938; thiếu dòng = cho phép).
    ================================================================================================== */
 'use strict';
@@ -28,6 +32,11 @@ function loi(res, e) { console.error('[phanbovip]', e); res.status(500).json({ s
 
 async function coBang(pool, ten) {
   try { const r = (await pool.request().query(`SELECT OBJECT_ID('dbo.${ten}','U') AS o`)).recordset[0] || {}; return r.o != null; }
+  catch (e) { return false; }
+}
+/* v11.49: dò cột PhanTramCKNPP (có từ migration_v668 / v676) — máy chủ cũ thiếu thì không nhận ra phiếu sale, báo rõ. */
+async function coCot(pool, bang, cot) {
+  try { const r = (await pool.request().query(`SELECT COL_LENGTH('dbo.${bang}', '${cot}') AS c`)).recordset[0] || {}; return r.c != null; }
   catch (e) { return false; }
 }
 async function docCauHinh(pool) {
@@ -98,14 +107,23 @@ router.get('/bang', XEM, async (req, res) => {
     if (!cfg.khach.length) return res.json({ success: true, data: Object.assign({ tuNgay: tu, denNgay: den, canhBao: 'Chưa chọn khách (nhà phân phối) nào được áp dụng chương trình — bấm "Khách áp dụng".' }, PB.tinhBang([], cfg)) });
     /* Cùng cách gom khách / lọc phiếu huỷ / lọc ngày với Dashboard (routes/dashboard.js CTE ban/tra), nhưng CỘT khác:
        mốc tính trên TongTienHang (đã CK 33%, trước CK NPP 17%), Dashboard tính TienTruocVAT (sau cả 17%). */
+    /* v11.49: đếm TÁCH phần thuộc phiếu không có CK NPP (hàng sale) — bỏ hay không do tinhBang quyết theo cấu hình. */
+    const coSaleBan = await coCot(pool, 'PhieuBanHang', 'PhanTramCKNPP');
+    const colSaleBan = coSaleBan
+      ? ", SUM(CASE WHEN ISNULL(PhanTramCKNPP, 0) <= 0 THEN 1 ELSE 0 END) AS SoPhieuSale, SUM(CASE WHEN ISNULL(PhanTramCKNPP, 0) <= 0 THEN TongTienHang ELSE 0 END) AS DtSale"
+      : ', 0 AS SoPhieuSale, 0 AS DtSale';
     const ban = (await pool.request().input('tu', sql.Date, tu).input('den', sql.Date, den).query(`
-      SELECT LTRIM(RTRIM(TenKhach)) AS Ten, COUNT(*) AS SoPhieu, SUM(TongTienHang) AS DoanhThu, SUM(TienCKNPP) AS TienCK, SUM(TienTruocVAT) AS TruocVAT
+      SELECT LTRIM(RTRIM(TenKhach)) AS Ten, COUNT(*) AS SoPhieu, SUM(TongTienHang) AS DoanhThu, SUM(TienCKNPP) AS TienCK, SUM(TienTruocVAT) AS TruocVAT${colSaleBan}
       FROM PhieuBanHang WHERE TrangThai <> N'Đã hủy' AND NgayBan >= @tu AND NgayBan <= @den
       GROUP BY LTRIM(RTRIM(TenKhach))`)).recordset;
     let tra = [];
     if (cfg.truTraLai && await coBang(pool, 'PhieuNhapLai')) {
+      const coSaleTra = await coCot(pool, 'PhieuNhapLai', 'PhanTramCKNPP');
+      const colSaleTra = coSaleTra
+        ? ', SUM(CASE WHEN ISNULL(PhanTramCKNPP, 0) <= 0 THEN ISNULL(TongTienHang, 0) ELSE 0 END) AS TraLaiSale'
+        : ', 0 AS TraLaiSale';
       tra = (await pool.request().input('tu', sql.Date, tu).input('den', sql.Date, den).query(`
-        SELECT LTRIM(RTRIM(TenKhach)) AS Ten, SUM(ISNULL(TongTienHang, 0)) AS TraLai
+        SELECT LTRIM(RTRIM(TenKhach)) AS Ten, SUM(ISNULL(TongTienHang, 0)) AS TraLai${colSaleTra}
         FROM PhieuNhapLai WHERE TrangThai <> N'Đã hủy' AND NgayNhap >= @tu AND NgayNhap <= @den
         GROUP BY LTRIM(RTRIM(TenKhach))`)).recordset;
     }
@@ -114,11 +132,13 @@ router.get('/bang', XEM, async (req, res) => {
     const rows = cfg.khach.map(k => {
       const b = mBan.get(k.ten.toLowerCase()), t = mTra.get(k.ten.toLowerCase());
       return { id: k.id, ten: k.ten, soPhieu: b ? so(b.SoPhieu) : 0, doanhThu: b ? so(b.DoanhThu) : 0,
-        tienCK: b ? so(b.TienCK) : 0, truocVAT: b ? so(b.TruocVAT) : 0, traLai: t ? so(t.TraLai) : 0 };
+        tienCK: b ? so(b.TienCK) : 0, truocVAT: b ? so(b.TruocVAT) : 0, traLai: t ? so(t.TraLai) : 0,
+        soPhieuSale: b ? so(b.SoPhieuSale) : 0, dtSale: b ? so(b.DtSale) : 0, traLaiSale: t ? so(t.TraLaiSale) : 0 };
     });
     const kq = PB.tinhBang(rows, cfg);
     kq.dong.sort((a, b) => b.dtTinh - a.dtTinh);
-    res.json({ success: true, data: Object.assign({ tuNgay: tu, denNgay: den }, kq) });
+    const canhBao = cfg.boPhieuSale && !coSaleBan ? 'Máy chủ chưa có cột PhieuBanHang.PhanTramCKNPP nên không nhận ra phiếu hàng sale — đang tính CẢ phiếu không có CK NPP.' : undefined;
+    res.json({ success: true, data: Object.assign({ tuNgay: tu, denNgay: den, canhBao }, kq) });
   } catch (e) { loi(res, e); }
 });
 

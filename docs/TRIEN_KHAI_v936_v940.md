@@ -10317,3 +10317,37 @@ gán nhãn để huấn luyện ngoài, chưa tự huấn luyện trong phần m
 - 🔴 Lưu ý §3 (đã có từ trước, không phải do lần này): kho đang theo dõi `backend/utils/kiem_luong_cong_nhat_v945.js` (tên thật + lương),
   `hopdonglaodong*.docx/.pdf`, `quyetdinhtangluong.*`, `mau teckcombank.xlsx`, `database/123.pdf`. Kho phải là **private**; muốn xoá khỏi lịch sử
   thì là việc riêng (git filter-repo), nói tôi.
+
+## §125. v11.49 — Phân bổ khách VIP: **bỏ phiếu hàng sale (CK NPP = 0)** khỏi doanh thu tính mốc
+
+> Nguyen 24/12/2026: *"phân bổ khách hàng vip: thêm điều kiện doanh số trừ các phiếu bán hàng là hàng sale đi. các phiếu không có ck 17%"*
+> → *"cột ck npp nếu =0 thì loại"*.
+
+**Phân tích**: phiếu bán hàng lưu `PhieuBanHang.PhanTramCKNPP` (migration_v668) + `TienCKNPP`; hàng sale bán không chiết khấu NPP ⇒ cột này = 0.
+Luật mới: **PhanTramCKNPP = 0 (hoặc NULL) ⇒ phiếu không tính** — bỏ khỏi số phiếu, doanh thu (TongTienHang), DT trước VAT, và **hàng trả lại thuộc
+phiếu sale** (`PhieuNhapLai.PhanTramCKNPP` = 0, migration_v676) cũng bỏ — kẻo trả hàng sale lại trừ vào doanh thu thường. Không dùng
+`TienCKNPP = 0` vì phiếu tổng 0 đồng cũng = 0.
+
+**Sản phẩm** (`utils/phanBoKhachVip.js`, `routes/phanbovip.js`, `module.phanbovip.js` + hai HTML `?v=11.49`, `kiem_phan_bo_vip.js`)
+1. Cấu hình `boPhieuSale` (mặc định **bật**; ô tick "Hàng sale" trong hộp Mốc & cách chia). Luật áp ở **một chỗ**: `tinhBang` (§0.2) — route chỉ
+   ĐẾM TÁCH phần sale bằng `SUM(CASE WHEN ISNULL(PhanTramCKNPP, 0) <= 0 …)` (SoPhieuSale, DtSale; TraLaiSale ở PhieuNhapLai), không trừ ở SQL,
+   nên tắt ô tick là tính lại như cũ không đổi mã. Dò cột `COL_LENGTH` — máy chủ thiếu cột ⇒ tính cả + cảnh báo trên màn.
+2. Bảng thêm cột **"Phiếu sale bỏ"** (số phiếu / tiền) ở từng NPP và dòng tổng; tóm tắt cấu hình + chú thích dưới bảng ghi rõ. % CK NPP đối chiếu
+   nay về đúng ~17% (trước có phiếu sale 0% kéo trung bình xuống).
+3. Bộ kiểm mục 4 chạy thật `tinhBang`: NPP 14 phiếu 2,21 tỷ có 2 phiếu sale 200tr + trả lại 15tr (5tr thuộc sale) ⇒ bật: 12 phiếu, DT 2,01 tỷ, trả 10tr,
+   mốc 2 tỷ ⇒ 9 VIP, % CK 17; tắt: 2,195 tỷ ⇒ 9 VIP + 1 thân thiết, dư 85tr (phần dư 215tr còn đủ một suất 130tr — mốc cao trước, dư chia xuống);
+   dòng không có số liệu sale ⇒ y như trước. (Lần đầu tôi viết kỳ vọng "9 VIP dư 215tr" — sai, mã đúng; sửa phép kiểm, không sửa mã.) Tĩnh: SQL tách, gác cột, cảnh báo, UI, `?v=`.
+   Các phép kiểm v11.34–v11.36 (SUM(TongTienHang) ở 2 chỗ, TraLai cùng lớp, không nhân %) vẫn đạt. 20 bộ kiểm 0 lỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` → Ctrl+F5 → Thẻ kho hàng hoá › Phân bổ khách VIP: bảng có cột "Phiếu sale bỏ"; mở Mốc & cách chia thấy ô
+"Hàng sale" đang tick. Không cần migration.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | NPP có phiếu sale (CK NPP 0) trong kỳ | cột "Phiếu sale bỏ" hiện n / tiền; Tổng cộng và DT tính mốc **giảm** đúng số tiền đó; % CK NPP đối chiếu ≈ 17 |
+| 2 | Bỏ tick "Hàng sale" → Lưu | cột biến mất, số về như v11.36 |
+| 3 | NPP có phiếu trả lại của hàng sale | tiền trả lại đó KHÔNG trừ vào doanh thu thường |
+| 4 | Phiếu CK NPP 17% bình thường | tính như cũ |
+
+**Giả định — anh bác được**: (1) "hàng sale" = đúng phiếu có PhanTramCKNPP = 0; phiếu cũ trước khi có cột (mặc định 0) cũng bị coi là sale — cột
+"Phiếu sale bỏ" để anh soi, thấy sai thì tắt ô tick; (2) phiếu CK NPP khác 17 (vd 15) vẫn tính (anh nói "= 0 thì loại", không nói "≠ 17").
