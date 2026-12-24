@@ -5716,7 +5716,7 @@ router.put('/caidat-giathanh/chiphichung', requireAuth, requirePermission('QLSX'
     if (!coDVT && items.some(it => String(it.donViTinh || '').trim())) {
       return res.status(503).json({ success: false,
         message: 'Máy chủ chưa có cột ChiPhiChungMacDinh.DonViTinh nên chưa tách giá theo đơn vị được. '
-          + 'Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v928.sql rồi pm2 restart all.' });
+          + 'Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v928.sql rồi pm2 restart qlnoibo.' });
     }
     const tran = new sql.Transaction(pool);
     await tran.begin();
@@ -5778,7 +5778,7 @@ router.put('/giathanh/:maDH/slthanhpham', requireAuth, requirePermission('QLSX',
     /* Chưa chạy migration thì NÓI RÕ phải chạy file nào kèm câu lệnh — không để màn hình im lặng
        như đã lưu được (CLAUDE.md §0.1-3). */
     if (!(await coCotQLSX(pool, 'DonHangSanXuat', 'SLThanhPham'))) {
-      return res.status(503).json({ success: false, message: 'Máy chủ chưa có cột SLThanhPham nên chưa lưu được. Chạy: sqlcmd -S server -d QLNoiBo -i database\\migration_v932.sql rồi pm2 restart all.' });
+      return res.status(503).json({ success: false, message: 'Máy chủ chưa có cột SLThanhPham nên chưa lưu được. Chạy: sqlcmd -S server -d QLNoiBo -i database\\migration_v932.sql rồi pm2 restart qlnoibo.' });
     }
     /* v11.00: hỏi qua lenhDongGoi() — KHÔNG chép lại câu SQL (bộ kiểm đếm đúng MỘT lần). */
     if (!(await lenhDongGoi(pool, order.DonHangID))) {
@@ -6724,7 +6724,7 @@ router.post('/orders/:maDH/tiendo', requireAuth, requirePermission('QLSX', 'edit
          phải chạy file nào, KHÔNG âm thầm bỏ qua ô người dùng vừa tích. */
       const coCotDongGoiGC = await coCotQLSX(pool, 'DonHangSanXuat', 'DaGiaoGiaCongDongGoi');
       if (!coCotDongGoiGC && daGiaoGiaCongDongGoi) {
-        return res.status(503).json({ success: false, message: 'Máy chủ chưa có cột DaGiaoGiaCongDongGoi nên chưa lưu được ô "Giao gia công đóng gói". Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v926.sql rồi pm2 restart all.' });
+        return res.status(503).json({ success: false, message: 'Máy chủ chưa có cột DaGiaoGiaCongDongGoi nên chưa lưu được ô "Giao gia công đóng gói". Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v926.sql rồi pm2 restart qlnoibo.' });
       }
       const vDongGoi = coCotDongGoiGC && !!daGiaoGiaCongDongGoi ? 1 : 0;
       const vGiaCong = daGiaoGiaCong ? 1 : 0;   // v10.68: KHÔNG OR với vDongGoi — ba kênh độc lập

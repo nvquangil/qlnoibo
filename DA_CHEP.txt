@@ -150,3 +150,9 @@ set DS=!DS! backend\utils\kiem_zalo_ca_nhan.js
 set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+rem ===== 24/12/2026 20:52:39.26 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+set DS=!DS! backend\utils\kiem_cot_migration.js
+set DS=!DS! backend\utils\pcccYolo.js
+set DS=!DS! backend\utils\kiem_pccc.js
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+rem ===== 24/12/2026 20:52:40.79 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====

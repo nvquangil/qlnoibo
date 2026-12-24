@@ -1032,7 +1032,7 @@ async function dongBoTuDienThoai(userId, tuyChonDB) {
   const p = laySan(uid);
   if (typeof p.api.syncMessages !== 'function') {
     throw new Error('zca-js trên máy chủ chưa có syncMessages (cần bản ≥ 2.4.0, phát hành 23/11/2026). Chạy trên máy chủ: '
-      + 'cd /d D:\\QLSX\\backend && npm install zca-js@latest  rồi pm2 restart all.');
+      + 'cd /d D:\\QLSX\\backend && npm install zca-js@latest  rồi pm2 restart qlnoibo.');
   }
   if (p.dongBo && p.dongBo.dangChay) return tomTatDongBo(p.dongBo);
   const soNgay = Math.min(Math.max(Number(tuyChonDB && tuyChonDB.soNgay) || 14, 1), 365);

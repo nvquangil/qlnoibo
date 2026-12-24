@@ -45,7 +45,7 @@ window.ModuleMaRap = (function () {
       rows = (kqDs && kqDs.data) || [];
     } catch (e) {
       container.innerHTML = '<div class="empty-hint" style="text-align:left;color:#c0392b;">Lỗi: ' + esc(e.message)
-        + '<br>Chưa chạy <b>database\\migration_v937.sql</b> thì chạy trước rồi <b>pm2 restart all</b>.</div>';
+        + '<br>Chưa chạy <b>database\\migration_v937.sql</b> thì chạy trước rồi <b>pm2 restart qlnoibo</b>.</div>';
       return;
     }
     veKhung();

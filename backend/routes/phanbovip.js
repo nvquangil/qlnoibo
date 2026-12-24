@@ -48,7 +48,7 @@ async function docCauHinh(pool) {
   return PB.chuanHoaCauHinh(o);
 }
 async function luuCauHinh(pool, cfg) {
-  if (!(await coBang(pool, 'CauHinh'))) throw new Error('Máy chủ chưa có bảng CauHinh — chạy database\\migration_v938.sql rồi pm2 restart all.');
+  if (!(await coBang(pool, 'CauHinh'))) throw new Error('Máy chủ chưa có bảng CauHinh — chạy database\\migration_v938.sql rồi pm2 restart qlnoibo.');
   await pool.request().input('k', sql.NVarChar(80), PB.KHOA_CAU_HINH).input('v', sql.NVarChar(sql.MAX), JSON.stringify(cfg))
     .query(`IF EXISTS (SELECT 1 FROM CauHinh WHERE Khoa = @k) UPDATE CauHinh SET GiaTri = @v, UpdatedAt = SYSDATETIME() WHERE Khoa = @k;
             ELSE INSERT INTO CauHinh (Khoa, GiaTri) VALUES (@k, @v);`);

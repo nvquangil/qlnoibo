@@ -123,7 +123,7 @@
     const c = cauHinh || {};
     const thieu = [];
     if (c.coBang === false) thieu.push('Chưa chạy <b>database\\migration_v925.sql</b> — chưa lưu được báo cáo.');
-    if (c.sdk && (!c.sdk.gemini || !c.sdk.openai)) thieu.push('Máy chủ chưa cài SDK (' + (!c.sdk.gemini ? '@google/genai ' : '') + (!c.sdk.openai ? 'openai' : '') + ') — trong thư mục <code>backend</code> chạy <code>npm install @google/genai openai</code> rồi <code>pm2 restart all</code>.');
+    if (c.sdk && (!c.sdk.gemini || !c.sdk.openai)) thieu.push('Máy chủ chưa cài SDK (' + (!c.sdk.gemini ? '@google/genai ' : '') + (!c.sdk.openai ? 'openai' : '') + ') — trong thư mục <code>backend</code> chạy <code>npm install @google/genai openai</code> rồi <code>pm2 restart qlnoibo</code>.');
     if (!c.coGemini && !c.coOpenai) thieu.push('Chưa có khoá API nào — bấm ⚙️ Cấu hình' + (c.laAdmin ? '' : ' (cần Admin)') + ' hoặc đặt <code>GEMINI_API_KEY</code> / <code>OPENAI_API_KEY</code> trong <code>backend\\.env</code>.');
 
     const nutNcc = (k, nhan, co) => '<button type="button" class="btn small ' + (chon.ncc === k ? '' : 'secondary') + '" data-ncc="' + k + '"'

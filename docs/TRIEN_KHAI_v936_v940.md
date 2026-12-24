@@ -10612,3 +10612,15 @@ Danh sách nào bộ kiểm/bat đọc thì phải **chạy thật** (eval) tron
 | 2 | Chưa chạy migration_v941 | hai dòng ❌ `CanhBaoChay.AnhHash / BoMau` ⇒ dừng, không restart — đúng luật |
 
 **Cùng bản (Nguyen 24/12: "file bat chỉ restart qlnoibo thôi, đang restart all")**: `.bat` đổi `pm2 restart all` ⇒ `pm2 restart qlnoibo` (4 chỗ) — pm2 trên máy chủ còn app `qltuyendung` (cổng 3001), không được kéo theo. 15 câu gợi ý "pm2 restart all" trong mã nguồn (PCCC, mã rập, khoản vay…) vẫn còn — chưa sửa, chỉ là chữ hướng dẫn.
+
+## §133. v11.57 — mọi câu gợi ý "pm2 restart all" trong mã nguồn đổi thành "pm2 restart qlnoibo"
+
+> Nguyen 24/12/2026: *"file bat chỉ restart qlnoibo thôi, đang restart all"* → *"ok sửa"* (sau khi .bat đã đổi ở v11.56).
+
+pm2 trên máy chủ còn app `qltuyendung` (cổng 3001, bộ nhớ qltuyendung-du-an). Mọi dòng chữ bảo người dùng gõ `pm2 restart all` (18 chỗ, 13 file:
+routes khoanvay / marap / pccc / phanbovip / qlsx, server.js, chotLuong, pcccGiamSat, zaloCaNhan, module.aiaudit / marap / pccc / qlsx) đổi thành
+`pm2 restart qlnoibo` — thay chuỗi thuần, không đổi logic. Bốn module frontend bị đụng bump `?v=11.57` ở cả hai trang (các bộ kiểm chỉ đòi
+`?v=` ≥ mốc cũ nên vẫn xanh). `docs/` giữ nguyên (lịch sử). Hai bộ kiểm cũ `kiem_cat_o_nha`, `kiem_tu_nap_gia_von` đỏ **từ trước** (đã đối chiếu
+trên bản HEAD bằng worktree tạm) — không thuộc vòng 20 bộ kiểm, không liên quan bản này.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (16 file) → Ctrl+F5. Không migration.

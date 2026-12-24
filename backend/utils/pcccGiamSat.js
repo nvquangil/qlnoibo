@@ -69,12 +69,12 @@ function thieuGi() {
   const m = duongModel();
   if (!fs.existsSync(m)) {
     return `Không thấy model: ${m}. Đặt file .onnx vào đó hoặc trỏ PCCC_MODEL trong backend\\.env. `
-      + (/\.pt$/i.test(m) ? 'PCCC_MODEL đang trỏ file .pt (cách khai của bản v10.88) — bản này chỉ chạy .onnx: đổi thành ...fire_smoke.onnx rồi pm2 restart all. ' : '')
+      + (/\.pt$/i.test(m) ? 'PCCC_MODEL đang trỏ file .pt (cách khai của bản v10.88) — bản này chỉ chạy .onnx: đổi thành ...fire_smoke.onnx rồi pm2 restart qlnoibo. ' : '')
       + `Xuất từ .pt bằng: yolo export model=fire_smoke.pt format=onnx opset=12 imgsz=640`;
   }
   if (!/\.onnx$/i.test(m)) {
     return 'PCCC_MODEL phải là file .onnx (đang là ' + path.basename(m) + ' — bản v10.90 không chạy .pt). Xuất bằng: yolo export model='
-      + path.basename(m) + ' format=onnx opset=12 imgsz=640, rồi trỏ PCCC_MODEL sang file .onnx và pm2 restart all';
+      + path.basename(m) + ' format=onnx opset=12 imgsz=640, rồi trỏ PCCC_MODEL sang file .onnx và pm2 restart qlnoibo';
   }
   return null;
 }

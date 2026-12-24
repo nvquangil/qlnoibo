@@ -69,7 +69,7 @@ async function coBangVay(pool) {
   return __coBang;
 }
 const LOI_MIG = 'Chưa chạy database\\migration_v933.sql nên chưa có bảng Khoản vay. '
-  + 'Chạy: sqlcmd -S server -d QLNoiBo -i "database\\migration_v933.sql" rồi pm2 restart all.';
+  + 'Chạy: sqlcmd -S server -d QLNoiBo -i "database\\migration_v933.sql" rồi pm2 restart qlnoibo.';
 async function canBang(pool, res) {
   if (await coBangVay(pool)) return true;
   res.status(400).json({ success: false, message: LOI_MIG });

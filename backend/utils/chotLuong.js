@@ -189,7 +189,7 @@ async function luuAnh(pool, nam, thang, loai, data, userId) {
   if (!laLoaiHopLe(loai)) throw new Error('Không biết bảng lương "' + loai + '".');
   if (!(await coCot(pool))) {
     const e = new Error('Máy chủ chưa có cột BangLuong.DuLieuChot nên chưa chốt được. '
-      + 'Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v927.sql rồi pm2 restart all.');
+      + 'Chạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v927.sql rồi pm2 restart qlnoibo.');
     e.thieuCot = true;
     throw e;
   }

@@ -147,9 +147,21 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
-set DS=!DS! backend\utils\kiem_cot_migration.js
-set DS=!DS! backend\utils\pcccYolo.js
-set DS=!DS! backend\utils\kiem_pccc.js
+set DS=!DS! backend\routes\khoanvay.js
+set DS=!DS! backend\routes\marap.js
+set DS=!DS! backend\routes\pccc.js
+set DS=!DS! backend\routes\phanbovip.js
+set DS=!DS! backend\routes\qlsx.js
+set DS=!DS! backend\server.js
+set DS=!DS! backend\utils\chotLuong.js
+set DS=!DS! backend\utils\pcccGiamSat.js
+set DS=!DS! backend\utils\zaloCaNhan.js
+set DS=!DS! frontend\js\module.aiaudit.js
+set DS=!DS! frontend\js\module.marap.js
+set DS=!DS! frontend\js\module.pccc.js
+set DS=!DS! frontend\js\module.qlsx.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
 
 rem ---- Buoc 0: danh sach co gi khong? TRONG = lan truoc da chep sach va tu don, khong co file moi ----

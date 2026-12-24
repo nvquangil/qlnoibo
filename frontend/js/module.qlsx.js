@@ -3653,7 +3653,7 @@ window.ModuleQLSX = (function () {
     if (!d.coCotSLThanhPham) {
       return '<div style="border:1px solid #f0d9a8;background:#fff7e6;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px;color:#b06000;">'
         + '⚠️ Chưa nhập được <b>số lượng hàng thành phẩm</b> vì máy chủ chưa có cột <b>SLThanhPham</b>.<br>'
-        + 'Chạy: <code>sqlcmd -S server -d QLNoiBo -i database\migration_v932.sql</code> rồi <code>pm2 restart all</code>.</div>';
+        + 'Chạy: <code>sqlcmd -S server -d QLNoiBo -i database\migration_v932.sql</code> rồi <code>pm2 restart qlnoibo</code>.</div>';
     }
     const coPhieu = Number(d.slNhapKho) > 0;
     const dangGo = Number(d.slThanhPhamGoTay) > 0;

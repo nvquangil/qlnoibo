@@ -41,7 +41,7 @@ async function coBang(pool) {
   const r = (await pool.request().query("SELECT OBJECT_ID('dbo.CameraPCCC','U') AS a, OBJECT_ID('dbo.CanhBaoChay','U') AS b")).recordset[0];
   return !!(r && r.a && r.b);
 }
-const CHUA_MIGRATION = 'Máy chủ chưa chạy migration_v930.sql (bảng CameraPCCC / CanhBaoChay). Chạy: sqlcmd -S . -E -d QLNoiBo -i database\\migration_v930.sql rồi pm2 restart all.';
+const CHUA_MIGRATION = 'Máy chủ chưa chạy migration_v930.sql (bảng CameraPCCC / CanhBaoChay). Chạy: sqlcmd -S . -E -d QLNoiBo -i database\\migration_v930.sql rồi pm2 restart qlnoibo.';
 
 /* v10.90: sửa camera xong thì đẩy danh sách mới sang luồng giám sát NGAY, không bắt đợi hết nhịp
    5 phút. Nuốt lỗi: giám sát chưa bật (thiếu model) không được làm hỏng việc lưu camera. */

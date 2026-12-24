@@ -71,7 +71,7 @@ async function canBang(req, res, next) {
       daCoBang = (await coBang(pool, 'DanhMucMaRap')) && (await coBang(pool, 'DanhMucMaRapAnh'));
       if (!daCoBang) {
         return res.status(503).json({ success: false, chuaMigration: 'v937',
-          message: 'Chưa có bảng Danh mục mã rập — chạy database\\migration_v937.sql (sqlcmd -S server -d QLNoiBo -i "database\\migration_v937.sql") rồi pm2 restart all.' });
+          message: 'Chưa có bảng Danh mục mã rập — chạy database\\migration_v937.sql (sqlcmd -S server -d QLNoiBo -i "database\\migration_v937.sql") rồi pm2 restart qlnoibo.' });
       }
     }
     req.pool = pool; next();

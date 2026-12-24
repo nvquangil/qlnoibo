@@ -226,7 +226,7 @@ try {
 } catch (e) {
   console.warn('Không nạp được routes/khoanvay.js:', e.message);
   app.use('/api/khoanvay', (req, res) => res.status(503).json({
-    success: false, message: 'Máy chủ chưa có routes/khoanvay.js — copy lại bộ file v11.19 rồi pm2 restart all.' }));
+    success: false, message: 'Máy chủ chưa có routes/khoanvay.js — copy lại bộ file v11.19 rồi pm2 restart qlnoibo.' }));
 }
 /* v11.32: Danh mục mã rập (tab trong QLSX). Cùng khuôn: nạp lười + bọc try (§0.1-4). */
 try {
@@ -234,7 +234,7 @@ try {
 } catch (e) {
   console.warn('Không nạp được routes/marap.js:', e.message);
   app.use('/api/marap', (req, res) => res.status(503).json({
-    success: false, message: 'Máy chủ chưa có routes/marap.js — copy lại bộ file v11.32 rồi pm2 restart all.' }));
+    success: false, message: 'Máy chủ chưa có routes/marap.js — copy lại bộ file v11.32 rồi pm2 restart qlnoibo.' }));
 }
 /* v11.34: Phân bổ khách VIP / thân thiết (tab trong Thẻ kho hàng hoá). Cùng khuôn: nạp lười + bọc try. */
 try {
@@ -242,7 +242,7 @@ try {
 } catch (e) {
   console.warn('Không nạp được routes/phanbovip.js:', e.message);
   app.use('/api/phanbovip', (req, res) => res.status(503).json({
-    success: false, message: 'Máy chủ chưa có routes/phanbovip.js — copy lại bộ file v11.34 rồi pm2 restart all.' }));
+    success: false, message: 'Máy chủ chưa có routes/phanbovip.js — copy lại bộ file v11.34 rồi pm2 restart qlnoibo.' }));
 }
 /* v10.25: chat nội bộ thời gian thực (SSE, không cần thư viện ngoài). Tắt bằng CHAT_BAT=0 trong .env.
    `require` đặt NGAY ĐÂY chứ không gom lên đầu file: nếu file chat lỗi thì chỉ chat chết, phần mềm
