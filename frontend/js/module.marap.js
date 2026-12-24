@@ -85,7 +85,7 @@ window.ModuleMaRap = (function () {
       </div>
       <div class="table-wrap">
       <table class="data-table" data-nostt data-khongtim><thead>
-        <tr><th style="width:44px;">STT</th><th style="width:150px;">Ảnh</th><th>Mã rập</th><th>Loại hàng</th><th>Thẻ kho</th><th>Chi tiết</th><th>Ghi chú</th><th style="width:120px;">Thao tác</th></tr>
+        <tr><th style="width:44px;">STT</th><th style="width:150px;">Ảnh</th><th>Mã rập</th><th>Loại hàng</th><th>Thẻ kho</th><th>Chi tiết</th><th>Ghi chú</th><th style="width:200px;">Thao tác</th></tr>
         <tr class="hang-loc"><th></th><th></th>
           <th><input type="text" data-loc="maRap" placeholder="Lọc mã rập" value="${esc(boLoc.maRap)}"></th>
           <th><select data-loc="nhom">${optLoc(dm.nhom, 'NhomSanPhamID', 'TenNhom', boLoc.nhom)}</select></th>
@@ -119,14 +119,65 @@ window.ModuleMaRap = (function () {
         <td>${esc(r.TenTheKho || '')}</td>
         <td class="mr-ct">${esc(r.ChiTiet || '')}</td>
         <td class="mr-ct">${esc(r.GhiChu || '')}</td>
-        <td>${perm.canEdit ? '<button type="button" class="btn small secondary act-sua">Sửa</button> ' : ''}${perm.canDelete ? '<button type="button" class="btn small danger act-xoa">Xoá</button>' : ''}</td>
+        <td><button type="button" class="btn small act-xem" ${(r.anh || []).length ? 'title="Xem ảnh to kèm mã rập, chi tiết, ghi chú"' : 'disabled title="Chưa có ảnh"'}>🖼️ Xem</button> ${perm.canEdit ? '<button type="button" class="btn small secondary act-sua">Sửa</button> ' : ''}${perm.canDelete ? '<button type="button" class="btn small danger act-xoa">Xoá</button>' : ''}</td>
       </tr>`).join('')
       : `<tr><td colspan="8" class="empty-hint">${rows.length ? 'Không có mã rập nào khớp bộ lọc.' : 'Chưa có mã rập nào — bấm "Thêm mã rập".'}</td></tr>`;
     than.querySelectorAll('img[data-anh]').forEach(im => im.addEventListener('click', () => xemAnh(im.dataset.anh, im.title)));
+    than.querySelectorAll('.act-xem').forEach(b => b.addEventListener('click', () => {
+      const r = rows.find(x => x.MaRapID === Number(b.closest('tr').dataset.id)); if (r) xemAnhMaRap(r);
+    }));
     than.querySelectorAll('.act-sua').forEach(b => b.addEventListener('click', () => {
       const r = rows.find(x => x.MaRapID === Number(b.closest('tr').dataset.id)); if (r) moForm(r);
     }));
     than.querySelectorAll('.act-xoa').forEach(b => b.addEventListener('click', () => xoa(Number(b.closest('tr').dataset.id))));
+  }
+
+  /* v11.50 (Nguyen 24/12: "cột thao tác thêm xem ảnh: trên ảnh gồm ảnh, mã rập và thông tin chi tiết, ghi chú ở dưới ảnh").
+     Một hộp: ảnh to ở trên (bấm vào ảnh = phóng toàn màn bằng xemAnh), dải ảnh nhỏ để chuyển (‹ › hoặc phím ← →),
+     dưới ảnh là MÃ RẬP, loại hàng · thẻ kho, chi tiết, ghi chú. Dùng chung cho máy tính và điện thoại (m.html). */
+  function xemAnhMaRap(r) {
+    const ds = (r.anh || []).filter(a => a && a.url);
+    if (!ds.length) { toast('Mã rập này chưa có ảnh.', 'error'); return; }
+    let i = 0;
+    const modal = openModal(`
+      <div class="mr-xem">
+        <div style="text-align:center;background:#111;border-radius:6px;padding:6px;">
+          <img id="mrXemAnh" src="${esc(ds[0].url)}" alt="${esc(r.MaRap)}" title="Bấm để phóng to toàn màn" style="max-width:min(90vw,1100px);max-height:62vh;object-fit:contain;cursor:zoom-in;display:inline-block;">
+        </div>
+        ${ds.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;align-items:center;margin:6px 0;flex-wrap:wrap;">
+          <button type="button" class="btn small secondary" id="mrXemTruoc" title="Ảnh trước (←)">‹</button>
+          ${ds.map((a, j) => `<img class="mr-xem-nho" data-i="${j}" src="${esc(a.urlNho || a.url)}" alt="" style="height:56px;width:auto;border:2px solid ${j === 0 ? '#1a73e8' : 'transparent'};border-radius:3px;cursor:pointer;">`).join('')}
+          <button type="button" class="btn small secondary" id="mrXemSau" title="Ảnh sau (→)">›</button>
+          <span id="mrXemDem" style="font-size:12px;color:#5f6368;">1/${ds.length}</span></div>` : ''}
+        <div class="mr-xem-tt" style="margin-top:8px;padding:10px 12px;background:#f4f6f8;border-radius:6px;">
+          <div style="font-size:22px;font-weight:700;">${esc(r.MaRap)}</div>
+          <div style="color:#5f6368;margin:2px 0 6px;">${esc(r.TenNhom || '')}${r.TenTheKho ? ' · ' + esc(r.TenTheKho) : ''}</div>
+          <div><b>Chi tiết:</b> <span style="white-space:pre-wrap;">${esc(r.ChiTiet || '—')}</span></div>
+          <div style="margin-top:4px;"><b>Ghi chú:</b> <span style="white-space:pre-wrap;">${esc(r.GhiChu || '—')}</span></div>
+        </div>
+        <div class="modal-actions"><button type="button" class="btn secondary" id="mrXemDong">Đóng</button></div>
+      </div>`);
+    modal.querySelector('.modal').style.maxWidth = 'min(1200px, 96vw)';
+    const anh = modal.querySelector('#mrXemAnh');
+    const chon = (j) => {
+      if (!ds.length) return;
+      i = ((j % ds.length) + ds.length) % ds.length;
+      anh.src = ds[i].url;
+      modal.querySelectorAll('.mr-xem-nho').forEach(im => { im.style.borderColor = Number(im.dataset.i) === i ? '#1a73e8' : 'transparent'; });
+      const dem = modal.querySelector('#mrXemDem'); if (dem) dem.textContent = (i + 1) + '/' + ds.length;
+    };
+    modal.querySelectorAll('.mr-xem-nho').forEach(im => im.addEventListener('click', () => chon(Number(im.dataset.i))));
+    const truoc = modal.querySelector('#mrXemTruoc'), sau = modal.querySelector('#mrXemSau');
+    if (truoc) truoc.addEventListener('click', () => chon(i - 1));
+    if (sau) sau.addEventListener('click', () => chon(i + 1));
+    anh.addEventListener('click', () => xemAnh(ds[i].url, r.MaRap + (ds.length > 1 ? ` (${i + 1}/${ds.length})` : '')));
+    const phim = (e) => {
+      if (!document.body.contains(modal)) { document.removeEventListener('keydown', phim); return; }
+      if (e.key === 'ArrowLeft') { chon(i - 1); e.preventDefault(); }
+      else if (e.key === 'ArrowRight') { chon(i + 1); e.preventDefault(); }
+    };
+    document.addEventListener('keydown', phim);
+    modal.querySelector('#mrXemDong').addEventListener('click', () => { document.removeEventListener('keydown', phim); closeModal(); });
   }
 
   async function xoa(id) {

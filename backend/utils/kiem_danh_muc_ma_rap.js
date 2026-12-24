@@ -211,6 +211,28 @@ ok(/tenFileAnToan\(req\.body\.prefix, giuPng \? '\.png' : '\.jpg'\)/.test(fUp), 
     }
   }
 
+  console.log('\n=== v11.50 — nút 🖼️ Xem: ảnh to + mã rập, chi tiết, ghi chú DƯỚI ảnh ===');
+  {
+    ok(/class="btn small act-xem"/.test(fFe) && /disabled title="Chưa có ảnh"/.test(fFe), 'cột Thao tác có nút 🖼️ Xem; chưa có ảnh thì mờ (không ẩn — người dùng biết là có nút)');
+    ok(/\.act-xem'\)\.forEach\(b => b\.addEventListener\('click'/.test(fFe) && /if \(r\) xemAnhMaRap\(r\);/.test(fFe) && /function xemAnhMaRap\(r\)/.test(fFe), 'bấm Xem ⇒ xemAnhMaRap(dòng)');
+    const m = fFe.match(/function xemAnhMaRap\(r\) \{[\s\S]*?\n  \}\n/);
+    ok(!!m, 'cắt được thân xemAnhMaRap');
+    if (m) {
+      const t = m[0];
+      const vt = (s) => t.indexOf(s);
+      ok(vt('id="mrXemAnh"') > 0 && vt('${esc(r.MaRap)}</div>') > vt('id="mrXemAnh"') && vt('Chi tiết:') > vt('${esc(r.MaRap)}</div>') && vt('Ghi chú:') > vt('Chi tiết:'), '🔴 thứ tự trên hộp: ẢNH trước, rồi MÃ RẬP, chi tiết, ghi chú ở DƯỚI ảnh (đúng lời Nguyen)');
+      ok(/r\.TenNhom \|\| ''/.test(t) && /r\.TenTheKho \? ' · '/.test(t), 'dưới mã rập có loại hàng · thẻ kho');
+      ok(/class="mr-xem-nho"/.test(t) && /id="mrXemTruoc"/.test(t) && /id="mrXemSau"/.test(t) && /ArrowLeft/.test(t) && /ArrowRight/.test(t), 'nhiều ảnh: dải ảnh nhỏ, nút ‹ ›, phím ← →');
+      ok(/i = \(\(j % ds\.length\) \+ ds\.length\) % ds\.length;/.test(t), 'chuyển ảnh vòng tròn (qua ảnh cuối về ảnh đầu, không âm)');
+      ok(/anh\.addEventListener\('click', \(\) => xemAnh\(ds\[i\]\.url/.test(t), 'bấm ảnh to ⇒ phóng toàn màn bằng xemAnh (dùng chung, không viết lightbox mới)');
+      ok(/document\.removeEventListener\('keydown', phim\)/.test(t) && /if \(!document\.body\.contains\(modal\)\)/.test(t), 'gỡ listener phím khi đóng hộp (kể cả đóng bằng ✕ / Esc)');
+      ok(/white-space:pre-wrap/.test(t), 'chi tiết / ghi chú giữ xuống dòng');
+    }
+    const fI = doc('frontend', 'index.html'), fM = doc('frontend', 'm.html');
+    const vI = (fI.match(/module\.marap\.js\?v=([\d.]+)/) || [])[1], vM = (fM.match(/module\.marap\.js\?v=([\d.]+)/) || [])[1];
+    ok(vI && vI === vM && vI !== '11.39', 'index.html + m.html cùng ?v= cho module.marap.js, đã bump khỏi 11.39 (' + vI + ')');
+  }
+
   /* Lớp ký tự dựng bằng String.fromCharCode — không gõ thẳng vào file này. */
   const LOP = '[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(11)
             + String.fromCharCode(12) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + ']';

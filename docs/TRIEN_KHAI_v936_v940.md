@@ -10351,3 +10351,25 @@ phiếu sale** (`PhieuNhapLai.PhanTramCKNPP` = 0, migration_v676) cũng bỏ —
 
 **Giả định — anh bác được**: (1) "hàng sale" = đúng phiếu có PhanTramCKNPP = 0; phiếu cũ trước khi có cột (mặc định 0) cũng bị coi là sale — cột
 "Phiếu sale bỏ" để anh soi, thấy sai thì tắt ô tick; (2) phiếu CK NPP khác 17 (vd 15) vẫn tính (anh nói "= 0 thì loại", không nói "≠ 17").
+
+## §126. v11.50 — Danh mục mã rập: nút **🖼️ Xem** trong cột Thao tác — ảnh to, dưới ảnh là mã rập, chi tiết, ghi chú
+
+> Nguyen 24/12/2026: *"danh mục mã rập: cột thao tác thêm xem ảnh: trên ảnh gồm ảnh, mã rập và thông tin chi tiết, ghi chú ở dưới ảnh"*
+
+**Sản phẩm** (`frontend/js/module.marap.js`, hai HTML `?v=11.50`, `kiem_danh_muc_ma_rap.js`): cột Thao tác thêm nút **🖼️ Xem** (mờ khi mã rập
+chưa có ảnh, ai có quyền xem cũng bấm được). Hộp `xemAnhMaRap(r)`: ảnh to ở trên (bấm vào ảnh = phóng toàn màn bằng `xemAnh` dùng chung);
+nhiều ảnh thì có dải ảnh nhỏ, nút ‹ ›, phím ← → (chuyển vòng tròn); **dưới ảnh**: mã rập cỡ lớn, loại hàng · cột thẻ kho, Chi tiết, Ghi chú
+(giữ xuống dòng). Gỡ listener phím khi đóng. Dùng chung máy tính và điện thoại.
+
+**Bộ kiểm**: thêm mục v11.50 — cắt thân hàm chạy kiểm thứ tự ảnh → mã rập → chi tiết → ghi chú, dải ảnh, phím, chuyển vòng tròn, gỡ listener,
+`?v=` hai trang. Trang thử trình duyệt (dữ liệu giả): bấng Xem ở dòng 3 ảnh ⇒ hộp có ảnh + "BH7T065X" + chi tiết/ghi chú dưới ảnh, bấm ảnh nhỏ
+thứ 2 ⇒ ảnh to đổi, "2/3", › ⇒ 3/3, › ⇒ 1/3; dòng không ảnh ⇒ nút mờ.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` → Ctrl+F5 → Quản lý sản xuất › Danh mục mã rập › 🖼️ Xem.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Mã rập có 3 ảnh, bấm 🖼️ Xem | ảnh to, dải 3 ảnh nhỏ, 1/3; dưới ảnh: mã rập, loại hàng · thẻ kho, chi tiết, ghi chú |
+| 2 | Bấm ảnh nhỏ / ‹ › / phím ← → | đổi ảnh to, đếm đổi theo; qua ảnh cuối quay về đầu |
+| 3 | Bấm vào ảnh to | phóng toàn màn (như bấm ảnh nhỏ trong bảng) |
+| 4 | Mã rập chưa có ảnh | nút 🖼️ Xem mờ, rê chuột: "Chưa có ảnh" |
