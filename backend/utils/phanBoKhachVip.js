@@ -109,4 +109,18 @@ function tinhBang(rows, cfg) {
   return { cfg: c, dong, tong };
 }
 
-module.exports = { KHOA_CAU_HINH, MAC_DINH, chuanHoaCauHinh, phanBo, tinhBang };
+/* v11.52: kỳ THÁNG ('YYYY-MM') ⇒ ngày đầu / ngày cuối — bản MÁY CHỦ của thangSangNgay (module.phanbovip.js có bản màn hình).
+   Route /doanhso/:khachId nhận THÁNG từ màn Zalo bán hàng rồi tự đổi ở đây, màn Zalo không chép phép tính. Tháng sai / thiếu ⇒
+   đầu năm nay → tháng này (như màn Phân bổ). Tính bằng UTC để không lệch một ngày vì múi giờ. */
+function thangSangNgay(kyTu, kyDen) {
+  const hopLe = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
+  const nay = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const tu = hopLe(kyTu) ? String(kyTu) : nay.getFullYear() + '-01';
+  const den = hopLe(kyDen) ? String(kyDen) : nay.getFullYear() + '-' + p2(nay.getMonth() + 1);
+  const [yD, mD] = den.split('-').map(Number);
+  const cuoi = new Date(Date.UTC(yD, mD, 0)).getUTCDate();   // ngày 0 của tháng sau = ngày cuối tháng này
+  return { kyTu: tu, kyDen: den, tuNgay: tu + '-01', denNgay: den + '-' + p2(cuoi) };
+}
+
+module.exports = { KHOA_CAU_HINH, MAC_DINH, chuanHoaCauHinh, phanBo, tinhBang, thangSangNgay };

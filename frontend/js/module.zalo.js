@@ -708,12 +708,14 @@ window.ModuleZalo = (function () {
           · <a href="#" id="zlPhanLoai" style="font-size:12px;color:#5f6368;" title="Đang ở tab ${pl === 'khac' ? 'Khác' : 'Ưu tiên'} — bấm để chuyển sang tab kia">${pl === 'khac' ? '📥 Khác → chuyển sang Ưu tiên' : '📤 chuyển sang Khác'}</a>
           ${ht.LaNhom ? ` · <a href="#" id="zlNhanAnh" style="font-size:12px;color:${khongNhanAnh ? '#c5221f' : '#5f6368'};" title="${khongNhanAnh ? 'Nhóm này đang TẮT nhận ảnh: ảnh/video không tải về máy chủ, khung chat chỉ hiện dòng bấm-mới-xem. Bấm để bật lại.' : 'Nhóm này đang nhận ảnh (tải về máy chủ như bình thường). Bấm để tắt với nhóm hay rải ảnh.'}">${khongNhanAnh ? '🚫 không nhận ảnh' : '🖼️ nhận ảnh'}</a>` : ''}</div>
       </div>
-      <button type="button" class="btn small secondary" id="zlSangDon" title="Sang phần tra tồn / lên đơn">🧾 Đơn</button>`;
+      <button type="button" class="btn small secondary" id="zlSangDon" title="Sang phần tra tồn / lên đơn">🧾 Đơn</button>
+      <button type="button" class="btn small secondary" id="zlDoanhSo" title="${ht.KhachHangID ? 'Gửi ảnh doanh số bán hàng của khách này (số liệu bảng Phân bổ khách VIP) vào hội thoại' : 'Gắn khách cho hội thoại trước (bấm gắn khách)'}"${ht.KhachHangID ? '' : ' disabled'}>📊 Doanh số</button>`;
     const g = dau.querySelector('#zlGanKhach'); if (g) g.addEventListener('click', (e) => { e.preventDefault(); ganKhach().catch(err => toast(err.message, 'error')); });
     ganCongNoLai(dau);   // v10.43
     const aPl = dau.querySelector('#zlPhanLoai'); if (aPl) aPl.addEventListener('click', (e) => { e.preventDefault(); doiPhanLoai().catch(err => toast(err.message, 'error')); });
     const aNa = dau.querySelector('#zlNhanAnh'); if (aNa) aNa.addEventListener('click', (e) => { e.preventDefault(); doiNhanAnh().catch(err => toast(err.message, 'error')); });
     dau.querySelector('#zlSangDon').addEventListener('click', () => doiXem('don'));
+    const bDs = dau.querySelector('#zlDoanhSo'); if (bDs) bDs.addEventListener('click', () => moGuiDoanhSo().catch(e => toast(e.message, 'error')));   // v11.52
     veTin(true);
     go.innerHTML = `
       <label class="btn small secondary" title="Gửi ảnh / tệp" style="margin:0;">📎<input type="file" id="zlTep" accept="image/*,.pdf,.xlsx,.xls,.docx,.doc,.zip" style="display:none;"></label>
@@ -961,6 +963,92 @@ window.ModuleZalo = (function () {
     const f = new File([blob], tenFile, { type: 'image/png' });
     return guiTepLenHoiThoai(f, chuKem || '');
   }
+  /* ============================== v11.52: 📊 GỬI DOANH SỐ BÁN HÀNG CHO KHÁCH ============================== */
+  /* Nguyen 24/12/2026: "zalo bán hàng thêm nút gửi doanh số bán hàng lấy ở dữ liệu bảng phân bổ khách vip. chụp ảnh gửi cho khách".
+     Số lấy từ GET /api/phanbovip/doanhso/:khachId — CÙNG phép tính với tab Phân bổ khách VIP (mốc, trừ trả lại, bỏ phiếu sale,
+     kỳ đã lưu); màn này không chép công thức nào. Đổi kỳ thì gửi THÁNG lên máy chủ. Ảnh dựng bằng đúng đường ảnh phiếu bán hàng
+     (guiAnhTuHtml: tiêu đề công ty + html2canvas + gửi tệp vào hội thoại). Có hộp xem trước — gửi cho khách là việc không rút lại được. */
+  const nhanThangDs = (ym) => { const [y, mm] = String(ym || '').split('-'); return mm ? Number(mm) + '/' + y : ''; };
+  async function moGuiDoanhSo() {
+    if (!ht) throw new Error('Chọn hội thoại cần gửi trước.');
+    if (!ht.KhachHangID) throw new Error('Hội thoại chưa gắn với khách hàng — bấm "gắn khách" ở đầu khung chat trước.');
+    const hThread = ht;
+    const khachId = ht.KhachHangID;
+    let d = (await apiGet('/api/phanbovip/doanhso/' + khachId)).data;
+    const m = openModal(`<h3>📊 Doanh số bán hàng — ${esc(d.khach.ten)}</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+        <label style="display:flex;flex-direction:column;font-size:12.5px;">Từ tháng<input type="month" id="zlDsTu" value="${esc(d.kyTu)}"></label>
+        <label style="display:flex;flex-direction:column;font-size:12.5px;">Đến tháng<input type="month" id="zlDsDen" value="${esc(d.kyDen)}"></label>
+        <button type="button" class="btn small secondary" id="zlDsTinh">Tính lại</button>
+      </div>
+      <div id="zlDsNhac" style="font-size:12.5px;margin-top:6px;"></div>
+      <div id="zlDsXem" style="margin:10px 0;border:1px solid #dadce0;border-radius:8px;overflow:auto;max-height:55vh;background:#fff;"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" id="zlDsDong">Đóng</button>
+        <span style="flex:1;"></span>
+        <button type="button" class="btn" id="zlDsGui">🖼️ Gửi ảnh doanh số qua Zalo</button>
+      </div>`, { rong: true });
+    const ve = () => {
+      m.querySelector('#zlDsXem').innerHTML = htmlDoanhSo(d);
+      m.querySelector('#zlDsNhac').innerHTML = (d.trongDanhSach ? '' : '<span style="color:#b06000;">Khách này KHÔNG nằm trong danh sách áp dụng chương trình VIP (Thẻ kho hàng hoá › Phân bổ khách VIP › Khách áp dụng) — ảnh chỉ có doanh số, không chia mốc.</span> ')
+        + (d.canhBao ? '<span style="color:#c5221f;">' + esc(d.canhBao) + '</span>' : '');
+    };
+    ve();
+    m.querySelector('#zlDsDong').onclick = () => closeModal();
+    m.querySelector('#zlDsTinh').onclick = async () => {
+      try {
+        const tu = m.querySelector('#zlDsTu').value, den = m.querySelector('#zlDsDen').value;
+        if (!/^\d{4}-\d{2}$/.test(tu) || !/^\d{4}-\d{2}$/.test(den)) throw new Error('Chọn tháng bắt đầu và tháng kết thúc.');
+        if (tu > den) throw new Error('Tháng bắt đầu sau tháng kết thúc.');
+        d = (await apiGet('/api/phanbovip/doanhso/' + khachId + '?kyTu=' + encodeURIComponent(tu) + '&kyDen=' + encodeURIComponent(den))).data;
+        ve();
+      } catch (e) { toast(e.message, 'error'); }
+    };
+    m.querySelector('#zlDsGui').onclick = async () => {
+      try {
+        if (ht !== hThread) throw new Error('Đã chuyển sang hội thoại khác — không gửi.');
+        closeModal();
+        const ten = String(d.khach.ten).replace(/[^\w\-]+/g, '_');
+        await guiAnhTuHtml(htmlDoanhSo(d), 'DoanhSo_' + ten + '_' + d.kyTu + '_' + d.kyDen + '.png', chuKemDoanhSo(d));
+        toast('Đã gửi ảnh doanh số kỳ ' + nhanThangDs(d.kyTu) + ' → ' + nhanThangDs(d.kyDen) + ' cho khách.', 'success');
+        doiXem('chat');
+      } catch (e) { toast(e.message, 'error'); }
+    };
+  }
+  /* Thân ảnh doanh số (tiêu đề công ty do guiAnhTuHtml thêm phía trên). Mốc lấy theo cfg.muc (động, đã xếp giảm dần) — thêm hạng
+     không sửa mã. Style ghi thẳng vào thẻ vì .zl-anhphieu td có viền + cỡ chữ riêng cho bảng phiếu. */
+  function htmlDoanhSo(d) {
+    const r = d.dong || {}, c = d.cfg || {}, muc = Array.isArray(c.muc) ? c.muc : [];
+    const sl = Array.isArray(r.soLuong) ? r.soLuong : [];
+    const dat = muc.map((mm, i) => (Number(sl[i]) || 0) > 0 ? fmtNumber(sl[i]) + ' suất ' + esc(mm.ten) : '').filter(Boolean);
+    const thap = muc.length ? muc[muc.length - 1] : null;
+    const conThieu = thap ? Math.max(0, Number(thap.tien) - (Number(r.du) || 0)) : 0;
+    const o = 'padding:7px 10px;border:0;border-bottom:1px solid #e0e0e0;font-size:15px;';
+    const dong = (nhan, gt, dam) => '<tr><td style="' + o + 'text-align:left;">' + nhan + '</td><td style="' + o + 'text-align:right;white-space:nowrap;' + (dam ? 'font-weight:700;font-size:18px;' : '') + '">' + gt + '</td></tr>';
+    return `<div style="font-family:Arial,Helvetica,sans-serif;color:#202124;padding:6px 18px 18px;">
+      <h2 style="text-align:center;margin:8px 0 2px;font-size:20px;">THÔNG BÁO DOANH SỐ BÁN HÀNG</h2>
+      <div style="text-align:center;margin-bottom:12px;">Kỳ <b>${nhanThangDs(d.kyTu)} → ${nhanThangDs(d.kyDen)}</b> (${fmtDate(d.tuNgay)} – ${fmtDate(d.denNgay)})</div>
+      <div style="font-size:16px;margin-bottom:8px;">Khách hàng / nhà phân phối: <b>${esc(d.khach.ten)}</b></div>
+      <table style="width:100%;border-collapse:collapse;table-layout:auto;margin:0;">
+        ${dong('Số phiếu bán hàng', fmtNumber(r.soPhieu || 0))}
+        ${dong('Doanh số bán hàng (đã trừ chiết khấu ' + esc(String(c.chietKhau != null ? c.chietKhau : 33)) + '%)', fmtTien(r.doanhThu || 0) + ' đ')}
+        ${c.truTraLai ? dong('Hàng trả lại', (r.traLai ? '− ' + fmtTien(r.traLai) : '0') + ' đ') : ''}
+        ${dong(d.trongDanhSach ? 'DOANH SỐ TÍNH MỐC' : 'DOANH SỐ THUẦN', fmtTien(r.dtTinh || 0) + ' đ', true)}
+      </table>
+      ${d.trongDanhSach && muc.length ? `<div style="margin-top:14px;padding:10px 12px;background:#f1f8e9;border:1px solid #c5e1a5;border-radius:8px;font-size:14.5px;">
+        <div><b>Chương trình khách hàng:</b> ${muc.map(mm => esc(mm.ten) + ' — mốc ' + fmtTien(mm.tien) + ' đ').join(' · ')}</div>
+        <div style="margin-top:4px;font-size:16px;">Đạt: <b style="color:#2e7d32;">${dat.length ? dat.join(' + ') : 'chưa đạt mốc nào'}</b>${r.du ? ' · còn dư ' + fmtTien(r.du) + ' đ' : ''}</div>
+        ${conThieu > 0 && thap ? `<div style="margin-top:2px;color:#5f6368;">Còn thiếu <b>${fmtTien(conThieu)} đ</b> để ${dat.length ? 'thêm' : 'đạt'} 1 suất ${esc(thap.ten)}.</div>` : ''}
+      </div>` : ''}
+      ${c.boPhieuSale && r.soPhieuSale ? `<div style="margin-top:8px;font-size:12.5px;color:#5f6368;">Không tính ${fmtNumber(r.soPhieuSale)} phiếu hàng sale (${fmtTien(r.dtSale)} đ) vào doanh số${d.trongDanhSach ? ' tính mốc' : ''}.</div>` : ''}
+      <div style="margin-top:14px;font-size:12.5px;color:#5f6368;">Số liệu tính đến hết ngày ${fmtDate(d.denNgay)}. Cảm ơn quý khách đã đồng hành cùng chúng tôi!</div>
+    </div>`;
+  }
+  const chuKemDoanhSo = (d) => {
+    const r = d.dong || {}, muc = (d.cfg && d.cfg.muc) || [];
+    const dat = muc.map((mm, i) => (r.soLuong && r.soLuong[i] > 0) ? r.soLuong[i] + ' ' + mm.ten : '').filter(Boolean).join(' + ');
+    return 'Doanh số bán hàng kỳ ' + nhanThangDs(d.kyTu) + ' → ' + nhanThangDs(d.kyDen) + ': ' + fmtTien(r.dtTinh || 0) + ' đ' + (dat ? ' — đạt ' + dat : '');
+  };
   /* v10.44: đẩy một File lên hội thoại đang mở (dùng cho 📎, ảnh phiếu BH, ảnh phiếu nhập lại). Máy chủ trả tin đã lưu;
      Zalo vọng lại trước thì máy chủ trả đúng dòng đã có (không còn null) — vẫn tải lại đuôi hội thoại nếu không thấy. */
   async function guiTepLenHoiThoai(f, chuKem) {

@@ -10400,3 +10400,46 @@ tiếp hiện UTC.
 
 **Bài học (ghi bộ nhớ)**: Date đọc từ cột DATETIME2 qua mssql **không được đưa vào chữ** (caption, log, tính hiệu thời gian); hoặc `CONVERT` ngay
 trong SQL, hoặc dùng `new Date()` của Node khi SQL vừa ghi `SYSDATETIME()`.
+
+## §128. v11.52 — Zalo bán hàng: nút **📊 Doanh số** — dựng ảnh doanh số của khách từ ĐÚNG bảng Phân bổ khách VIP, gửi vào hội thoại
+
+> Nguyen 24/12/2026: *"zalo bán hàng thêm nút gửi doanh số bán hàng lấy ở dữ liệu bảng phân bổ khách vip. chụp ảnh gửi cho khách"*
+
+**Phân tích** (`grep` trước khi viết): đã có (1) `guiAnhTuHtml()` ở `module.zalo.js` — dựng ảnh từ HTML (tiêu đề công ty + html2canvas)
+rồi gửi tệp vào hội thoại (đang dùng cho ảnh phiếu bán hàng / phiếu nhập lại); (2) `/api/phanbovip/bang` tính cả bảng (mốc, trừ trả lại,
+bỏ phiếu sale, kỳ); (3) hội thoại đã gắn khách (`ht.KhachHangID`, `khachCuaThread`). Thiếu đúng một thứ: lấy **một dòng** của bảng cho một
+khách — và luật §0.2 cấm viết câu SQL thứ hai.
+
+**Sản phẩm**:
+1. `routes/phanbovip.js`: phần tính của `/bang` tách thành `tinhBangKy(pool, tu, den, themKhach, cfgSan)`; `/bang` gọi lại y nguyên.
+   Route mới **`GET /api/phanbovip/doanhso/:khachId?kyTu=YYYY-MM&kyDen=YYYY-MM`** — quyền của người dùng Zalo bán hàng (`KHOHANG/zalo`),
+   chỉ trả dòng của khách đó (không lộ cả bảng). Kỳ: tháng gửi lên > kỳ đã lưu trong cấu hình > đầu năm → tháng này. Khách không nằm
+   trong "Khách áp dụng" vẫn tính được (thêm tạm vào rows, `trongDanhSach=false`); khách có trong danh sách thì gom phiếu theo tên của
+   cấu hình (tên trên phiếu). Khách không có trong danh mục ⇒ 404.
+2. `utils/phanBoKhachVip.js`: `thangSangNgay(kyTu, kyDen)` bản máy chủ (màn Zalo gửi THÁNG, không chép phép đổi tháng → ngày). Giả định
+   nói rõ: hàm này là bản thứ hai của `thangSangNgay` ở `module.phanbovip.js` (một ở trình duyệt, một ở máy chủ — không thể dùng chung
+   một file); bộ kiểm chạy thật cả hai với cùng số mong đợi.
+3. `module.zalo.js` (`?v=11.52` hai trang): đầu khung chat thêm nút **📊 Doanh số** cạnh 🧾 Đơn (mờ khi hội thoại chưa gắn khách). Bấm ⇒
+   hộp **xem trước** ảnh + chọn lại kỳ (từ tháng / đến tháng, "Tính lại") + cảnh báo nếu khách ngoài danh sách áp dụng ⇒ **🖼️ Gửi ảnh
+   doanh số qua Zalo** đi đúng đường `guiAnhTuHtml` (tiêu đề công ty, PNG, kèm một dòng chữ "Doanh số bán hàng kỳ 1/2026 → 12/2026:
+   2.000.000.000 đ — đạt 9 Khách hàng VIP"). Ảnh gồm: tiêu đề, kỳ, tên khách, Số phiếu, Doanh số (đã trừ CK shop), Hàng trả lại, **DOANH SỐ
+   TÍNH MỐC**; khối chương trình (mốc theo `cfg.muc`, "Đạt: 9 suất VIP · còn dư 20tr", "Còn thiếu 110tr để thêm 1 suất thân thiết");
+   dòng "Không tính N phiếu hàng sale"; "Số liệu tính đến hết ngày …". Khách ngoài danh sách: chỉ doanh số thuần, không khối mốc.
+   Không in CK NPP / DT trước VAT (số đối chiếu nội bộ).
+4. Bộ kiểm `kiem_phan_bo_vip.js` mục 6: chạy thật `thangSangNgay` máy chủ, cắt `htmlDoanhSo` chạy thật với 3 kịch bản (đạt 9 VIP; ngoài
+   danh sách; chưa đạt), route đi qua `tinhBangKy`, vẫn đúng 2 `SUM(TongTienHang)`, quyền, `?v=`. `kiem_zalo_ca_nhan.js` giữ nguyên 267/5
+   (5 đỏ có từ trước). 20 bộ kiểm 0 lỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (tự restart) → Ctrl+F5 → Zalo bán hàng › mở hội thoại đã gắn khách › **📊 Doanh số**. Không migration.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Hội thoại chưa gắn khách | nút 📊 mờ, rê chuột "Gắn khách cho hội thoại trước" |
+| 2 | Khách có trong Khách áp dụng, bấm 📊 | hộp xem trước: số phiếu / doanh số / trả lại / DOANH SỐ TÍNH MỐC **bằng đúng dòng** của khách ở tab Phân bổ khách VIP (cùng kỳ đã lưu) |
+| 3 | Đổi "Từ tháng / Đến tháng" → Tính lại | số đổi theo kỳ; tháng đầu > tháng cuối ⇒ báo lỗi, không gọi |
+| 4 | 🖼️ Gửi ảnh doanh số qua Zalo | ảnh PNG có tiêu đề công ty hiện trong hội thoại, điện thoại khách nhận được; chữ kèm "Doanh số bán hàng kỳ …" |
+| 5 | Khách không có trong Khách áp dụng | dòng vàng cảnh báo trong hộp; ảnh chỉ có doanh số thuần, không khối mốc |
+| 6 | Máy không ra Internet | báo "Không tải được thư viện dựng ảnh (html2canvas)" — như ảnh phiếu bán hàng |
+
+**Giả định để Nguyen bác**: (a) gửi cho khách cả phần chia mốc (đạt mấy suất VIP/thân thiết, còn dư, còn thiếu) — nếu chỉ muốn số doanh
+số thì nói, một dòng cấu hình là tắt được khối đó; (b) không gửi CK NPP / DT trước VAT; (c) kỳ mặc định = kỳ đã lưu ở tab Phân bổ.

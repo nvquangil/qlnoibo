@@ -30,6 +30,7 @@ const fDB = doc('backend', 'routes', 'dashboard.js');
 const idx = doc('frontend', 'index.html');
 const mob = doc('frontend', 'm.html');
 const mig = doc('database', 'migration_v938.sql');
+const fZ = doc('frontend', 'js', 'module.zalo.js');   // v11.52: nút 📊 Doanh số ở Zalo bán hàng
 /* v11.47: .bat chep sach xong tu xoa dong danh sach (ghi DA_CHEP.txt) => "da co trong danh sach" = .bat HOAC DA_CHEP.txt */
 const fBat = (fs.existsSync(path.join(GOC, 'COPY_LEN_MAY_CHU.bat')) ? fs.readFileSync(path.join(GOC, 'COPY_LEN_MAY_CHU.bat'), 'latin1') : '')
   + (fs.existsSync(path.join(GOC, 'DA_CHEP.txt')) ? fs.readFileSync(path.join(GOC, 'DA_CHEP.txt'), 'latin1') : '');
@@ -172,6 +173,66 @@ console.log('\n=== 4. v11.49 — bỏ phiếu hàng sale (CK NPP = 0) khỏi doa
   const fI = doc('frontend', 'index.html'), fM = doc('frontend', 'm.html');
   const vI = (fI.match(/module\.phanbovip\.js\?v=([\d.]+)/) || [])[1], vM = (fM.match(/module\.phanbovip\.js\?v=([\d.]+)/) || [])[1];
   ok(vI && vI === vM && vI !== '11.36', 'index.html + m.html cùng ?v= cho module.phanbovip.js, đã bump khỏi 11.36 (' + vI + ')');
+}
+
+console.log('\n=== 6. v11.52 — Zalo bán hàng: nút 📊 Doanh số = dòng của khách trong ĐÚNG bảng phân bổ, dựng ảnh gửi khách ===');
+if (PB) {
+  ok(typeof PB.thangSangNgay === 'function', 'utils xuất thangSangNgay (bản máy chủ — màn Zalo gửi THÁNG, máy chủ đổi ra ngày)');
+  if (typeof PB.thangSangNgay === 'function') {
+    const f = PB.thangSangNgay;
+    ok(JSON.stringify(f('2026-01', '2026-02')) === '{"kyTu":"2026-01","kyDen":"2026-02","tuNgay":"2026-01-01","denNgay":"2026-02-28"}', 'máy chủ: 2026-01 → 2026-02 ⇒ 01/01 → 28/02 (khớp bản màn hình ở mục 5)', JSON.stringify(f('2026-01', '2026-02')));
+    ok(f('2024-02', '2024-02').denNgay === '2024-02-29' && f('2026-11', '2026-12').denNgay === '2026-12-31', 'năm nhuận 29/02; tháng 12 ⇒ 31/12');
+    const nay = new Date(), bay = f('bay', '2026-13');
+    ok(bay.kyTu === nay.getFullYear() + '-01' && bay.kyDen === nay.getFullYear() + '-' + String(nay.getMonth() + 1).padStart(2, '0'), 'tháng bậy / tháng 13 ⇒ đầu năm nay → tháng này', JSON.stringify(bay));
+  }
+}
+ok(/async function tinhBangKy\(pool, tu, den, themKhach, cfgSan\)/.test(fR) && /await tinhBangKy\(pool, tu, den\)/.test(fR) && /await tinhBangKy\(pool, ky\.tuNgay, ky\.denNgay, /.test(fR), '/bang và /doanhso/:khachId cùng đi qua tinhBangKy (MỘT phép tính, §0.2)');
+ok((rCode.match(/SUM\(TongTienHang\) AS DoanhThu/g) || []).length === 2 && (rCode.match(/PB\.tinhBang\(/g) || []).length === 2, 'tách hàm KHÔNG đẻ câu SQL / phép tính thứ hai (vẫn 2 SUM: /khach + tinhBangKy; tinhBang gọi 2 chỗ trong tinhBangKy)');
+ok(/const ZALO_XEM = \[requireAuth, requirePermission\('KHOHANG', 'view'\), requireChucNang\('KHOHANG', 'zalo'\)\]/.test(fR) && /router\.get\('\/doanhso\/:khachId', ZALO_XEM, /.test(fR), 'route /doanhso/:khachId: quyền của người dùng Zalo bán hàng (KHOHANG/zalo), không đòi quyền xem cả bảng');
+ok(/PB\.thangSangNgay\(req\.query\.kyTu \|\| cfg\.kyTu, req\.query\.kyDen \|\| cfg\.kyDen\)/.test(fR) && /if \(ky\.kyTu > ky\.kyDen\) return res\.status\(400\)/.test(fR), 'kỳ: ?kyTu/kyDen (tháng) > kỳ đã lưu trong cấu hình > đầu năm → tháng này; tháng đầu sau tháng cuối ⇒ 400');
+ok(/cfg\.khach\.find\(k => k\.id === kh\.KhachHangID\)/.test(fR) && /trongDanhSach: !!trongCfg/.test(fR) && /ngoaiDanhSach: true/.test(fR) && /trongCfg \? \[\] : \[\{ id: kh\.KhachHangID, ten: kh\.Ten \}\]/.test(fR), 'khách ngoài danh sách áp dụng vẫn tính được (thêm tạm vào rows), trả cờ trongDanhSach; trong danh sách thì lấy tên của cấu hình');
+ok(/WHERE KhachHangID = @id/.test(fR) && /Không thấy khách hàng #/.test(fR) && /sql\.Int, id\)/.test(fR), 'khách không có trong danh mục ⇒ 404 rõ ràng; id qua tham số');
+ok(/id="zlDoanhSo"/.test(fZ) && /\$\{ht\.KhachHangID \? '' : ' disabled'\}/.test(fZ) && /moGuiDoanhSo\(\)\.catch/.test(fZ), 'module.zalo: nút 📊 Doanh số ở đầu khung chat, mờ khi hội thoại chưa gắn khách');
+ok(/apiGet\('\/api\/phanbovip\/doanhso\/' \+ khachId\)/.test(fZ) && /'\?kyTu=' \+ encodeURIComponent\(tu\) \+ '&kyDen=' \+ encodeURIComponent\(den\)/.test(fZ), 'lấy số từ /api/phanbovip/doanhso/:id; đổi kỳ gửi THÁNG lên máy chủ (màn không chép phép đổi tháng → ngày)');
+ok(/await guiAnhTuHtml\(htmlDoanhSo\(d\), 'DoanhSo_'/.test(fZ) && (fZ.match(/napHtml2Canvas\(\)/g) || []).length === 2, 'dựng + gửi ảnh qua ĐÚNG đường ảnh phiếu bán hàng (guiAnhTuHtml) — không mở đường html2canvas thứ hai');
+ok(/id="zlDsXem"/.test(fZ) && /id="zlDsGui"/.test(fZ) && /if \(ht !== hThread\) throw new Error\('Đã chuyển sang hội thoại khác — không gửi\.'\);/.test(fZ), 'hộp xem trước ảnh rồi mới gửi; đổi hội thoại giữa chừng thì không gửi');
+ok(/type="month" id="zlDsTu"/.test(fZ) && /type="month" id="zlDsDen"/.test(fZ) && /if \(tu > den\) throw/.test(fZ), 'chọn lại kỳ theo tháng, chặn tháng đầu sau tháng cuối');
+{
+  const a = fZ.indexOf('function htmlDoanhSo(d) {'), b = fZ.indexOf('const chuKemDoanhSo');
+  ok(a > 0 && b > a && fZ.slice(a, b).indexOf(MO) < 0 && (fZ.slice(a, b).match(/`/g) || []).length % 2 === 0, 'thân htmlDoanhSo: không comment khối trong template, số dấu nháy ngược chẵn (bẫy §2)');
+}
+{
+  const vm = require('vm');
+  const mH = fZ.match(/  function htmlDoanhSo\(d\) \{[\s\S]*?\n  \}/);
+  const mN = fZ.match(/  const nhanThangDs = [^\n]*\n/);
+  const mK = fZ.match(/  const chuKemDoanhSo = [\s\S]*?\n  \};\n/);
+  ok(!!mH && !!mN && !!mK, 'cắt được htmlDoanhSo / nhanThangDs / chuKemDoanhSo để chạy thật');
+  if (mH && mN && mK) {
+    const cham = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    const ctx = vm.createContext({ Number, String, Array, Boolean, Math, esc: (s) => String(s == null ? '' : s), fmtTien: cham, fmtNumber: cham, fmtDate: (s) => String(s || '') });
+    try {
+      vm.runInContext(mN[0] + mH[0] + '\n' + mK[0] + '\n__h = htmlDoanhSo; __k = chuKemDoanhSo;', ctx);
+      const d = { khach: { id: 7, ten: 'NPP Miền Bắc' }, kyTu: '2026-01', kyDen: '2026-12', tuNgay: '2026-01-01', denNgay: '2026-12-31', trongDanhSach: true,
+        cfg: { muc: [{ ten: 'Khách hàng VIP', tien: 220000000 }, { ten: 'Khách hàng thân thiết', tien: 130000000 }], thuTu: 'caoTruoc', chietKhau: 33, truTraLai: true, boPhieuSale: true },
+        dong: { ten: 'NPP Miền Bắc', soPhieu: 12, doanhThu: 2010000000, traLai: 10000000, dtTinh: 2000000000, soLuong: [9, 0], du: 20000000, soPhieuSale: 2, dtSale: 200000000 } };
+      const h = ctx.__h(d);
+      ok(/THÔNG BÁO DOANH SỐ BÁN HÀNG/.test(h) && h.indexOf('NPP Miền Bắc') > 0 && /1\/2026 → 12\/2026/.test(h), 'ảnh: tiêu đề, tên khách, kỳ theo tháng');
+      ok(h.indexOf('2.010.000.000 đ') > 0 && /− 10\.000\.000 đ/.test(h) && /DOANH SỐ TÍNH MỐC[\s\S]*?2\.000\.000\.000 đ/.test(h), 'ảnh: doanh số đã CK shop, trả lại, DOANH SỐ TÍNH MỐC = 2 tỷ');
+      ok(/9 suất Khách hàng VIP/.test(h) && !/suất Khách hàng thân thiết<\/b>/.test(h) && /còn dư 20\.000\.000 đ/.test(h), 'ảnh: đạt 9 suất VIP (mốc 0 suất không liệt kê), còn dư 20tr', h.replace(/\s+/g, ' ').slice(0, 400));
+      ok(/Còn thiếu <b>110\.000\.000 đ<\/b> để thêm 1 suất Khách hàng thân thiết/.test(h), 'ảnh: còn thiếu 110tr (130tr − 20tr dư) để thêm 1 suất mốc thấp nhất');
+      ok(/Không tính 2 phiếu hàng sale \(200\.000\.000 đ\) vào doanh số tính mốc/.test(h), 'ảnh: ghi rõ phiếu sale không tính');
+      const h2 = ctx.__h(Object.assign({}, d, { trongDanhSach: false, dong: Object.assign({}, d.dong, { soLuong: [0, 0], du: 50000000, dtTinh: 50000000, soPhieuSale: 0 }) }));
+      ok(!/Chương trình khách hàng/.test(h2) && !/Không tính/.test(h2) && /DOANH SỐ THUẦN[\s\S]*?50\.000\.000 đ/.test(h2), 'khách ngoài danh sách áp dụng ⇒ chỉ doanh số thuần, không khối mốc, không dòng sale');
+      const h3 = ctx.__h(Object.assign({}, d, { dong: Object.assign({}, d.dong, { soLuong: [0, 0], du: 50000000, dtTinh: 50000000 }) }));
+      ok(/chưa đạt mốc nào/.test(h3) && /Còn thiếu <b>80\.000\.000 đ<\/b> để đạt 1 suất Khách hàng thân thiết/.test(h3), 'trong danh sách nhưng chưa đạt ⇒ "chưa đạt mốc nào" + còn thiếu 80tr để đạt 1 suất');
+      ok(ctx.__k(d) === 'Doanh số bán hàng kỳ 1/2026 → 12/2026: 2.000.000.000 đ — đạt 9 Khách hàng VIP', 'chữ kèm ảnh', ctx.__k(d));
+    } catch (e) { ok(false, 'chạy thật htmlDoanhSo', e.message); }
+  }
+}
+['frontend\\js\\module.zalo.js', 'backend\\utils\\phanBoKhachVip.js', 'backend\\routes\\phanbovip.js'].forEach(f => ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat chép ' + f));
+{
+  const vI = (idx.match(/module\.zalo\.js\?v=([\d.]+)/) || [])[1], vM = (mob.match(/module\.zalo\.js\?v=([\d.]+)/) || [])[1];
+  ok(vI && vI === vM && vI !== '11.05', 'index.html + m.html cùng ?v= cho module.zalo.js, đã bump khỏi 11.05 (' + vI + ')');
 }
 
 /* Lớp ký tự dựng bằng String.fromCharCode — không gõ thẳng vào file này. */
