@@ -34,7 +34,15 @@ window.ModuleKiemVai = (function () {
   }
   const nhan = (loai) => `<span style="background:${MAU_LOAI[loai] || '#455a64'};color:#fff;border-radius:3px;padding:1px 6px;font-size:12px;">${escapeHtml(TEN_LOAI[loai] || loai || '?')}</span>`;
   const pct = (v) => Math.round((Number(v) || 0) * 100) + '%';
-  const gioNgan = (s) => String(s || '').replace('T', ' ').slice(5, 19);
+  /* v11.51: chuỗi ISO có Z (Date của Node qua JSON) ⇒ đổi về giờ máy; chuỗi SQL CONVERT 120 ('2026-12-24 09:10:00') ⇒ cắt như cũ. */
+  const gioNgan = (s) => {
+    const t = String(s || '');
+    if (/Z$|[+-]\d\d:\d\d$/.test(t)) {
+      const d = new Date(t);
+      if (!isNaN(d)) { const p = (n) => String(n).padStart(2, '0'); return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; }
+    }
+    return t.replace('T', ' ').slice(5, 19);
+  };
   function dungPoll() { if (henPoll) { clearInterval(henPoll); henPoll = null; } if (timSong) { timSong.huy(); timSong = null; } }
 
   async function render(el, user, tabKey) {

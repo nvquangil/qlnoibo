@@ -115,7 +115,9 @@ async function nhanCanhBao(m) {
               OUTPUT INSERTED.Id, INSERTED.ThoiGianPhatHien VALUES (@cam, @loai, @tc, @anh, SYSDATETIME())`)).recordset[0];
     tt.soCanhBao++; tt.lanCuoi = new Date().toISOString().slice(0, 19);
     const cb = { Id: ins.Id, CameraId: cam.Id, TenCamera: cam.TenCamera, KhuVuc: cam.KhuVuc,
-      LoaiCanhBao: m.loai, DoTinCay: m.doTinCay, DuongDanAnh: m.tenFile, ThoiGianPhatHien: ins.ThoiGianPhatHien };
+      /* v11.51 (Nguyen 24/12: Telegram báo 16:37 trong khi camera 09:37): KHÔNG lấy ins.ThoiGianPhatHien — mssql đọc DATETIME2 như
+         giờ UTC (useUTC mặc định) nên Date ấy lệch +7 giờ khi in ra chữ. Cùng máy chủ với SYSDATETIME() ⇒ new Date() là cùng giờ. */
+      LoaiCanhBao: m.loai, DoTinCay: m.doTinCay, DuongDanAnh: m.tenFile, ThoiGianPhatHien: new Date() };
     const kq = await thongBao.phatTatCa(pool, cb);
     console.log(`[pccc] #${cb.Id} ${m.loai} ${cam.TenCamera}: sse=${kq.trongApp.sse} push=${kq.trongApp.push} `
       + `telegram=${kq.telegram.ok ? 'ok' : (kq.telegram.boQua || kq.telegram.loi)} `

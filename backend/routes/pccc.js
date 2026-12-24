@@ -99,7 +99,7 @@ router.post('/alert', express.json({ limit: '64kb' }), async (req, res) => {
     res.status(202).json({ success: true, data: { id: ins.Id } });
 
     const cb = { Id: ins.Id, CameraId: cam.Id, TenCamera: cam.TenCamera, KhuVuc: cam.KhuVuc,
-      LoaiCanhBao: loai, DoTinCay: doTinCay, DuongDanAnh: tenFile, ThoiGianPhatHien: ins.ThoiGianPhatHien };
+      LoaiCanhBao: loai, DoTinCay: doTinCay, DuongDanAnh: tenFile, ThoiGianPhatHien: new Date() };   // v11.51: không dùng Date của mssql (lệch +7h), xem pcccGiamSat
     setImmediate(() => {
       thongBao.phatTatCa(pool, cb)
         .then(kq => console.log(`[pccc] #${cb.Id} ${loai} ${cam.TenCamera}: sse=${kq.trongApp.sse} push=${kq.trongApp.push} telegram=${kq.telegram.ok ? 'ok' : (kq.telegram.boQua || kq.telegram.loi)} zalo=${kq.zalo.ok ? kq.zalo.gui : (kq.zalo.boQua || 'loi')}`))

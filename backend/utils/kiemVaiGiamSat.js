@@ -109,7 +109,8 @@ async function batDau(o) {
     .query(`INSERT INTO PhienKiemVai (CayID, MaCay, TenVai, CameraIds, TocDoMetPhut, NguoiTao, GhiChu)
             OUTPUT INSERTED.Id, INSERTED.BatDau VALUES (@cay, @ma, @tv, @cams, @td, @nt, @gc)`)).recordset[0];
   tt.phien = { id: ins.Id, cayId: o.cayId || null, maCay: o.maCay || null, tenVai: o.tenVai || null, cameraIds: cams.map(c => c.Id),
-    tocDoMetPhut: Number.isFinite(tocDo) && tocDo > 0 ? tocDo : (ch.tocDoMetPhut || null), batDau: ins.BatDau, soKhung: 0, soLoi: 0 };
+    /* v11.51: batDau = Date của Node (local), KHÔNG lấy ins.BatDau — mssql đọc DATETIME2 như UTC ⇒ lệch +7h, viTriMet âm 7 giờ đầu. */
+    tocDoMetPhut: Number.isFinite(tocDo) && tocDo > 0 ? tocDo : (ch.tocDoMetPhut || null), batDau: new Date(), soKhung: 0, soLoi: 0 };
   tt.loiMoi = []; tt.soLanDungLai = 0; tt.aiThongKe = { hoi: 0, loi: 0 }; tt.aiLoiCuoi = null;
   khoiDongWorker(ch, cams);
   henAIDinhKy(ch);

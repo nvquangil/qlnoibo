@@ -10373,3 +10373,30 @@ thứ 2 ⇒ ảnh to đổi, "2/3", › ⇒ 3/3, › ⇒ 1/3; dòng không ảnh
 | 2 | Bấm ảnh nhỏ / ‹ › / phím ← → | đổi ảnh to, đếm đổi theo; qua ảnh cuối quay về đầu |
 | 3 | Bấm vào ảnh to | phóng toàn màn (như bấm ảnh nhỏ trong bảng) |
 | 4 | Mã rập chưa có ảnh | nút 🖼️ Xem mờ, rê chuột: "Chưa có ảnh" |
+
+## §127. v11.51 — Giờ trên cảnh báo cháy lệch +7 giờ (Telegram "16:37" khi camera 09:37) — Date của mssql là UTC
+
+> Nguyen 24/12/2026 (ảnh Telegram + đồng hồ máy chủ 9:44): *"tin nhắn báo sai giờ. camera 9h37 tin nhắn báo 16h37"*
+
+**Nguyên nhân**: `CanhBaoChay.ThoiGianPhatHien` = `SYSDATETIME()` (giờ máy, 09:37). Mã lấy `OUTPUT INSERTED.ThoiGianPhatHien` rồi đưa Date đó vào
+caption Telegram / Zalo / push / popup. Thư viện `mssql` **đọc DATETIME2 như giờ UTC** (`useUTC` mặc định) ⇒ Date "09:37Z" ⇒ in theo giờ Việt Nam
+thành 16:37. Ảnh thì đúng vì luồng phụ ghi giờ bằng `new Date()` của Node. Lịch sử PCCC đúng vì route `CONVERT(varchar(19), …, 120)` (đúng
+quy ước §5 "DATETIME2 trả Date, không phải chuỗi"). Cùng lỗi ở Kiểm vải: `batDau: ins.BatDau` ⇒ `viTriMet` âm 7 giờ đầu, chữ giờ ở màn Kiểm trực
+tiếp hiện UTC.
+
+**Sửa** (không đổi `db.js` — bật `useUTC:false` là đổi nghĩa mọi Date trong cả phần mềm, §0.1):
+1. `pcccGiamSat.js` + `routes/pccc.js` (/alert): `ThoiGianPhatHien: new Date()` (cùng máy với SQL Server ⇒ cùng giờ), không dùng Date của mssql.
+   Một chỗ sửa chữa cả Telegram, Zalo, Web Push, popup (popup dùng `fmtDateTime(new Date(iso))` ⇒ về giờ máy).
+2. `kiemVaiGiamSat.js`: `batDau: new Date()`. `module.kiemvai.js`: `gioNgan` gặp chuỗi ISO có `Z` thì đổi về giờ máy, chuỗi SQL CONVERT thì cắt như cũ.
+3. Bộ kiểm: `kiem_pccc` mục 16 (hai file không còn `ins.ThoiGianPhatHien`, `dauThoiGian` chạy thật ra "09:37:45 24/12/2026"); `kiem_kiem_vai` mục 8b
+   (`gioNgan` chạy thật: ISO Z ⇒ giờ máy, chuỗi SQL ⇒ cắt). 20 bộ kiểm 0 lỗi. `?v=11.51` cho module.kiemvai.js.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (tự restart) → 📨 Gửi thử ở Kênh báo hoặc đợi cảnh báo kế: giờ trên Telegram = giờ máy.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Cảnh báo cháy lúc 09:37 | Telegram/Zalo "Lúc: 09:37:xx 24/12/2026"; popup cùng giờ; ảnh cùng giờ |
+| 2 | Kiểm vải, bắt đầu phiên lúc 09:40 | "bắt đầu 12-24 09:40:xx"; lỗi đầu tiên "≈ 0,x m" (không âm) |
+
+**Bài học (ghi bộ nhớ)**: Date đọc từ cột DATETIME2 qua mssql **không được đưa vào chữ** (caption, log, tính hiệu thời gian); hoặc `CONVERT` ngay
+trong SQL, hoặc dùng `new Date()` của Node khi SQL vừa ghi `SYSDATETIME()`.

@@ -345,6 +345,18 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 16. v11.51 — gio canh bao: Telegram bao 16:37 khi camera 09:37 (mssql doc DATETIME2 nhu UTC, lech +7h) ===');
+kiem(/ThoiGianPhatHien: new Date\(\) \}/.test(sGs) && !/ThoiGianPhatHien: ins\.ThoiGianPhatHien/.test(sGs), 'pcccGiamSat: gio canh bao = new Date() cua Node, KHONG lay Date tu mssql');
+kiem(/ThoiGianPhatHien: new Date\(\) \}/.test(sRoute) && !/ThoiGianPhatHien: ins\.ThoiGianPhatHien/.test(sRoute), 'routes/pccc /alert: nhu tren');
+kiem(/const dt = d instanceof Date \? d : new Date\(d \|\| Date\.now\(\)\);/.test(sTB) && /dt\.getHours\(\)/.test(sTB), 'dauThoiGian in GIO MAY (getHours) — dung voi Date local');
+try {
+  const mTB = sTB.match(/function dauThoiGian\(d\) \{[\s\S]*?\n\}/);
+  const vm = require('vm'); const ctx = {}; vm.createContext(ctx);
+  vm.runInContext(mTB[0] + '\nthis.dauThoiGian = dauThoiGian;', ctx);
+  const d = new Date(2026, 11, 24, 9, 37, 45);
+  kiem(ctx.dauThoiGian(d) === '09:37:45 24/12/2026', 'dauThoiGian(new Date 09:37:45 24/12/2026) = "09:37:45 24/12/2026"');
+} catch (e) { NO('chay that dauThoiGian: ' + e.message); }
+
 console.log('\n=== 15. v11.47 — .bat tu don danh sach sau khi chep sach + luoi an toan kiem_danh_sach_chep.js ===');
 const sBatGoc = doc('../COPY_LEN_MAY_CHU.bat');
 const sKds = doc('utils/kiem_danh_sach_chep.js');

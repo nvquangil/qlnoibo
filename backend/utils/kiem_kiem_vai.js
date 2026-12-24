@@ -164,8 +164,21 @@ kiem(/id="chAiBat"/.test(sFe) && /id="chAiCheDo"/.test(sFe) && /id="chOnnx"/.tes
 kiem(/key: 'kiemvai', label: '🔍 Kiểm vải'/.test(sKV) && /window\.ModuleKiemVai\.render\(container, user, activeTab\)/.test(sKV) && /Chưa copy frontend\\\\js\\\\module\.kiemvai\.js/.test(sKV), 'module.khovai: tab Kiem vai uy quyen sang ModuleKiemVai, thieu file thi bao');
 const vI = (sIndex.match(/module\.kiemvai\.js\?v=([\d.]+)/) || [])[1], vM = (sM.match(/module\.kiemvai\.js\?v=([\d.]+)/) || [])[1];
 const vKI = (sIndex.match(/module\.khovai\.js\?v=([\d.]+)/) || [])[1], vKM = (sM.match(/module\.khovai\.js\?v=([\d.]+)/) || [])[1];
-kiem(vI && vI === vM && vKI === vKM && vKI === vI, 'index.html + m.html: module.kiemvai.js va module.khovai.js cung ?v= (' + vI + ')');
+// v11.51: kiemvai.js doi rieng (11.51) con khovai.js giu 11.48 => chi doi hoi MOI FILE giong nhau o hai trang, khong doi hoi hai file bang nhau
+kiem(vI && vI === vM && vKI && vKI === vKM, 'index.html + m.html: module.kiemvai.js cung ?v= hai trang (' + vI + '), module.khovai.js cung ?v= hai trang (' + vKI + ')');
 kiem(sIndex.indexOf('module.kiemvai.js') < sIndex.indexOf('/js/app.js') && sM.indexOf('module.kiemvai.js') < sM.indexOf('/js/app.js'), 'the script dung TRUOC app.js o ca hai trang');
+
+console.log('\n=== 8b. v11.51 — gio: batDau/luc la Date cua Node; man hinh doi ISO Z ve gio may ===');
+kiem(/batDau: new Date\(\), soKhung: 0/.test(sGS) && !/batDau: ins\.BatDau/.test(sGS), 'giamSat: batDau = new Date() (khong lay Date cua mssql — lech +7h, viTriMet am)');
+try {
+  const mG = sFe.match(/const gioNgan = \(s\) => \{[\s\S]*?\n  \};/);
+  const vm = require('vm'); const ctx = {}; vm.createContext(ctx);
+  vm.runInContext(mG[0] + '\nthis.gioNgan = gioNgan;', ctx);
+  const d = new Date(2026, 11, 24, 9, 37, 45);
+  kiem(ctx.gioNgan(d.toISOString()) === '12-24 09:37:45', 'gioNgan(ISO Z) => gio may: ' + ctx.gioNgan(d.toISOString()));
+  kiem(ctx.gioNgan('2026-12-24 09:10:00') === '12-24 09:10:00' && ctx.gioNgan('2026-12-24T09:10:00') === '12-24 09:10:00', 'gioNgan(chuoi SQL CONVERT 120 / ISO khong Z) => cat nhu cu');
+  kiem(ctx.gioNgan('') === '' && ctx.gioNgan(null) === '', 'gioNgan rong/null => rong');
+} catch (e) { NO('chay that gioNgan: ' + e.message); }
 
 console.log('\n=== 9. Deploy: .bat, .gitignore, kiem_cot_migration ===');
 for (const f of ['backend\\routes\\kiemvai.js', 'backend\\utils\\kiemVaiCauHinh.js', 'backend\\utils\\kiemVaiPhanTich.js', 'backend\\utils\\kiemVai.worker.js', 'backend\\utils\\kiemVaiGiamSat.js',
