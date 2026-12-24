@@ -329,6 +329,11 @@ function poolGia(traVe, ghiCau) {
     const nghi = cacCauSql(bo(src))
       /* Chi soi cau ĐỌC. INSERT/UPDATE/DELETE vao bang So do la dung — do la cho KHAI ma rap. */
       .filter(q => !/^\s*(INSERT|UPDATE|DELETE)\b/i.test(q.trim()))
+      /* v10.92: LỐI THOÁT TƯỜNG MINH `CO_Y_1_NGUON` — chỉ dùng cho câu CỐ Ý đọc một nguồn vì mục
+         đích ĐỐI CHIẾU (màn "mã rập cũ còn sót ở Ghi tiến độ" so bảng Sơ đồ với bảng Tiến độ; gộp
+         hai nguồn ở đó là tự so chính nó với chính nó). Đánh dấu ngay TRONG câu SQL nên người đọc
+         thấy liền; phải viết lý do kèm theo, đừng dán nhãn cho qua phép kiểm. */
+      .filter(q => !/CO_Y_1_NGUON/.test(q))
       .filter(q => /MaRap/.test(q) && /DonHangChiTietSoDo/.test(q) && !/TienDoSanXuat/.test(q));
     kiem(nghi.length === 0, `${ten}: khong con cau SQL ma rap chi doc bang So do`,
       nghi.map(x => x.replace(/\s+/g, ' ').slice(0, 110)).join(' | '));
@@ -339,6 +344,42 @@ function poolGia(traVe, ghiCau) {
   [['routes/tailieukythuat.js', sRoute], ['routes/bangke.js', sBangKe], ['routes/qlsx.js', sQlsx]].forEach(([ten, src]) => {
     kiem(/require\(['"]\.\.\/utils\/maRapCuaDon['"]\)/.test(src), `${ten}: dung util ma rap dung chung`);
   });
+
+  /* ============================================================================================
+     3b. 🔴 v10.92 — HAI DIEM MU CUA MUC 3 (ra soat 15/12/2026).
+
+     Muc 3 chi soi CAU SQL va chi bat khi cau do CHUA CHU "MaRap". Co hai cach lot qua:
+
+       (a) `SELECT * FROM DonHangChiTietSoDo` — khong co chu "MaRap" nao trong cau SQL, nhung
+           recordset tra ve VAN co cot MaRap. Day la `getSoDoList()` o routes/qlsx.js.
+       (b) Ma rap duoc GOP BANG JAVASCRIPT tu danh sach so do:
+             const MaRap = [...new Set(soDoList.map(s => s.MaRap).filter(Boolean))].join(', ');
+           Khong mot ky tu SQL nao dinh dang nay, nen regex quet SQL khong the thay.
+
+     Hau qua that: 5 ban in (In lenh SX, Bao cao don hang, Chi dinh vai SX x2, dau phieu So cat)
+     chi doc DonHangChiTietSoDo — ma rap khai luc Ghi tien do KHONG bao gio hien tren do. Dung
+     cai loi v6.06/v7.67 da vap hai lan, ma muc 3 van bao "OK" suot.
+
+     => Kiem THEO IDIOM JAVASCRIPT, khong theo SQL. Tru utils/maRapCuaDon.js (chinh no gop 2 nguon)
+        va cac file kiem_*.js (du lieu gia).
+     ============================================================================================ */
+  console.log('\n=== 3b. Khong con cho gop ma rap bang JavaScript tu danh sach so do ===');
+  const IDIOM_JS = /\.map\(\s*(\w+)\s*=>\s*\1\.MaRap\b/g;
+  [['routes/qlsx.js', sQlsx], ['routes/tailieukythuat.js', sRoute], ['routes/bangke.js', sBangKe]].forEach(([ten, src]) => {
+    const sach = bo(src);
+    const cho = [];
+    sach.split('\n').forEach((dong, i) => {
+      IDIOM_JS.lastIndex = 0;
+      if (IDIOM_JS.test(dong)) cho.push(`dong ~${i + 1}: ${dong.trim().slice(0, 90)}`);
+    });
+    kiem(cho.length === 0,
+      `${ten}: khong gop ma rap bang JS tu danh sach so do (phai goi maRapCuaDon)`,
+      cho.join(' | '));
+  });
+  /* CO Y KHONG kiem rieng `SELECT * FROM DonHangChiTietSoDo` (getSoDoList): cau do khong sai TU NO —
+     cong doan Cat van can ca danh sach so do. Sai la o NOI DUNG ket qua do de GOP ma rap, ma idiom
+     JS o tren da bat het roi. Them mot phep kiem nua chi de no do vinh vien (liet ke cot thay cho
+     `*` khong sua duoc gi that) = dung cai bay "bo kiem luon do thi khong ai doc nua" (CLAUDE.md §2). */
 
   /* ============================================================================================
      4. Moi route GET tra `order` phai tra kem `anhMacDinh`.
@@ -356,8 +397,20 @@ function poolGia(traVe, ghiCau) {
   kiem(/async function orderChoBanIn\(pool, maDH\)/.test(sRoute),
     'co ham dung chung orderChoBanIn() de moi route lay dau phieu mot loi');
   /* v10.44/v10.44b: câu này thêm cột (TenSanPhamTem, TenHoaDonSP, CoTenHoaDonSP) và xuống dòng — đừng ghim
-     NGUYÊN chuỗi (bài học "ghim ?v= / số cột = đỏ oan"); chỉ cần: cùng một câu SELECT đó CÓ AnhSanPham. */
-  kiem(/SELECT DonHangID, MaDH, MaSanPham, TenSanPham,[\s\S]{0,300}\bAnhSanPham\b[\s\S]{0,300}FROM DonHangSanXuat/.test(sRoute),
+     NGUYÊN chuỗi (bài học "ghim ?v= / số cột = đỏ oan"); chỉ cần: cùng một câu SELECT đó CÓ AnhSanPham.
+
+     🔴 v10.92: bản cũ dùng `[\s\S]{0,300}` giữa AnhSanPham và FROM — v10.44b/v10.47 thêm hai dòng
+     ternary dài (TenHoaDonSP, ThanhPhanVai) làm khoảng cách vượt 300 ký tự ⇒ ĐỎ OAN, trong khi mã
+     vẫn lấy đúng AnhSanPham. Đây chính là bẫy "ghim số ký tự = đỏ oan" mà ghi chú ngay trên đã cảnh
+     báo, chỉ là ghim ở chỗ khác. Nay CẮT RA thân hàm getOrderBasic rồi soi trong đó, không đếm ký tự. */
+  const thanGetOrderBasic = (() => {
+    const s = bo(sRoute);
+    const i = s.indexOf('async function getOrderBasic');
+    if (i === -1) return '';
+    const j = s.indexOf('\nasync function', i + 10);
+    return s.slice(i, j === -1 ? i + 4000 : j);
+  })();
+  kiem(/\bAnhSanPham\b/.test(thanGetOrderBasic) && /FROM DonHangSanXuat/.test(thanGetOrderBasic),
     'getOrderBasic lay LUON AnhSanPham cua lenh SX');
   kiem(/SELECT d\.DonHangID, d\.MaDH, d\.MaSanPham, d\.TenSanPham, d\.AnhSanPham,/.test(sRoute),
     'danh sach don (/orders) cung lay AnhSanPham — de ban in Chi dinh NPL co anh');

@@ -818,12 +818,20 @@ function tenNguoiHienThi(uid, zuid, tenGoc) {
    Nguyen 28/11: *"Ảnh khách gửi cũng lưu server, tôi tự dọn dẹp."* Trước đó chỉ giữ link CDN của Zalo
    (hết hạn là mất). Nay tin ĐẾN có đính kèm → xếp hàng tải về `backend\zalo_files\<userId>\nhan_<ID>.<đuôi>`
    (+ `_t` cho ảnh nhỏ), xong thì đổi DinhKemUrl sang đường nội bộ và báo màn hình. Tuần tự, một tiến
-   trình, lỗi thì GIỮ link CDN — không bao giờ làm mất tin. Trần 25 MB/tệp. Tắt bằng ZALO_LUU_DINH_KEM=0.
+   trình, lỗi thì GIỮ link CDN — không bao giờ làm mất tin. Trần 25 MB/tệp. Tắt bằng ZALO_LUU_DINH_KEM (v10.96: MẶC ĐỊNH nay là TẮT, xem ngay dưới).
    Dọn: xoá file trong thư mục đó; tin tương ứng sẽ hiện "không còn tệp này trên máy chủ". */
 const TRAN_TEP_TAI = 25 * 1024 * 1024;
 const hangDoiTai = [];
 let dangChayHangDoi = false;
-function batLuuDinhKem() { return String(process.env.ZALO_LUU_DINH_KEM || '1') !== '0'; }
+/* 🔴 v10.96 — MẶC ĐỊNH ĐỔI THÀNH KHÔNG TẢI (Nguyen 21/12/2026 đổi lại quyết định
+   của v10.39: *"ảnh khách gửi cũng lưu server, tôi tự dọn dẹp"*). Ổ đĩa máy chủ đầy thì MỌI chức
+   năng tải ảnh chết cùng lúc, không riêng Zalo.
+
+   ĐÁNH ĐỔI PHẢI BIẾT: không tải thì tin chỉ giữ LINK CDN của Zalo — link đó HẾT HẠN,
+   nên ảnh khách gửi sẽ MẤT sau một thời gian. Đó chính là lý do v10.39 bật nó lên.
+   Ảnh ĐÃ tải về trước đây VẪN CÒN NGUYÊN trong backend\zalo_files\ — bản này KHÔNG xoá gì.
+   BẬT LẠI không cần sửa mã: ZALO_LUU_DINH_KEM=1 trong backend\.env */
+function batLuuDinhKem() { return String(process.env.ZALO_LUU_DINH_KEM || '0') !== '0'; }
 function hostZalo(u) {
   try { const h = new URL(u).hostname.toLowerCase(); return h.endsWith('.zdn.vn') || h.endsWith('.zadn.vn') || h === 'zalo.me' || h.endsWith('.zalo.me') || h.endsWith('.zaloapp.com'); }
   catch (e) { return false; }

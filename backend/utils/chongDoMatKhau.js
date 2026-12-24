@@ -13,14 +13,25 @@
    phòng thủ cho kẻ tấn công tự động, KHÔNG thay thế được HTTPS + mật khẩu mạnh + hạn chế IP.
    ================================================================================================ */
 
-const SO_LAN_TOI_DA = 8;                 // sai liên tiếp bao nhiêu lần thì khoá
-const THOI_GIAN_KHOA_MS = 15 * 60 * 1000; // khoá 15 phút
+/* v11.40 (bỏ OTP Cloudflare Access, trang đăng nhập nhìn thẳng ra internet): ngưỡng đọc từ .env, mặc định
+   10 lần / 15 phút / IP (CHONG_DO_SO_LAN, CHONG_DO_PHUT). Lớp theo TÀI KHOẢN trong CSDL xem utils/khoaTaiKhoan.js. */
+const SO_LAN_TOI_DA = Math.max(3, parseInt(process.env.CHONG_DO_SO_LAN, 10) || 10);          // sai liên tiếp bao nhiêu lần thì khoá
+const THOI_GIAN_KHOA_MS = Math.max(1, parseInt(process.env.CHONG_DO_PHUT, 10) || 15) * 60 * 1000;   // khoá bao nhiêu phút
 const TOI_DA_BAN_GHI = 5000;              // dọn bớt để không phình bộ nhớ khi bị quét ồ ạt
 
 const bangDem = new Map();   // key -> { dem, denKhi }
 
 function layIP(req) {
-  // req.ip đã tính sẵn theo cấu hình 'trust proxy' của Express (xem TRUST_PROXY trong .env).
+  /* v11.40: sau Cloudflare Tunnel, IP thật của người dùng nằm ở header cf-connecting-ip. CHỈ tin header này khi
+     hop gửi đến là proxy đáng tin theo TRUST_PROXY (loopback = cloudflared cùng máy) — Express đã dựng sẵn hàm
+     'trust proxy fn' từ cấu hình đó. Request đến thẳng từ LAN mà tự gắn cf-connecting-ip giả thì bị bỏ qua,
+     không đổi được IP để né bộ đếm. Không có header (LAN) ⇒ req.ip như cũ. */
+  const cf = String((req && req.headers && req.headers['cf-connecting-ip']) || '').trim();
+  if (cf && req.app && typeof req.app.get === 'function') {
+    const tin = req.app.get('trust proxy fn');
+    const hop = req.socket && req.socket.remoteAddress;
+    if (typeof tin === 'function' && hop && tin(hop, 0)) return cf;
+  }
   return String((req && (req.ip || (req.socket && req.socket.remoteAddress))) || '?');
 }
 

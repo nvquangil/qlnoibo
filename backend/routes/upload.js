@@ -2,8 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const sharp = require('sharp');   // v6.07 — đã có sẵn từ v5.18 (xuất Excel ảnh), không phải cài mới
-sharp.cache(false);   // v6.07.1: không cho libvips giữ file ảnh đang mở (trên Windows sẽ chặn ghi/xóa file đó)
+const { nenAnh } = require('../utils/nenAnh');   // v11.32: phép nén tách ra utils/nenAnh.js (ảnh mã rập dùng CÙNG phép) — sharp + cache(false) nằm trong đó
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -23,8 +22,7 @@ if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
    thông báo lỗi khó hiểu. Nay nhận rồi nén xuống còn vài trăm KB.
    Ảnh CŨ (đã nằm trên ổ đĩa) không bị ảnh hưởng — dùng `node utils/nen_anh_uploads.js` để nén hàng loạt.
    ================================================================================================== */
-const CANH_TOI_DA = 1600;          // cạnh dài tối đa sau khi thu nhỏ
-const CHAT_LUONG_JPEG = 82;        // đủ đẹp cho ảnh sản phẩm, dung lượng nhỏ
+// v11.32: CANH_TOI_DA (1600) và CHAT_LUONG_JPEG (82) nay là hằng của utils/nenAnh.js — sửa ở đó, một chỗ.
 const GIOI_HAN_TAI_LEN = 30 * 1024 * 1024;
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: GIOI_HAN_TAI_LEN } });
@@ -48,6 +46,20 @@ function tenFileAnToan(prefix, ext) {
   return `${safeBase}_${Date.now()}${ext}`;
 }
 
+/* ==================================================================================================
+   v10.58 — DỊCH LỖI GHI ĐĨA SANG TIẾNG VIỆT
+
+   Nguyen 5/12 gặp thật khi dán ảnh:
+       "Không lưu được ảnh: ENOSPC: no space left on device, write"
+   Người dùng cuối đọc câu đó không biết phải làm gì, mà việc phải làm lại không nằm trong phần mềm
+   (dọn ổ đĩa máy chủ). Lỗi hạ tầng thì phải nói rõ là hạ tầng, và nói rõ dọn ở đâu.
+
+   🔴 Lỗi này KHÔNG chỉ xảy ra ở đây: Zalo tải ảnh khách về, sao lưu CSDL, xuất Excel… đều ghi đĩa.
+   Để hàm dịch ở `utils/loiGhiDia.js` dùng chung, KHÔNG chép câu chữ sang từng file (luật dự án:
+   cái nào có rồi thì dùng chung).
+   ================================================================================================== */
+const { dichLoiGhiDia, laHetCho } = require('../utils/loiGhiDia');
+
 // POST /api/upload  (multipart/form-data, field name = "file", optional field "prefix")
 router.post('/', requireAuth, nhanFile, async (req, res) => {
   if (!req.file || !req.file.buffer) return res.status(400).json({ success: false, message: 'Không nhận được file.' });
@@ -60,14 +72,8 @@ router.post('/', requireAuth, nhanFile, async (req, res) => {
       fs.writeFileSync(path.join(uploadDir, ten), goc);
       return res.json({ success: true, url: `/uploads/${ten}` });
     }
-    const anh = sharp(goc, { failOn: 'none' });
-    const meta = await anh.metadata();
-    const giuPng = !!meta.hasAlpha;   // ảnh có nền trong suốt: đổi sang JPEG sẽ thành nền đen -> giữ PNG
-    let xuLy = anh.rotate().resize({
-      width: CANH_TOI_DA, height: CANH_TOI_DA, fit: 'inside', withoutEnlargement: true
-    });
-    xuLy = giuPng ? xuLy.png({ compressionLevel: 9 }) : xuLy.jpeg({ quality: CHAT_LUONG_JPEG, mozjpeg: true });
-    const buf = await xuLy.toBuffer();
+    /* v11.32: phép nén tách ra utils/nenAnh.js — ảnh mã rập (routes/marap.js) dùng CÙNG một phép, không chép. */
+    const { buf, giuPng } = await nenAnh(goc);
     const ten = tenFileAnToan(req.body.prefix, giuPng ? '.png' : '.jpg');
     fs.writeFileSync(path.join(uploadDir, ten), buf);
     return res.json({
@@ -77,13 +83,23 @@ router.post('/', requireAuth, nhanFile, async (req, res) => {
     });
   } catch (err) {
     console.error('Lỗi nén ảnh khi tải lên, ghi nguyên bản:', err.message);
+    /* 🔴 v10.58 — Ổ ĐĨA ĐẦY thì ĐỪNG THỬ GHI LẠI. Nhánh dự phòng bên dưới sinh ra cho trường hợp
+       "sharp không đọc được ảnh"; ghi nguyên bản khi ổ đã đầy chỉ chắc chắn hỏng lần hai, mà ảnh
+       nguyên bản còn TO HƠN ảnh đã nén — làm ổ đầy thêm. Báo ngay. */
+    if (laHetCho(err)) {
+      return res.status(507).json({ success: false, message: dichLoiGhiDia(err, 'Không lưu được ảnh') });
+    }
     // sharp không đọc được (định dạng lạ, ảnh hỏng) -> KHÔNG làm người dùng mất ảnh: ghi nguyên bản.
     try {
       const ten = tenFileAnToan(req.body.prefix, path.extname(req.file.originalname) || '.jpg');
       fs.writeFileSync(path.join(uploadDir, ten), goc);
       return res.json({ success: true, url: `/uploads/${ten}`, canhBao: 'Không nén được ảnh, đã lưu nguyên bản.' });
     } catch (e2) {
-      return res.status(500).json({ success: false, message: 'Không lưu được ảnh: ' + e2.message });
+      /* 507 Insufficient Storage khi hết chỗ — mã trạng thái nói đúng bản chất, log và giám sát
+         sau này phân biệt được "máy chủ hết đĩa" với "lỗi lung tung" (500). */
+      const hetCho = laHetCho(e2);
+      if (hetCho) console.error('[upload] 🔴 O DIA MAY CHU DA DAY — moi chuc nang tai anh dang chet.');
+      return res.status(hetCho ? 507 : 500).json({ success: false, message: dichLoiGhiDia(e2, 'Không lưu được ảnh') });
     }
   }
 });

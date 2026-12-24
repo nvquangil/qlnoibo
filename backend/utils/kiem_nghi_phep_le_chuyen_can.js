@@ -283,6 +283,21 @@ const merges = () => nhatKy.filter(x => /MERGE ChamCongNgay AS t/.test(x.q));
         kiem('v9.74 van phong: le roi vao CN (8/11) KHONG tru hai lan; le thu Ba (10/11) tru => nghi 0', le.soNgayLeThang === 1 && le.soNgayThang - le.soNgayLeThang - le.soNgayCoMat === 0, JSON.stringify(le));
         const leSX = N(2026, 11, new Set(['2026-11-08', '2026-11-10']), cc.filter(r => r.ngay !== '2026-11-10'), true);
         kiem('v9.74 san xuat: ca 2 le deu tru (giu luat v9.72) => 30 - 2 - 24 = 4', leSX.soNgayLeThang === 2 && leSX.soNgayCoMat === 24 && leSX.soNgayThang - leSX.soNgayLeThang - leSX.soNgayCoMat === 4, JSON.stringify(leSX));
+        /* 🔴 v10.73 (Nguyen 7/12/2026: "Thuong chuyen can dua theo SO CONG... co the ban dang lay SO
+           NGAY CHAM") — dung. `soNgayCoMat` DEM DONG nen nua buoi van thanh 1 ngay co mat.
+           Nay co them `soCongCoMat` = TONG SoCong; bang luong dung so nay de tinh tien. */
+        const nua = N(2026, 11, new Set(), [
+          { ngay: '2026-11-02', soCong: 1 }, { ngay: '2026-11-03', soCong: 0.5 }, { ngay: '2026-11-04', soCong: 0.5 }
+        ], true);
+        kiem('🔴 v10.73 soCongCoMat = TONG SoCong (1 + 0,5 + 0,5 = 2), KHONG phai dem 3 dong',
+          Math.abs(nua.soCongCoMat - 2) < 1e-9, JSON.stringify(nua));
+        kiem('v10.73 soNgayCoMat GIU NGUYEN nghia dem dong (3) — man hinh va bo kiem cu khong vo',
+          nua.soNgayCoMat === 3, JSON.stringify(nua));
+        kiem('v10.73 van phong (bo CN): ngay nua buoi roi vao CN thi khong vao ca hai so',
+          (() => {
+            const r = N(2026, 11, new Set(), [{ ngay: '2026-11-08', soCong: 0.5 }, { ngay: '2026-11-09', soCong: 0.5 }], false);
+            return r.soNgayCoMat === 1 && Math.abs(r.soCongCoMat - 0.5) < 1e-9;
+          })());
       }
     }
     const viTri = (p) => (payroll.stack || []).findIndex(x => x.route && x.route.path === p);

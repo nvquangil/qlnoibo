@@ -23,6 +23,7 @@ const hoaDonRoutes = require('./routes/hoadon');     // v8.36: hóa đơn điệ
 const baoCaoRoutes = require('./routes/baocao');     // v6.26: báo cáo tồn kho / tài chính / kết quả kinh doanh
 const dmsRoutes = require('./routes/dms');            // v7.23: đi tuyến thị trường (shop bán lẻ, ghé thăm GPS, doanh số NVKD)
 const taiLieuKyThuatRoutes = require('./routes/tailieukythuat');
+const temNhanRoutes = require('./routes/temnhan');    // v10.47: thiết kế & in tem nhãn (kiểu BarTender)
 const bangKeRoutes = require('./routes/bangke');
 const hrmRoutes = require('./routes/hrm');
 const payrollRoutes = require('./routes/payroll');
@@ -94,15 +95,23 @@ app.use((req, res, next) => {
   return res.redirect(302, 'https://' + dich + req.originalUrl);
 });
 
+/* v11.40 (bỏ OTP 30 ngày của Cloudflare Access): phiên đăng nhập DÀI (SESSION_MAX_AGE_DAYS, mặc định 365 ngày) và
+   `rolling` — mỗi request gia hạn lại, người đang dùng không bao giờ bị văng. An toàn vì v11.31 đã nạp lại quyền /
+   đá phiên ngay khi quản trị đổi quyền hoặc khoá tài khoản, và v11.40 khoá tài khoản khi dò mật khẩu.
+   `secure: 'auto'` GIỮ NGUYÊN: qua Cloudflare (HTTPS, TRUST_PROXY=loopback) cookie tự có cờ Secure; trong LAN
+   http://server:3000 vẫn đăng nhập được — đặt secure:true cứng là LAN không đăng nhập nổi.
+   Phiên nằm trong RAM (MemoryStore): pm2 restart ⇒ đăng nhập lại một lần — chuyện cũ, không đổi ở bản này. */
+const SESSION_NGAY = Math.max(1, parseInt(process.env.SESSION_MAX_AGE_DAYS, 10) || 365);
 app.use(session({
   secret: process.env.SESSION_SECRET || 'change-me',
   resave: false,
   saveUninitialized: false,
+  rolling: true,       // v11.40: gia hạn cookie mỗi request
   cookie: {
     httpOnly: true,
     sameSite: 'lax',     // v5.66.1: không gửi cookie phiên khi bị trang khác nhúng/POST sang (chống CSRF cơ bản)
     secure: 'auto',      // tự bật cờ Secure khi truy cập qua HTTPS; qua HTTP thì như cũ
-    maxAge: 8 * 60 * 60 * 1000 // 8 gio
+    maxAge: SESSION_NGAY * 24 * 60 * 60 * 1000   // v11.40: 8 giờ → SESSION_MAX_AGE_DAYS ngày (mặc định 365)
   }
 }));
 
@@ -195,6 +204,7 @@ app.use('/api/congno', congNoRoutes);     // v6.23
 app.use('/api/baocao', baoCaoRoutes);     // v6.26
 app.use('/api/dms', dmsRoutes);           // v7.23
 app.use('/api/tailieukythuat', taiLieuKyThuatRoutes);
+app.use('/api/temnhan', temNhanRoutes);   // v10.47
 app.use('/api/bangke', bangKeRoutes);
 app.use('/api/hoadon', hoaDonRoutes);     // v8.36
 app.use('/api/hrm', hrmRoutes);
@@ -208,6 +218,32 @@ app.use('/api/public', publicRoutes);   // khong qua requireAuth - dung cho cata
    XAC THUC CHU KY cua Zalo (routes/zalo.js). Chi /api/zalo/webhook duoc mo o cong cong khai. */
 app.use('/api/zalo', zaloRoutes);
 app.use('/api/saoluu', saoLuuRoutes);   // v9.37: sao lưu CSDL tự động + nút "Sao lưu ngay" (chỉ Admin)
+/* v11.19: khoản vay ngân hàng — lịch trả lãi/gốc, giải ngân thẳng NCC (cặp thu–chi), trả nợ (phiếu chi).
+   Quyền dùng LẠI module CONGNO (nơi phiếu thu/chi + sổ quỹ đang sống). Nạp lười + bọc try để thiếu
+   file trên máy chủ chưa copy đủ thì chỉ mất một nhóm route, không sập cả tiến trình (§0.1-4). */
+try {
+  app.use('/api/khoanvay', require('./routes/khoanvay'));
+} catch (e) {
+  console.warn('Không nạp được routes/khoanvay.js:', e.message);
+  app.use('/api/khoanvay', (req, res) => res.status(503).json({
+    success: false, message: 'Máy chủ chưa có routes/khoanvay.js — copy lại bộ file v11.19 rồi pm2 restart all.' }));
+}
+/* v11.32: Danh mục mã rập (tab trong QLSX). Cùng khuôn: nạp lười + bọc try (§0.1-4). */
+try {
+  app.use('/api/marap', require('./routes/marap'));
+} catch (e) {
+  console.warn('Không nạp được routes/marap.js:', e.message);
+  app.use('/api/marap', (req, res) => res.status(503).json({
+    success: false, message: 'Máy chủ chưa có routes/marap.js — copy lại bộ file v11.32 rồi pm2 restart all.' }));
+}
+/* v11.34: Phân bổ khách VIP / thân thiết (tab trong Thẻ kho hàng hoá). Cùng khuôn: nạp lười + bọc try. */
+try {
+  app.use('/api/phanbovip', require('./routes/phanbovip'));
+} catch (e) {
+  console.warn('Không nạp được routes/phanbovip.js:', e.message);
+  app.use('/api/phanbovip', (req, res) => res.status(503).json({
+    success: false, message: 'Máy chủ chưa có routes/phanbovip.js — copy lại bộ file v11.34 rồi pm2 restart all.' }));
+}
 /* v10.25: chat nội bộ thời gian thực (SSE, không cần thư viện ngoài). Tắt bằng CHAT_BAT=0 trong .env.
    `require` đặt NGAY ĐÂY chứ không gom lên đầu file: nếu file chat lỗi thì chỉ chat chết, phần mềm
    vẫn chạy — chat là tiện ích, không được phép kéo theo cả hệ thống. */
@@ -226,6 +262,20 @@ try {
       + ' — kiểm tra đã copy ĐỦ backend\\routes\\chat.js VÀ backend\\utils\\chatBus.js chưa, rồi pm2 restart.'
   }));
 }
+/* v10.61: TRỢ LÝ AI RÀ SOÁT (Gemini + ChatGPT) — cùng khuôn với chat/zalocanhan: nạp tại chỗ, lỗi thì
+   chỉ tab Rà soát AI chết và nói rõ lý do, phần mềm vẫn chạy. SDK @google/genai / openai được nạp
+   LƯỜI bên trong utils/aiAudit/nhaCungCap.js nên chưa npm install cũng không làm hỏng dòng này. */
+try {
+  app.use('/api/ai-audit', require('./routes/aiaudit'));
+} catch (e) {
+  const lyDo = (e && e.message) ? String(e.message) : 'không rõ';
+  console.error('[ai-audit] KHONG nap duoc routes/aiaudit.js -> tab Ra soat AI TAT, phan mem van chay:', lyDo);
+  app.use('/api/ai-audit', (req, res) => res.status(503).json({
+    success: false,
+    message: 'Trợ lý AI chưa nạp được trên máy chủ: ' + lyDo
+      + ' — kiểm tra đã copy ĐỦ backend\\routes\\aiaudit.js VÀ thư mục backend\\utils\\aiAudit\\ (5 file) chưa, rồi pm2 restart.'
+  }));
+}
 /* v10.36: Zalo CÁ NHÂN của nhân viên sale (zca-js) — cùng khuôn với chat: nạp tại chỗ, lỗi thì chỉ
    màn Zalo chết và nói rõ lý do, phần mềm vẫn chạy. /api/zalocanhan ≠ /api/zalo (OA webhook ở trên). */
 try {
@@ -237,6 +287,34 @@ try {
     success: false,
     message: 'Zalo bán hàng chưa nạp được trên máy chủ: ' + lyDo
       + ' — kiểm tra đã copy ĐỦ backend\\routes\\zalocanhan.js VÀ backend\\utils\\zaloCaNhan.js chưa, rồi pm2 restart.'
+  }));
+}
+
+/* v10.88: PCCC — giám sát cháy/khói qua camera (worker Python gọi webhook POST /api/pccc/alert bằng
+   x-internal-key). Cùng khuôn fail-soft: nạp hỏng thì chỉ màn PCCC báo lý do, phần mềm vẫn chạy.
+   ⚠️ Webhook đi qua cổng PORT (localhost). KHÔNG mở /api/pccc ra PUBLIC_PORT (danh sách cho phép ở
+   trên không có nó — giữ nguyên như vậy). */
+try {
+  app.use('/api/pccc', require('./routes/pccc'));
+} catch (e) {
+  const lyDo = (e && e.message) ? String(e.message) : 'không rõ';
+  console.error('[pccc] KHONG nap duoc routes/pccc.js -> man PCCC TAT, phan mem van chay:', lyDo);
+  app.use('/api/pccc', (req, res) => res.status(503).json({
+    success: false,
+    message: 'PCCC chưa nạp được trên máy chủ: ' + lyDo
+      + ' — kiểm tra đã copy ĐỦ backend\\routes\\pccc.js, backend\\utils\\pcccThongBao.js, backend\\utils\\pcccCauHinh.js chưa, rồi pm2 restart.'
+  }));
+}
+
+/* v11.48: Kiểm vải bằng camera (Kho vải › Kiểm vải) — cùng khuôn fail-soft: thiếu file thì chỉ màn Kiểm vải báo, ERP vẫn chạy. */
+try {
+  app.use('/api/kiemvai', require('./routes/kiemvai'));
+} catch (e) {
+  const lyDo = (e && e.message) ? String(e.message) : 'không rõ';
+  console.error('[kiemvai] KHONG nap duoc routes/kiemvai.js -> man Kiem vai TAT, phan mem van chay:', lyDo);
+  app.use('/api/kiemvai', (req, res) => res.status(503).json({
+    success: false,
+    message: 'Kiểm vải chưa nạp được trên máy chủ: ' + lyDo + ' — kiểm tra đã copy ĐỦ backend\\routes\\kiemvai.js và backend\\utils\\kiemVai*.js chưa, rồi pm2 restart.'
   }));
 }
 
@@ -344,6 +422,16 @@ if (httpsOptions) {
 try { require('./utils/checkOverdue').schedule(); } catch (e) { console.warn('Không bật được lịch cảnh báo:', e.message); }
 // v9.62: nhắc hạn ký hợp đồng + đánh dấu hết hạn (giờ chạy ở Hợp đồng mua bán → Cấu hình ký; lỗi chỉ ghi log).
 try { require('./utils/nhacHanKy').schedule(); } catch (e) { console.warn('Không bật được lịch nhắc hạn ký hợp đồng:', e.message); }
+/* v11.19: nhắc kỳ trả lãi / gốc khoản vay — cùng khuôn nhacHanKy (node-cron + bảng ThongBao). Thiếu file
+   hay thiếu bảng thì chỉ mất nhắc, không sập tiến trình. */
+try { require('./utils/nhacKhoanVay').schedule(); } catch (e) { console.warn('Không bật được lịch nhắc khoản vay:', e.message); }
+/* v11.24: đồng bộ trạng thái mọi khoản vay MỘT lượt sau khi CSDL lên — khoản đã trả hết từ trước bản này
+   tự sang "Đã tất toán", không bắt người dùng gỡ/ghi lại phiếu. Idempotent; lỗi chỉ ghi log. */
+setTimeout(async () => {
+  try { const kq = await require('./routes/khoanvay').dongBoTrangThaiTatCa(await require('./db').getPool());
+    if (kq.doi || kq.loi) console.log('[khoanvay] đồng bộ trạng thái:', JSON.stringify(kq)); }
+  catch (e) { console.warn('[khoanvay] đồng bộ trạng thái lỗi:', e.message); }
+}, 35 * 1000).unref();
 
 /* ================================================================================================
    v9.37 — LỊCH SAO LƯU CSDL.
@@ -365,3 +453,15 @@ try {
   const tZalo = setTimeout(() => { try { require('./utils/zaloCaNhan').khoiPhuc(); } catch (e) { console.error('[zalo-ca-nhan] khoiPhuc: ' + (e && e.message)); } }, 5000);
   if (tZalo.unref) tZalo.unref();
 } catch (e) { console.error('[zalo-ca-nhan] KHÔNG hẹn được khôi phục: ' + (e && e.message)); }
+
+/* 🔴 v10.90 — PCCC: vòng giám sát cháy chạy NGAY TRONG tiến trình này (luồng phụ worker_threads),
+   KHÔNG còn tiến trình Python riêng (Nguyen 13/12: *"không phải chạy thêm dịch vụ nữa"*).
+   Chờ 8 giây cho CSDL + Zalo ổn định rồi mới bật. Thiếu onnxruntime-node / thiếu model thì
+   `batDau()` KHÔNG ném lỗi — nó ghi lý do và tự thử lại mỗi 30 giây, màn PCCC hiện đúng dòng đó. */
+try {
+  const tPccc = setTimeout(() => {
+    try { require('./utils/pcccGiamSat').batDau(); }
+    catch (e) { console.error('[pccc] batDau: ' + (e && e.message)); }
+  }, 8000);
+  if (tPccc.unref) tPccc.unref();
+} catch (e) { console.error('[pccc] KHÔNG hẹn được khởi động giám sát: ' + (e && e.message)); }

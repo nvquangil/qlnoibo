@@ -49,8 +49,11 @@ kiem(!/loai: b\.loaiDoiTuong === 'Khac' \? 'Khac' : 'KhachHang'/.test(khoiCH),
   'DA BO dong whitelist nguoc (moi gia tri la -> KhachHang)');
 kiem(/LOAI_DOI_TUONG_THU\.includes\(b\.loaiDoiTuong\)/.test(khoiCH),
   'dung whitelist XUOI qua LOAI_DOI_TUONG_THU');
-kiem(/const LOAI_DOI_TUONG_THU = \['KhachHang', 'NhaCungCap', 'Khac'\]/.test(sCongNo),
-  'LOAI_DOI_TUONG_THU khai dung 3 gia tri');
+/* v11.19: them gia tri thu 4 'VayNganHang' (thu tu vay — Nguyen 22/12/2026). Doi hanh vi thi sua luon
+   phep kiem cua ban truoc va doi thanh phep kiem NGUOC (bai hoc v10.74→v10.75, CLAUDE.md §5): khong
+   duoc quay ve 3 gia tri, va 'VayNganHang' phai dung CUOI de khong doi thu tu ba gia tri cu. */
+kiem(/const LOAI_DOI_TUONG_THU = \['KhachHang', 'NhaCungCap', 'Khac', 'VayNganHang'\]/.test(sCongNo),
+  'LOAI_DOI_TUONG_THU khai dung 4 gia tri, VayNganHang dung cuoi (v11.19)');
 kiem(/if \(out\.loai !== 'KhachHang'\) out\.khachHangId = null;/.test(khoiCH),
   'NULL hoa KhachHangID khi loai khac KhachHang');
 kiem(/if \(out\.loai !== 'NhaCungCap'\) out\.nccId = null;/.test(khoiCH),

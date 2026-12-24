@@ -45,8 +45,12 @@ window.ModuleMyPay = (function () {
     const years = []; for (let y = now.getFullYear() - 2; y <= now.getFullYear() + 1; y++) years.push(y);
     return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
       <label style="font-weight:600;">Kỳ lương:</label>
-      <select id="myNam">${years.map(y => `<option value="${y}" ${y === selNam ? 'selected' : ''}>Năm ${y}</option>`).join('')}</select>
-      <select id="myThang">${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${m === selThang ? 'selected' : ''}>Tháng ${m}</option>`).join('')}</select>
+      ${/* 🔴 v11.11 — Day la BAN CHEP THU HAI cua thanh chon ky (ban kia o module.payroll.js).
+           Ban kia duoc va rong o v8.03; ban nay KHONG, nen suot tu do hai o van gian het chieu ngang,
+           moi o mot dong, tren man hep hon 900px. Khong ai thay vi it nguoi mo "Luong cua toi".
+           Nay ca hai cung dung lop .o-ky o style.css — sua mot cho, hai man cung dung. */''}
+      <select id="myNam" class="o-ky" style="width:auto;flex:0 0 auto;min-width:0;">${years.map(y => `<option value="${y}" ${y === selNam ? 'selected' : ''}>Năm ${y}</option>`).join('')}</select>
+      <select id="myThang" class="o-ky" style="width:auto;flex:0 0 auto;min-width:0;">${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${m === selThang ? 'selected' : ''}>Tháng ${m}</option>`).join('')}</select>
     </div>`;
   }
   function wirePeriod() {
@@ -266,6 +270,15 @@ window.ModuleMyPay = (function () {
     /* v9.67: sản lượng theo lệnh CỦA TÔI — chỉ khi hợp đồng kiểu "Theo sản phẩm" (máy chủ quyết). Lỗi ⇒ nói, không mất phần trên. */
     /* v9.99: chấm công và công đoạn may KHÔNG tải ở đây nữa — mỗi cái là một chức năng riêng
        (drawChamCong / drawCongDoanMay). Trang phiếu lương bớt hai lượt gọi mỗi lần mở. */
+    /* v10.46 — PHIẾU LƯƠNG TỔNG HỢP (Nguyen 2/12): bốn khoản − các khoản trừ = TỔNG THỰC NHẬN.
+       Thợ may khoán trước nay mở trang này chỉ thấy bảng khoán may và không biết cuối cùng được
+       nhận bao nhiêu sau khi trừ bảo hiểm. Thân phiếu vẽ bằng `phieuLuongTongHopHtml` ở common.js —
+       CÙNG hàm với màn kế toán, không chép bản thứ hai.
+       Hỏng ở đây KHÔNG được làm mất các phần dưới (như cách làm của phần lương cắt). */
+    let th = null;
+    try { th = (await apiGet(`/api/payroll/tonghop/cuatoi?nam=${selNam}&thang=${selThang}`)).data; }
+    catch (e) { th = { loi: e.message }; }
+
     let sl = null;
     if (!bimatSanLuong()) {
       try { sl = (await apiGet(`/api/qlsx/sanluong/cuatoi?nam=${selNam}&thang=${selThang}`)).data; }
@@ -299,7 +312,15 @@ window.ModuleMyPay = (function () {
        chủ trả (/luongmay/cuatoi, so tên bộ phận "May"); máy chủ cũ chưa trả (undefined) thì giữ như trước.
        Có dòng khoán may THẬT thì vẫn hiện dù khác bộ phận — tiền có thì không được giấu. */
     const hienMay = may.boPhanMay === undefined || !!may.boPhanMay || (may.rows || []).length > 0;
+    /* Phiếu tổng hợp đứng TRÊN CÙNG (câu trả lời "tháng này tôi được bao nhiêu"); các khối dưới là
+       phần giải thích chi tiết từng khoản. `anCanhBao` — cảnh báo nhân sự không hiện cho NLĐ (máy
+       chủ cũng đã xoá, đây là lưới thứ hai). */
+    const phieuTH = th && th.phieu ? phieuLuongTongHopHtml(th.phieu, { anCanhBao: true }) : '';
     container.innerHTML = periodBar() + `
+      ${phieuTH ? `<div style="max-width:560px;border:1px solid #e0e0e0;border-radius:8px;padding:12px 16px;margin-bottom:16px;">
+        ${phieuTH}
+        <div style="text-align:right;margin-top:10px;"><button type="button" class="btn small secondary" id="btnInPhieuToi">🖨️ In phiếu lương</button></div>
+      </div>` : (th && th.loi ? `<div class="empty-hint" style="text-align:left;">Chưa lấy được phiếu lương tổng hợp: ${escapeHtml(th.loi)} — các phần bên dưới vẫn đúng.</div>` : '')}
       <h3>Lương công nhật — Tháng ${selThang}/${selNam}</h3>${dongTD}
       ${/* v9.99: bỏ cột phải (bảng chấm công) — nay là chức năng riêng "Chấm công của tôi". Phiếu lương về MỘT cột. */''}
       <div style="max-width:560px;">
@@ -308,7 +329,11 @@ window.ModuleMyPay = (function () {
           ? line('Công hưởng lương' + (num(r.CongThuViec) ? ' (thử việc ' + num(r.CongThuViec) + ')' : ''), num(r.CongThuViec) + num(r.CongChinhThuc))
             + (num(r.SoPhep) ? line('Ngày phép (không lương)', num(r.SoPhep)) : '')
             + (num(r.SoKhongPhep) ? line('Ngày nghỉ không phép', num(r.SoKhongPhep)) : '')   // v9.55
-            + (r.KieuLuong === 'Ngay' ? line('Đơn giá ngày', money(r.DonGiaNgay)) : line('Lương cơ bản', money(r.LuongCoBan)))
+            /* v10.46 — kiểu Khoán: không có lương cơ bản, đừng hiện dòng "Lương cơ bản 0".
+               (Comment thường, KHÔNG dùng dollar-ngoặc: chỗ này đang ở TRONG một biểu thức,
+               không phải ở cấp template literal.) */
+            + (r.KieuLuong === 'Ngay' ? line('Đơn giá ngày', money(r.DonGiaNgay))
+              : (r.KieuLuong === 'Khoan' ? line('Hình thức', 'Khoán theo sản phẩm') : line('Lương cơ bản', money(r.LuongCoBan))))
           : line('Công thực tế', num(r.Cong)) + line('Lương cơ bản', money(r.LuongCoBan))}
         ${line('Lương ngày công', money(r.LuongNgayCong))}
         ${lineNeu(`Tăng ca (${num(r.GioOT)} giờ)`, r.TangCa)}
@@ -332,6 +357,10 @@ window.ModuleMyPay = (function () {
       ${phanLuongCat(cat)}
       ${phanSanLuongCuaToi(sl)}`;
     wirePeriod();
+    /* v10.46 — in phiếu lương tổng hợp của chính mình. */
+    const bIn = container.querySelector('#btnInPhieuToi');
+    if (bIn && th && th.phieu) bIn.addEventListener('click', () => printHtml(
+      `Phieu luong tong hop - T${selThang}/${selNam}`, phieuLuongTongHopHtml(th.phieu, { anCanhBao: true })));
     wireSanLuongCuaToi(sl);
     themOTimTuDong(container);   // v9.05: ô tìm Mã ĐH / Công đoạn trong bảng lương khoán may
   }

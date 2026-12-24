@@ -56,7 +56,43 @@ const BO_SUNG = [
        v918 = ảnh theo màu của lệnh (bảng DonHangAnhMau) + DonHangSanXuat.TenHoaDonSP
        v919 = Zalo chép trạng thái nguyên bản (TatThongBao / TatTBDen / DaGhim / NhanZalo / LuuTru)
      🔴 Thứ tự BẮT BUỘC: v917 trước v919 (v919 thêm cột vào cùng bảng UserZaloThreads của v914). */
-  'migration_v917.sql', 'migration_v918.sql', 'migration_v919.sql'
+  'migration_v917.sql', 'migration_v918.sql', 'migration_v919.sql',
+  /* v10.46 (2/12/2026): v920 = nới CHECK CK_HopDongLaoDong_KieuLuong để có thêm N'Khoan' (thợ may
+     ăn theo sản phẩm). 🔴 Bắt buộc phải gộp: máy mới dựng từ CAI_DAT_DAY_DU mà thiếu nó thì CSDL
+     CHẶN hợp đồng kiểu Khoán, trong khi mã nguồn lại cho chọn — lỗi chỉ lộ lúc cài lại máy. */
+  'migration_v920.sql',
+  /* v10.47 (2/12/2026): v921 = phân hệ Tem nhãn — bảng LabelTemplates + DonHangSanXuat.ThanhPhanVai
+     + ChucNang QLSX/temnhan. Thiếu nó trên máy mới là không có tab Tem nhãn và không lưu được ô
+     Thành phần vải ở hộp Đơn giá công đoạn may. */
+  'migration_v921.sql',
+  /* v10.48 (3/12/2026): v922 = dấu vết "đã in tem" trên lệnh (TemInLuc / TemInSoLan / TemInBoi). */
+  'migration_v922.sql',
+  /* v10.49 (3/12/2026): v923 = DonHangSanXuat.GiaBanLe (giá bán lẻ in lên tem khi mã chưa có thẻ kho). */
+  'migration_v923.sql',
+  /* v10.52 (3/12/2026): v924 = DonHangAnhMau.LinkAnh cho phép NULL — khai MÀU của lệnh trước, tải
+     ẢNH sau. 🔴 Phải đứng SAU v918 (v918 tạo bảng đó). Thiếu nó trên máy mới thì màn "Thông tin
+     sản phẩm" không thêm màu được và nút "bỏ ảnh" ở Ghi sản lượng lại xoá luôn màu như bản cũ. */
+  'migration_v924.sql',
+  /* v10.61 (5/12/2026): v925 = Trợ lý AI rà soát (AIAuditReports + ChucNang BAOCAO/aiaudit ẨN mặc
+     định + CauHinh AI_AUDIT). Thiếu nó trên máy mới thì tab Rà soát AI báo "chưa chạy migration". */
+  'migration_v925.sql',
+  /* v10.68 → v11.48 (bổ sung 24/12/2026, Nguyen: "viết file migration vào file cài đầy đủ"):
+       v926 = công đoạn GC thêm ô "giao gia công đóng gói" (v10.68)
+       v927 = chốt lương từng tháng cho từng bảng lương (v10.71)
+       v928 = đơn vị tính của lệnh SX + chi phí chung theo đơn vị / nhóm (v10.72)
+       v929 = lệnh có "cắt ở nhà" hay không (v10.85)
+       v930 = PCCC: CameraPCCC + CanhBaoChay + Module PCCC + CauHinh PCCC (v10.88)
+       v931 = nhật ký sửa sơ đồ của lệnh SX (16/12)
+       v932 = SL thành phẩm gõ tay cho lệnh giao gia công đóng gói
+       v933 = khoản vay ngân hàng + lịch trả lãi/gốc · v935 = khoản vay gắn phiếu thu/chi · v936 = ChucNang CONGNO/khoanvay (22/12)
+       v934 = giá bán tính từ giá thành, nhiều cột theo nhóm khách (22/12)
+       v937 = danh mục mã rập (23/12) · v938 = ChucNang KHOHANG/phanbovip (23/12)
+       v939 = Users.FailedLoginAttempts / LockoutUntil — khoá tài khoản khi dò mật khẩu (v11.40)
+       v940 = kiểm vải bằng camera: CameraPCCC.MucDich + PhienKiemVai + VaiLoi + ChucNang KHOVAI/kiemvai (v11.48)
+     🔴 Thứ tự BẮT BUỘC: v930 trước v940 (v940 thêm cột vào CameraPCCC do v930 tạo); v933 trước v935/v936. */
+  'migration_v926.sql', 'migration_v927.sql', 'migration_v928.sql', 'migration_v929.sql', 'migration_v930.sql',
+  'migration_v931.sql', 'migration_v932.sql', 'migration_v933.sql', 'migration_v934.sql', 'migration_v935.sql',
+  'migration_v936.sql', 'migration_v937.sql', 'migration_v938.sql', 'migration_v939.sql', 'migration_v940.sql'
 ];
 const LOAI_BO_CO_Y = {
   'migration_v906.sql': 'luật số size của Ri đã bỏ trong ngày (v9.82→v9.88 chốt lại HeSoQuyDoi)',

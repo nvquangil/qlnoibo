@@ -153,8 +153,9 @@
     veBody();
   }
 
-  /* Dải thẻ SỐ TIỀN ĐANG CÓ của từng quỹ. Chỉ hiện số dư hiện tại — Nguyen chốt "không cần chi
-     tiết", nên thẻ KHÔNG bấm được, ai cần sổ thì vào phân hệ Công nợ → Sổ quỹ như cũ.
+  /* Dải thẻ SỐ TIỀN ĐANG CÓ của từng quỹ. v7.78 Nguyen chốt "không cần chi tiết"; v11.38 (23/12) anh đổi ý:
+     *"phần tiền các sổ quỹ click vào xem chi tiết"* ⇒ thẻ BẤM ĐƯỢC, mở ĐÚNG sổ quỹ của phân hệ Công nợ
+     (ModuleCongNo.soChiTietQuy — có kỳ, in, Excel) đè lên dashboard — không vẽ sổ thứ hai (§0.2).
      Số dư quỹ là LŨY KẾ ĐẾN HIỆN TẠI, không theo kỳ lọc ở trên — phải ghi rõ kẻo hiểu là số của kỳ. */
   function daiSoQuy() {
     if (!soQuy || !soQuy.length) return '';
@@ -175,15 +176,15 @@
           <span style="font-size:12px;color:#78909c;">tính đến hiện tại, không theo kỳ đã chọn</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${soQuy.filter(vaoTong).map(q => `<div style="flex:1;min-width:150px;border:1px solid #e0e0e0;border-radius:6px;
+          ${soQuy.filter(vaoTong).map(q => `<div class="db-quy" data-loai="${escapeHtml(q.loai)}" data-id="${q.taiKhoanNHID || ''}" role="button" tabindex="0" title="Bấm để xem sổ quỹ: ${escapeHtml(q.ten)}" style="flex:1;min-width:150px;border:1px solid #e0e0e0;border-radius:6px;cursor:pointer;
               padding:6px 10px;background:${q.loai === 'TienMat' ? '#fff8e1' : (q.loai === 'ChuaGan' ? '#fdecea' : '#e8f0fe')};">
             <div style="font-size:12px;color:#5f6368;">${bieuTuong(q)} ${escapeHtml(q.ten)}</div>
             <div style="font-size:17px;font-weight:700;color:${Number(q.soDu) < 0 ? '#c0392b' : '#137333'};">${fmtTien(q.soDu)} đ</div>
           </div>`).join('')}
           ${/* Dong khong vao tong: hien RIENG, chu nho, de khong ai tuong day la tien cua cong ty —
                nhung van phai hien, giau di thi ke toan khong biet co khoan nay ma doi chieu. */''}
-          ${soQuy.filter(q => q.khongVaoTong).map(q => `<div style="flex:1;min-width:150px;border:1px dashed #cfd8dc;border-radius:6px;
-              padding:6px 10px;background:#f1f3f4;" title="Khách trả thẳng cho nhà cung cấp — không vào két, không vào tài khoản, nên không cộng vào Tiền đang có">
+          ${soQuy.filter(q => q.khongVaoTong).map(q => `<div class="db-quy" data-loai="${escapeHtml(q.loai)}" data-id="" role="button" tabindex="0" style="flex:1;min-width:150px;border:1px dashed #cfd8dc;border-radius:6px;cursor:pointer;
+              padding:6px 10px;background:#f1f3f4;" title="Khách trả thẳng cho nhà cung cấp — không vào két, không vào tài khoản, nên không cộng vào Tiền đang có. Bấm để xem danh sách.">
             <div style="font-size:12px;color:#5f6368;">${bieuTuong(q)} ${escapeHtml(q.ten)}</div>
             <div style="font-size:15px;font-weight:600;color:#5f6368;">${fmtTien(q.thu)} đ</div>
             <div style="font-size:11px;color:#78909c;">không cộng vào tiền đang có</div>
@@ -192,11 +193,16 @@
       </div>`;
   }
 
-  function the(nhan, gt, mau, phu) {
-    return `<div style="flex:1;min-width:170px;border:1px solid #cfd8dc;border-radius:6px;padding:10px 12px;background:#fff;">
+  /* v11.30 (Nguyen 23/12: "Dashboard kinh doanh các mục khi click vào ra chi tiết"): thẻ mang `khoa` thì
+     bấm được — mở bảng CHI TIẾT THEO KHÁCH của đúng con số đó (moChiTietThe). Thẻ sổ quỹ (daiSoQuy)
+     KHÔNG bấm — Nguyen đã chốt "không cần chi tiết" (v7.78), ai cần sổ thì vào Công nợ → Sổ quỹ. */
+  function the(khoa, nhan, gt, mau, phu) {
+    const bam = khoa ? ` class="db-the" data-the="${khoa}" role="button" tabindex="0" title="Bấm để xem chi tiết theo khách"` : '';
+    return `<div${bam} style="flex:1;min-width:170px;border:1px solid #cfd8dc;border-radius:6px;padding:10px 12px;background:#fff;${khoa ? 'cursor:pointer;' : ''}">
       <div style="font-size:12px;color:#5f6368;">${nhan}</div>
       <div style="font-size:22px;font-weight:700;color:${mau};line-height:1.3;">${gt}</div>
-      ${phu ? `<div style="font-size:12px;color:#78909c;">${phu}</div>` : ''}</div>`;
+      ${phu ? `<div style="font-size:12px;color:#78909c;">${phu}</div>` : ''}
+      ${khoa ? '<div style="font-size:11px;color:#1a73e8;margin-top:2px;">▸ bấm xem chi tiết</div>' : ''}</div>`;
   }
 
   function veBody() {
@@ -220,14 +226,14 @@
       ${soLieu.canhBao ? `<div class="empty-hint" style="color:#e65100;">${escapeHtml(soLieu.canhBao)}</div>` : ''}
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
         ${/* v9.63: ba thẻ này CHƯA gồm VAT — cùng định nghĩa với Báo cáo kinh doanh; số gồm VAT (= số vào công nợ) ghi ở dòng phụ. */''}
-        ${the('Doanh thu trong kỳ <span style="font-weight:normal;">(chưa VAT)</span>', fmtTien(t.doanhThu) + ' đ', '#1565c0', `${rows.reduce((s, r) => s + r.SoPhieu, 0)} phiếu bán · gồm VAT ${fmtTien(t.doanhThuGomVAT == null ? t.doanhThu : t.doanhThuGomVAT)} đ`)}
-        ${the('Hàng khách trả <span style="font-weight:normal;">(chưa VAT)</span>', fmtTien(t.traLai) + ' đ', '#e65100', `trừ vào doanh thu${t.traLaiGomVAT ? ' · gồm VAT ' + fmtTien(t.traLaiGomVAT) + ' đ' : ''}`)}
-        ${the('Doanh thu thuần', fmtTien(t.doanhThuThuan) + ' đ', '#2e7d32', 'bán − trả lại, chưa VAT — khớp Báo cáo kinh doanh')}
-        ${the('Đã thu trong kỳ', fmtTien(t.daThuKy) + ' đ', '#00838f', '')}
+        ${the('doanhThu', 'Doanh thu trong kỳ <span style="font-weight:normal;">(chưa VAT)</span>', fmtTien(t.doanhThu) + ' đ', '#1565c0', `${rows.reduce((s, r) => s + r.SoPhieu, 0)} phiếu bán · gồm VAT ${fmtTien(t.doanhThuGomVAT == null ? t.doanhThu : t.doanhThuGomVAT)} đ`)}
+        ${the('traLai', 'Hàng khách trả <span style="font-weight:normal;">(chưa VAT)</span>', fmtTien(t.traLai) + ' đ', '#e65100', `trừ vào doanh thu${t.traLaiGomVAT ? ' · gồm VAT ' + fmtTien(t.traLaiGomVAT) + ' đ' : ''}`)}
+        ${the('doanhThuThuan', 'Doanh thu thuần', fmtTien(t.doanhThuThuan) + ' đ', '#2e7d32', 'bán − trả lại, chưa VAT — khớp Báo cáo kinh doanh')}
+        ${the('daThuKy', 'Đã thu trong kỳ', fmtTien(t.daThuKy) + ' đ', '#00838f', '')}
         ${/* v9.87: phụ đề phải nói rõ đây là số của phần ĐANG XEM, nếu không người đọc tưởng là tổng. */''}
-        ${the('CÒN NỢ (lũy kế)', fmtTien(t.conNo) + ' đ', '#c62828',
+        ${the('conNo', 'CÒN NỢ (lũy kế)', fmtTien(t.conNo) + ' đ', '#c62828',
           dangLoc ? '⚠️ CHỈ của phần đang lọc — không phải toàn bộ' : 'tính đến hiện tại, không theo kỳ — khớp Báo cáo kinh doanh')}
-        ${the('Số khách', dangLoc ? `${fmtNumber(t.soKhach)} / ${fmtNumber(t.soKhachTatCa)}` : fmtNumber(t.soKhach),
+        ${the('soKhach', 'Số khách', dangLoc ? `${fmtNumber(t.soKhach)} / ${fmtNumber(t.soKhachTatCa)}` : fmtNumber(t.soKhach),
           '#455a64', dangLoc ? 'đang xem / tổng có phát sinh' : '')}
       </div>
       ${daiSoQuy()}
@@ -263,7 +269,35 @@
       await luuKhachTheoDoi([]);
       taiSoLieu();
     };
-    body.querySelectorAll('.db-congno').forEach(a => a.onclick = (e) => {
+    ganMoSoCongNo(body);
+    ganMoSoQuy(body);   // v11.38: thẻ quỹ ⇒ sổ quỹ chi tiết
+    /* v11.30: thẻ số → bảng chi tiết theo khách (Enter / Space trên bàn phím cũng mở). */
+    body.querySelectorAll('.db-the').forEach(el => {
+      el.onclick = () => moChiTietThe(el.dataset.the);
+      el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); moChiTietThe(el.dataset.the); } };
+    });
+  }
+
+  /* v11.38: thẻ quỹ ⇒ sổ quỹ chi tiết — CÙNG hàm với tab Sổ quỹ của Công nợ (soChiTietQuy: có kỳ, in, Excel). Thẻ chỉ
+     hiện khi /api/congno/soquy trả được (đã có quyền CONGNO/soquy) nên không kiểm quyền lại; module.congno.js còn cache
+     cũ (chưa Ctrl+F5) thì lùi về mở tab Sổ quỹ. Enter / Space cũng mở. */
+  function ganMoSoQuy(goc) {
+    goc.querySelectorAll('.db-quy').forEach(el => {
+      const mo = () => {
+        if (!window.ModuleCongNo || typeof window.ModuleCongNo.soChiTietQuy !== 'function') {
+          toast('Đang mở Sổ quỹ (bấm Ctrl+F5 một lần để mở thẳng sổ từng quỹ).', 'info');
+          location.hash = '#CONGNO/soquy'; location.reload(); return;
+        }
+        window.ModuleCongNo.soChiTietQuy(el.dataset.loai, el.dataset.id || null).catch(e => toast(e.message, 'error'));
+      };
+      el.onclick = mo;
+      el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); mo(); } };
+    });
+  }
+
+  /* v11.30: tách ra để DÙNG CHUNG cho bảng phát sinh lẫn bảng chi tiết trong modal (§0.2 — một đường). */
+  function ganMoSoCongNo(goc) {
+    goc.querySelectorAll('.db-congno').forEach(a => a.onclick = (e) => {
       e.preventDefault();
       const khach = a.dataset.khach || '';
       /* Chỉ mở khi người dùng CÓ quyền vào phân hệ Công nợ, không thì báo rõ thay vì màn trắng. */
@@ -280,6 +314,87 @@
       }
       window.ModuleCongNo.soChiTietKH(khach);
     });
+  }
+
+  /* ================================================================================================
+     v11.30 — BẤM THẺ SỐ ⇒ CHI TIẾT THEO KHÁCH (Nguyen 23/12/2026: "Dashboard kinh doanh các mục khi
+     click vào ra chi tiết").
+     KHÔNG gọi thêm API, KHÔNG viết SQL mới: `soLieu.rows` đã là bảng theo khách của ĐÚNG kỳ + bộ lọc
+     đang xem, và mọi con số trên thẻ đều là tổng của chính các dòng đó (route /kinhdoanh cộng `tong`
+     từ `rows`). Bảng chi tiết vì thế KHỚP THẺ TỪNG ĐỒNG — hai phép tính là hai số lệch nhau (§0.2).
+     Mức sâu hơn (từng phiếu của một khách) đã có sẵn: bấm tên khách ⇒ sổ chi tiết công nợ (v7.44).
+     `dongChiTiet` là hàm THUẦN để bộ kiểm kiem_dashboard_the_chi_tiet.js chạy thật.
+     ================================================================================================ */
+  const CHI_TIET_THE = {
+    doanhThu:      { tieuDe: 'Doanh thu trong kỳ theo khách', cotNhan: 'Doanh thu (chưa VAT)', cot: 'DoanhThu',      mau: '#1565c0' },
+    traLai:        { tieuDe: 'Hàng khách trả theo khách',     cotNhan: 'Hàng trả (chưa VAT)',  cot: 'TraLai',        mau: '#e65100' },
+    doanhThuThuan: { tieuDe: 'Doanh thu thuần theo khách',    cotNhan: 'Doanh thu thuần',      cot: 'DoanhThuThuan', mau: '#2e7d32' },
+    daThuKy:       { tieuDe: 'Đã thu trong kỳ theo khách',    cotNhan: 'Đã thu trong kỳ',      cot: 'DaThuKy',       mau: '#00838f' },
+    conNo:         { tieuDe: 'CÒN NỢ (lũy kế) theo khách',    cotNhan: 'CÒN NỢ',               cot: 'ConNo',         mau: '#c62828' },
+    soKhach:       { tieuDe: 'Khách có phát sinh',            cotNhan: '',                     cot: '',              mau: '#455a64' }
+  };
+  function dongChiTiet(khoa, rows) {
+    const cfg = CHI_TIET_THE[khoa];
+    if (!cfg) return null;
+    const ds = (rows || []).slice();
+    if (!cfg.cot) {   // Số khách: liệt kê hết, xếp theo doanh thu thuần như bảng phát sinh
+      ds.sort((a, b) => Number(b.DoanhThuThuan) - Number(a.DoanhThuThuan));
+      return { cfg, dong: ds.map(r => ({ r, gt: null, tyLe: null })), tong: ds.length };
+    }
+    const co = ds.filter(r => Number(r[cfg.cot]) !== 0).sort((a, b) => Number(b[cfg.cot]) - Number(a[cfg.cot]));
+    const tong = co.reduce((s, r) => s + Number(r[cfg.cot]), 0);
+    /* Tỷ lệ chỉ trên phần DƯƠNG (cùng luật bieuDoTron): số âm (trả thừa, trả lại nhiều hơn mua) không có
+       "phần trăm của miếng bánh". */
+    const tongDuong = co.reduce((s, r) => s + Math.max(0, Number(r[cfg.cot])), 0);
+    return { cfg, tong, dong: co.map(r => ({ r, gt: Number(r[cfg.cot]), tyLe: (Number(r[cfg.cot]) > 0 && tongDuong > 0) ? Number(r[cfg.cot]) / tongDuong * 100 : null })) };
+  }
+  function moChiTietThe(khoa) {
+    if (!soLieu) return;
+    const kq = dongChiTiet(khoa, soLieu.rows || []);
+    if (!kq) return;
+    const t = soLieu.tong || {};
+    const dangLoc = Number(t.dangLocKhach) > 0 || t.dangLocNhom;
+    const tu = (document.getElementById('dbTu') || {}).value, den = (document.getElementById('dbDen') || {}).value;
+    const theoKy = khoa !== 'conNo';   // CÒN NỢ là lũy kế đến hiện tại, không theo kỳ (giống phụ đề trên thẻ)
+    const coCot = !!kq.cfg.cot;
+    const modal = openModal(`
+      <div class="modal-head"><h3 style="color:${kq.cfg.mau};">${escapeHtml(kq.cfg.tieuDe)}</h3></div>
+      <div class="modal-body">
+        <div class="empty-hint" style="text-align:left;">
+          ${theoKy ? `Kỳ <b>${escapeHtml(fmtDate(tu))}</b> → <b>${escapeHtml(fmtDate(den))}</b>. ` : 'Lũy kế đến hiện tại, không theo kỳ đã chọn. '}
+          ${dangLoc ? '<span style="color:#e65100;">⚠️ Đang LỌC khách theo dõi / nhóm — chỉ phần đang xem.</span> ' : ''}
+          Bấm tên khách để mở sổ chi tiết công nợ (từng phiếu).
+        </div>
+        ${kq.dong.length ? `
+        <div class="table-wrap" style="max-height:60vh;overflow:auto;">
+        <table class="data-table phieu-ke"><thead><tr>
+          <th style="width:50px;">STT</th><th>Khách hàng</th><th style="width:150px;">Nhóm</th><th class="num">Số phiếu</th>
+          ${coCot ? `<th class="num">${escapeHtml(kq.cfg.cotNhan)}</th><th class="num" style="width:70px;">Tỷ lệ</th>`
+                  : '<th class="num">Doanh thu thuần</th><th class="num">CÒN NỢ</th>'}
+        </tr></thead><tbody>
+          ${kq.dong.map((d, i) => `<tr>
+            <td>${i + 1}</td>
+            <td><a href="#" class="db-congno" data-khach="${escapeHtml(d.r.TenKhach)}" title="Xem sổ chi tiết công nợ của ${escapeHtml(d.r.TenKhach)}"><b>${escapeHtml(d.r.TenKhach)}</b></a></td>
+            <td${d.r.NhomID ? '' : ' style="color:#9e9e9e;"'}>${escapeHtml(d.r.TenNhom || 'Chưa gán nhóm')}</td>
+            <td class="num">${fmtNumber(d.r.SoPhieu)}</td>
+            ${coCot ? `<td class="num" style="font-weight:700;color:${d.gt < 0 ? '#2e7d32' : kq.cfg.mau};">${fmtTien(d.gt)}</td>
+                       <td class="num">${d.tyLe == null ? '' : d.tyLe.toFixed(1) + '%'}</td>`
+                    : `<td class="num">${fmtTien(d.r.DoanhThuThuan)}</td>
+                       <td class="num" style="color:${d.r.ConNo > 0 ? '#c62828' : '#2e7d32'};font-weight:700;">${fmtTien(d.r.ConNo)}</td>`}
+          </tr>`).join('')}
+        </tbody>
+        <tfoot><tr data-tong style="font-weight:700;background:#f4f6f8;">
+          <td colspan="3">TỔNG CỘNG (${fmtNumber(kq.dong.length)} khách)</td>
+          <td class="num">${fmtNumber(kq.dong.reduce((s, d) => s + Number(d.r.SoPhieu || 0), 0))}</td>
+          ${coCot ? `<td class="num">${fmtTien(kq.tong)}</td><td></td>`
+                  : `<td class="num">${fmtTien(kq.dong.reduce((s, d) => s + Number(d.r.DoanhThuThuan || 0), 0))}</td>
+                     <td class="num">${fmtTien(kq.dong.reduce((s, d) => s + Number(d.r.ConNo || 0), 0))}</td>`}
+        </tr></tfoot></table></div>` : '<div class="empty-hint">Không có khách nào có số ở mục này trong phần đang xem.</div>'}
+      </div>
+      <div class="modal-actions"><button type="button" class="btn secondary" onclick="closeModal()">Đóng</button></div>`);
+    /* Tìm TRONG modal vừa mở (bài học v6.69.1), và gắn mở sổ công nợ bằng ĐÚNG hàm của bảng phát sinh. */
+    themOTimTuDong(modal);
+    ganMoSoCongNo(modal);
   }
 
   /* ================================================================================================

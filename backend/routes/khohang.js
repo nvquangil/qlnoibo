@@ -21,6 +21,18 @@ const { layKhuyenMaiTheoNgay } = require('../utils/khuyenMai');
 
 const router = express.Router();
 
+/* v10.49 — bảng GiaVonHangHoa (migration_v672). CHỈ nhớ khi ĐÃ có ⇒ chạy migration xong không phải
+   restart pm2. Chưa có bảng thì cột Giá vốn ở Thẻ kho ẩn đi, màn vẫn chạy bình thường. */
+let _coBangGV = false;
+async function coBangGiaVonHangHoa(pool) {
+  if (_coBangGV) return true;
+  try {
+    const r = (await pool.request().query("SELECT OBJECT_ID('dbo.GiaVonHangHoa', 'U') AS id")).recordset[0];
+    _coBangGV = !!(r && r.id != null);
+  } catch (e) { _coBangGV = false; }
+  return _coBangGV;
+}
+
 /* ================================================================================================
    v5.64.1 — LƯỚI AN TOÀN CHO HANDLER ASYNC (bắt buộc, đừng gỡ).
    Express 4 KHÔNG bắt lỗi handler `async`: 1 câu SQL lỗi mà route không try/catch thì KHÔNG có phản
@@ -493,11 +505,25 @@ router.get('/items', requireAuth, requirePermission('KHOHANG', 'view'), requireC
      cái Nguyen bảo phải giữ nguyên ("mã hàng, tồn kho vẫn còn nguyên"). Việc bỏ đi nằm ở ĐÚNG MỘT
      chỗ: hàm vẽ bảng của tab Thẻ kho (renderItems trong module.khohang.js). */
   const cotAn = (await coCotAnTheKho(pool)) ? 'ISNULL(h.AnTheKho, 0)' : 'CAST(0 AS BIT)';
+  /* v10.49 (Nguyen 3/12: *"Thẻ kho hàng hóa thêm cột giá vốn"*).
+     🔴 Giá vốn KHÔNG phải cột của TheKhoHangHoa — nó ở bảng riêng `GiaVonHangHoa` (migration_v672,
+     1 mã = 1 dòng), được NẠP từ phiếu nhập NCC (`utils/giaNhapHangHoa.js`) hoặc từ lệnh SX
+     (`utils/giaVonLenhSX.js`), hoặc khai tay. Đây đúng là nguồn mà màn Báo cáo › Giá vốn đang đọc —
+     dùng lại, KHÔNG chế công thức thứ hai.
+     🔴 CHỈ gắn khi `?nguon=1` (chỉ tab Thẻ kho gửi cờ này): endpoint này nuôi ~9 màn khác và đã là
+     câu nặng nhất module — cùng lý do với LenhSX/PhieuNhap của v8.97.
+     🔴 `GiaVon = NULL` nghĩa là CHƯA KHAI, khác hẳn khai đúng bằng 0 — giữ NULL, để màn hình hiện
+     "chưa khai" (luật của baocao.js). */
+  const canNguonGV = String(req.query.nguon || '') === '1';
+  const coBangGiaVon = canNguonGV && (await coBangGiaVonHangHoa(pool));
+  const joinGV = coBangGiaVon ? 'LEFT JOIN GiaVonHangHoa gv ON gv.MaHangID = h.MaHangID' : '';
+  const cotGV = coBangGiaVon ? 'gv.GiaVon, gv.NguonGia AS GiaVonNguon' : '';
   const tongHop = await pool.request().query(`
     SELECT v.*, h.CreatedAt, ${lanLuu} AS LanLuuCuoi, ${cotCongKhai} AS CongKhai, ${cotTenHD} AS TenHoaDon,
-           ${cotAn} AS AnTheKho
+           ${cotAn} AS AnTheKho${cotGV ? ', ' + cotGV : ''}
     FROM vw_TonKhoHangHoa v
     JOIN TheKhoHangHoa h ON h.MaHangID = v.MaHangID
+    ${joinGV}
     ORDER BY CASE WHEN ISNULL(v.TongTon, 0) <= 0 THEN 1 ELSE 0 END,
              ${lanLuu} DESC, v.MaHang`);
   /* v6.89 — MỘT ENDPOINT, HAI LOẠI SỐ. Đọc vw_TonTheoMau nên có cả các cặp mã/màu CHỈ tồn tại trên

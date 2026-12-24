@@ -1,4 +1,5 @@
 const { sql, getPool } = require('../db');
+const phienBanQuyen = require('./phienBanQuyen');   // v11.31
 
 // Tai toan bo thong tin can thiet cho session: nhom, quyen theo module, cong doan duoc phep cap nhat
 async function loadUserContext(userId) {
@@ -6,7 +7,7 @@ async function loadUserContext(userId) {
 
   const userResult = await pool.request()
     .input('UserID', sql.Int, userId)
-    .query(`SELECT u.UserID, u.Username, u.HoTen, u.Email, u.BoPhanID, u.NhanVienID, b.TenBoPhan
+    .query(`SELECT u.UserID, u.Username, u.HoTen, u.Email, u.BoPhanID, u.NhanVienID, u.IsActive, b.TenBoPhan
             FROM Users u LEFT JOIN BoPhan b ON b.BoPhanID = u.BoPhanID
             WHERE u.UserID = @UserID`);
   if (!userResult.recordset.length) return null;
@@ -168,12 +169,41 @@ async function loadUserContext(userId) {
        ⛔ KHÔNG thêm 'sanluongcuatoi' / 'congdoanmaytatca' vào đây: đó là NĂNG LỰC MacDinhCho = 0
           (phải tick mới có), tự mở là phá đúng ý nghĩa opt-in của chúng. */
     /* v10.42: + 'nghiphepcuatoi' (migration_v916, MacDinhCho = 1) — xin nghỉ / xem quỹ phép của chính mình. */
-    ['MYPAY:luongcuatoi', 'MYPAY:chamcongcuatoi', 'MYPAY:congdoanmaycuatoi', 'MYPAY:nghiphepcuatoi'].forEach(kTab => {
+    /* 🔴 v10.49 (Nguyen 3/12: *"Công đoạn may của tôi hiện tại tất cả các user đều có, tôi yêu cầu
+       ban đầu là chỉ user thuộc bộ phận may mặc định có, các user bộ phận khác không có"*).
+       'congdoanmaycuatoi' KHÔNG còn nằm trong danh sách tự mở vô điều kiện: nó chỉ tự mở cho người
+       mà HỒ SƠ NHÂN VIÊN thuộc bộ phận May (luật dùng chung `utils/boPhanMay.js`).
+       Người bộ phận khác thì ẩn hẳn tab — trước đây máy chủ vẫn chặn ghi, nhưng cái MENU hiện ra cho
+       tất cả nên ai cũng tưởng mình ghi được rồi mở vào mới thấy báo đỏ.
+       ⚠️ Quản trị TICK TAY cho ai (ghiDeRiengChucNang) thì vẫn tôn trọng — luật này chỉ đổi MẶC ĐỊNH. */
+    ['MYPAY:luongcuatoi', 'MYPAY:chamcongcuatoi', 'MYPAY:nghiphepcuatoi'].forEach(kTab => {
       if (chucNangPerm[kTab] && chucNangPerm[kTab].canView === false && !ghiDeRiengChucNang.has(kTab)) {
         chucNangPerm[kTab] = Object.assign({}, chucNangPerm[kTab], { canView: true });
         myPayTuDong = true;
       }
     });
+    const K_MAY = 'MYPAY:congdoanmaycuatoi';
+    if (!ghiDeRiengChucNang.has(K_MAY)) {
+      let laMay = false;
+      try {
+        const { boPhanCuaNhanVien } = require('./boPhanMay');
+        laMay = (await boPhanCuaNhanVien(pool, u.NhanVienID)).laBoPhanMay;
+      } catch (e) {
+        /* Chưa copy utils/boPhanMay.js (hoặc lỗi đọc) ⇒ GIỮ NGUYÊN hành vi cũ: tự mở như trước.
+           Thà hiện thừa một tab còn hơn khoá đường tự ghi của cả tổ may vì một file chưa copy. */
+        laMay = true;
+      }
+      if (laMay) {
+        if (chucNangPerm[K_MAY] && chucNangPerm[K_MAY].canView === false) {
+          chucNangPerm[K_MAY] = Object.assign({}, chucNangPerm[K_MAY], { canView: true });
+          myPayTuDong = true;
+        }
+      } else {
+        /* Không phải bộ phận May ⇒ ẩn tab. Đặt canView=false TRƯỚC khi `hiddenChucNang` được suy ra
+           ở dưới (app.js đọc hiddenChucNang để ẩn mục trên menu). */
+        chucNangPerm[K_MAY] = Object.assign({ canEdit: false, canDelete: false }, chucNangPerm[K_MAY] || {}, { canView: false });
+      }
+    }
   }
   /* === v9.59 MYPAY MAC DINH THEO NHAN VIEN — KET THUC === */
 
@@ -216,6 +246,8 @@ async function loadUserContext(userId) {
     congDoanIds,
     hiddenChucNang,
     chucNangPerm,
+    isActive: u.IsActive == null ? true : !!u.IsActive,   // v11.31: lamMoiQuyen huỷ phiên khi tài khoản bị khoá
+    phienBanQuyen: phienBanQuyen.get(),   // v11.31: mốc để requireAuth biết quyền trong session còn mới không
     phaiDoiMatKhau,   // v9.71: true = phải đổi mật khẩu trước khi dùng (app.js chặn màn hình)
     myPayTuDong   // v9.59: true = MYPAY mở tự động vì gắn nhân viên (không do dòng cấu hình nào)
   };

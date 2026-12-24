@@ -33,7 +33,27 @@ const CAN_CO = [
   ['v886 (v9.32)', 'PhieuChi', 'TruLuongNam', 'tháng-năm trừ lương của khoản tạm ứng'],
   ['v886 (v9.32)', 'PhieuChi', 'TruLuongThang', 'tháng-năm trừ lương của khoản tạm ứng'],
   ['v835', 'DonHangSanXuat', 'TenSanPhamTem', 'tên sản phẩm in lên tem'],
-  ['v884', 'PhieuBanHangChiTiet', 'MauDaChotCai', 'hàng mẫu khách mua luôn']
+  ['v884', 'PhieuBanHangChiTiet', 'MauDaChotCai', 'hàng mẫu khách mua luôn'],
+  ['migration_v931 (v10.93)', 'DonHangSoDoNhatKy', 'HanhDong', 'lịch sử sửa sơ đồ — thiếu thì lan toả vẫn chạy nhưng KHÔNG lưu vết'],
+  ['migration_v931 (v10.93)', 'DonHangSoDoNhatKy', 'GiaTriCu', 'cột ghi "từ mã rập nào" — thiếu thì lịch sử không nói được đổi từ đâu'],
+  ['migration_v931 (v10.93)', 'DonHangSoDoNhatKy', 'SoBanGhiGiuNguyen', 'đếm bản ghi gõ tay giữ nguyên — thiếu là đang chạy bản migration cũ'],
+  ['migration_v932 (v10.99)', 'DonHangSanXuat', 'SLThanhPham', 'ô nhập SL thành phẩm của lệnh giao gia công đóng gói — thiếu thì giá thành lệnh đó không có mẫu số để chia'],
+  ['migration_v933 (v11.07)', 'KhoanVayKyTra', 'LaiThucTe', 'số lãi NGÂN HÀNG BÁO — thiếu cột này thì chỉ còn số phần mềm ước, mà số ước không được dùng để ghi sổ'],
+  ['migration_v933 (v11.08)', 'PhieuChi', 'KhoanVayID', 'tiền vay trả thẳng NCC — thiếu cột này thì không ghi được lần giải ngân, và báo cáo tài chính sẽ kêu "chuyển thẳng chưa thành cặp thu–chi" đúng bằng cả khoản vay'],
+  ['migration_v934 (v11.09)', 'NhomKhachHang', 'PhanTramGiaBan', '% giá bán của nhóm khách — thiếu cột này thì màn Giá thành không có cột giá bán nào'],
+  ['migration_v934 (v11.09)', 'DonHangSanXuat', 'GiaThanhCat', 'giá thành chia SỔ CẮT, số đem nhân % — CHỈ để báo giá, không bao giờ nạp vào giá vốn'],
+  ['migration_v935 (v11.19)', 'PhieuThu', 'KhoanVayID', 'phiếu thu "thu từ vay" — thiếu thì giải ngân vẫn ghi được nhưng không tra ngược được khoản vay'],
+  ['migration_v935 (v11.19)', 'KhoanVayKyTra', 'DaTraLai', 'tách trả LÃI / trả GỐC từng kỳ — thiếu thì chỉ trả được cả hai cùng lúc'],
+  ['migration_v935 (v11.19)', 'KhoanVayKyTra', 'PhieuChiLaiID', 'nối kỳ → phiếu chi trả lãi — thiếu thì phiếu chi trả nợ xoá lẻ được, kỳ vẫn ghi đã trả']
+  ['migration_v930 (v10.88)', 'CameraPCCC', 'RtspUrl', 'PCCC — danh mục camera; thiếu bảng thì màn PCCC báo phải chạy migration_v930'],
+  ['migration_v930 (v10.88)', 'CanhBaoChay', 'LoaiCanhBao', 'PCCC — nhật ký cảnh báo cháy/khói; thiếu thì không ghi được cảnh báo'],
+  ['migration_v937 (v11.32)', 'DanhMucMaRap', 'MaRap', 'danh mục mã rập — thiếu bảng thì tab Danh mục mã rập báo 503 bảo chạy migration'],
+  ['migration_v937 (v11.32)', 'DanhMucMaRapAnh', 'TenFile', 'ảnh của mã rập (file ở backend/marap_files) — thiếu bảng thì không tải ảnh được'],
+  ['migration_v939 (v11.40)', 'Users', 'FailedLoginAttempts', 'khoá tài khoản khi dò mật khẩu — thiếu thì chỉ còn lớp chặn theo IP trong RAM'],
+  ['migration_v939 (v11.40)', 'Users', 'LockoutUntil', 'khoá tài khoản đến lúc nào — thiếu thì không khoá theo tài khoản, không báo Telegram'],
+  ['migration_v940 (v11.48)', 'CameraPCCC', 'MucDich', 'tách camera soi vải khỏi camera cháy — thiếu thì Kho vải › Kiểm vải báo chạy migration_v940'],
+  ['migration_v940 (v11.48)', 'PhienKiemVai', 'CameraIds', 'phiên kiểm vải — thiếu bảng thì không bắt đầu kiểm được'],
+  ['migration_v940 (v11.48)', 'VaiLoi', 'PHash', 'lỗi vải + mã băm ảnh để tìm lỗi giống — thiếu bảng thì không ghi được lỗi'],
 ];
 
 (async () => {
@@ -71,7 +91,7 @@ const CAN_CO = [
   console.log('\n' + '='.repeat(78));
   if (thieu || khongCoBang) {
     console.log(`❌ THIẾU ${thieu} cột${khongCoBang ? ` và ${khongCoBang} bảng` : ''}.`);
-    console.log('   Chạy file migration tương ứng trong database\\, RỒI `pm2 restart qlnoibo`.');
+    console.log('   Chạy đúng file ghi ở đầu mỗi dòng đỏ, trong thư mục database\\, RỒI `pm2 restart qlnoibo`.');
   } else {
     console.log('✅ Đủ cột. NHƯNG nhớ: nếu migration vừa chạy XONG SAU lần restart gần nhất thì');
     console.log('   tiến trình vẫn đang nhớ "không có cột" — phải `pm2 restart qlnoibo` một lần nữa.');

@@ -59,7 +59,11 @@
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
   position: sticky; top: 0; z-index: 60; background: #fff; padding: 8px 0;
 }
-.m-body .toolbar input, .m-body .toolbar select { min-width: 0; flex: 1 1 140px; }
+/* 🔴 v11.14 — BỎ `select` KHỎI ĐÂY, cùng lý do với style.css: `flex: 1 1 140px` có `flex-grow: 1`
+   nên ô chọn TỰ GIÃN kín dòng, bất kể `width` đặt là gì. Đây là thủ phạm thứ hai của chuyện "ô chọn
+   kỳ chiếm trọn một dòng". Ô gõ chữ thì vẫn giãn — rộng mới dễ đọc. */
+.m-body .toolbar input { min-width: 0; flex: 1 1 140px; }
+.m-body .toolbar select { min-width: 0; flex: 0 0 auto; width: auto; }
 .m-body h3 { font-size: 16px; }
 
 /* ---------------------------------------------------------------- nút & ô nhập đủ to cho ngón tay */

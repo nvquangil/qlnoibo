@@ -31,6 +31,9 @@ const { bieuThucTienCay, bieuThucSoLuongTinhTien, bieuThucDonViSQL,
 /* v8.77: phan DOC chi tiet chung tu nam o utils/chungTu.js de Bao cao kinh doanh dung chung.
    Hang CT_LOAI trong file do la noi DUY NHAT khai danh sach loai chung tu doc duoc. */
 const { docChungTu } = require('../utils/chungTu');
+/* v11.08: luật đọc của tiền vay — giải ngân vay là 'Chuyển thẳng' CHỈ CÓ VẾ CHI (vế đối ứng là dư nợ
+   ở bảng KhoanVay, không phải phiếu thu). Xem đầu file utils/khoanVay.js. */
+const tienVay = require('../utils/khoanVay');
 
 const router = express.Router();
 ['get', 'post', 'put', 'delete'].forEach(method => {
@@ -55,7 +58,10 @@ function lam2(v) { return Math.round(so(v) * 100) / 100; }
    Nang hon voi DOI TAC 2 CHIEU (v7.81, NhaCungCap.KhachHangID): tien se TRU no phai thu cua chinh
    doi tac do thay vi tac dong len no phai tra => lech GAP DOI.
    Nay dung whitelist XUOI nhu chuanHoaPhieuChi(): chi nhan dung 3 gia tri, la thi ve mac dinh. */
-const LOAI_DOI_TUONG_THU = ['KhachHang', 'NhaCungCap', 'Khac'];
+/* v11.19: 'VayNganHang' = THU TỪ VAY (giải ngân). Không vào công nợ khách (mọi câu công nợ khách
+   lọc dương LoaiDoiTuong = N'KhachHang'), không vào công nợ NCC. Tiền về quỹ theo HinhThuc như
+   phiếu thu thường; HinhThuc 'Chuyển thẳng' + NCC ⇒ cặp thu–chi, tiền không qua quỹ. */
+const LOAI_DOI_TUONG_THU = ['KhachHang', 'NhaCungCap', 'Khac', 'VayNganHang'];
 async function chuanHoaPhieuThu(pool, b) {
   const out = {
     loai: LOAI_DOI_TUONG_THU.includes(b.loaiDoiTuong) ? b.loaiDoiTuong : 'KhachHang',
@@ -525,6 +531,52 @@ router.post('/phieuthu', requireAuth, requirePermission('CONGNO', 'create'), req
               @PhieuBHID, @SoTien, @HinhThuc, @DienGiai, @NguoiTaoID${coNH ? ', @TaiKhoanNHID' : ''}${coNCCThu ? ', @NCC_ID' : ''})`);
   const phieuThuId = (kq.recordset[0] || {}).PhieuThuID;
 
+  /* ================================================================================================
+     🔴 v11.19 — THU TỪ VAY (Nguyen: *"ở phiếu thu thêm 1 lựa chọn vay ngân hàng có ngày vay, hạn
+     trả, lãi suất rồi chọn vào quỹ tiền mặt hay ngân hàng hay trả ncc"*).
+
+     Phiếu thu vừa ghi ở trên là CHỨNG TỪ của lần giải ngân. Ở đây chỉ làm hai việc:
+       (1) khoản vay: chọn khoản ĐÃ CÓ (b.khoanVayId) hoặc TẠO MỚI từ b.vayMoi (tên, ngày vay, hạn
+           trả, lãi suất, kỳ trả…) — tạo bằng taoKhoanVay() của routes/khoanvay.js, một hàm cho
+           mọi đường tạo (§0.2); lịch trả sinh ngay lúc đó;
+       (2) đóng dấu KhoanVayID lên phiếu thu (cột có từ migration_v935; chưa có thì thôi — phiếu
+           vẫn hợp lệ, chỉ không tra ngược được khoản vay).
+     Tiền ĐI ĐÂU do HinhThuc quyết, y như phiếu thu thường: 'Tiền mặt' → két, 'Chuyển khoản' → tài
+     khoản đã chọn, 'Chuyển thẳng' + NCC → khối v6.54 bên dưới sinh vế chi, và vế chi đó cũng được
+     đóng dấu KhoanVayID (đưa qua `khoanVayIdThu`).
+     Hỏng ở bước này thì GỠ phiếu thu vừa ghi — không để một phiếu "thu từ vay" không có khoản vay.
+     ================================================================================================ */
+  let khoanVayIdThu = null;
+  if (ch.loai === 'VayNganHang') {
+    try {
+      const { taoKhoanVay } = require('./khoanvay');
+      if (b.khoanVayId) {
+        khoanVayIdThu = parseInt(b.khoanVayId, 10) || null;
+        const co = khoanVayIdThu && (await pool.request().input('id', sql.Int, khoanVayIdThu)
+          .query('SELECT KhoanVayID FROM KhoanVay WHERE KhoanVayID=@id')).recordset[0];
+        if (!co) throw new Error('Khoản vay đã chọn không còn tồn tại.');
+      } else {
+        const vm = b.vayMoi || {};
+        if (!String(vm.tenKhoanVay || '').trim()) throw new Error('Thu từ vay thì phải chọn khoản vay có sẵn hoặc đặt tên khoản vay mới.');
+        /* Số tiền vay mặc định = số tiền phiếu thu (một lần giải ngân trọn gói). Hợp đồng giải ngân
+           nhiều lần thì khai SoTienVay riêng ở vayMoi.soTienVay. */
+        const kq2 = await taoKhoanVay(pool, Object.assign({}, vm, {
+          soTienVay: vm.soTienVay != null && String(vm.soTienVay) !== '' ? vm.soTienVay : b.soTien,
+          ngayGiaiNgan: vm.ngayGiaiNgan || b.ngay,
+          taiKhoanNHID: vm.taiKhoanNHID != null ? vm.taiKhoanNHID : (hinhThuc === 'Chuyển khoản' ? tknh : null)
+        }), req.session.user.userId);
+        khoanVayIdThu = kq2.khoanVayID;
+      }
+      if (await coCot(pool, 'PhieuThu', 'KhoanVayID')) {
+        await pool.request().input('id', sql.Int, phieuThuId).input('v', sql.Int, khoanVayIdThu)
+          .query('UPDATE PhieuThu SET KhoanVayID=@v WHERE PhieuThuID=@id');
+      }
+    } catch (e) {
+      await pool.request().input('id', sql.Int, phieuThuId).query('DELETE FROM PhieuThu WHERE PhieuThuID=@id');
+      return res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
   /* v6.54: CHUYỂN THẲNG -> tự sinh PHIẾU CHI đi kèm, cùng ngày/số tiền/hình thức.
      Sổ quỹ cộng phiếu thu rồi trừ phiếu chi -> số dư KHÔNG đổi, mà công nợ hai đầu đều đúng và
      vẫn còn đủ chứng từ để đối chiếu. */
@@ -550,30 +602,51 @@ router.post('/phieuthu', requireAuth, requirePermission('CONGNO', 'create'), req
     soPhieuChi = await sinhSoPhieu(pool, 'PhieuChi', 'SoPhieu', 'PC');
     const dienGiaiChi = `Khách "${ch.ten || ''}" chuyển thẳng theo phiếu thu ${soPhieu}`
       + (b.dienGiai ? ` — ${b.dienGiai}` : '');
-    const kqChi = await pool.request()
-      .input('SoPhieu', sql.NVarChar, soPhieuChi)
-      .input('NgayChi', sql.Date, b.ngay || new Date())
-      .input('Loai', sql.NVarChar, nccId ? 'NhaCungCap' : 'Khac')
-      .input('NCC_ID', sql.Int, nccId)
-      .input('Ten', sql.NVarChar, tenNhan)
-      .input('TaiKhoanID', sql.Int, tkChi)
-      .input('SoTien', sql.Decimal(18, 2), so(b.soTien))
-      .input('HinhThuc', sql.NVarChar, HT_CHUYEN_THANG)
-      .input('DienGiai', sql.NVarChar, dienGiaiChi)
-      .input('NguoiTaoID', sql.Int, req.session.user.userId)
-      .input('PhieuThuKemID', sql.Int, phieuThuId)
-      .query(`INSERT INTO PhieuChi (SoPhieu, NgayChi, LoaiDoiTuong, NCC_ID, TenDoiTuong,
-                TaiKhoanID, SoTien, HinhThuc, DienGiai, NguoiTaoID, PhieuThuKemID)
-              OUTPUT INSERTED.PhieuChiID
-              VALUES (@SoPhieu, @NgayChi, @Loai, @NCC_ID, @Ten,
-                @TaiKhoanID, @SoTien, @HinhThuc, @DienGiai, @NguoiTaoID, @PhieuThuKemID)`);
-    await pool.request()
-      .input('id', sql.Int, phieuThuId)
-      .input('pc', sql.Int, (kqChi.recordset[0] || {}).PhieuChiID)
-      .query('UPDATE PhieuThu SET PhieuChiKemID=@pc WHERE PhieuThuID=@id');
+    /* v11.19: vế CHI của cặp chuyển thẳng tách ra hàm dùng chung — routes/khoanvay.js GIẢI NGÂN
+       cũng sinh đúng cặp này (thu từ vay → chi thẳng cho NCC). Hai nơi chép tay cùng một INSERT là
+       hai nơi lệch cột ngay bản sau (§0.2). */
+    await taoPhieuChiKemChuyenThang(pool, {
+      soPhieuChi, ngay: b.ngay || new Date(), nccId, tenNhan, taiKhoanId: tkChi,
+      soTien: so(b.soTien), dienGiai: dienGiaiChi, nguoiTaoId: req.session.user.userId, phieuThuId,
+      khoanVayId: khoanVayIdThu   // v11.19: giải ngân thẳng NCC ⇒ vế chi cũng mang dấu khoản vay
+    });
   }
   res.json({ success: true, data: { soPhieu, soPhieuChi } });
 });
+/* ================================================================================================
+   v11.19 — VẾ CHI CỦA MỘT CẶP "CHUYỂN THẲNG" (v6.54), dùng chung.
+   Ghi phiếu chi HinhThuc='Chuyển thẳng' nối ngược về phiếu thu (PhieuThuKemID), rồi nối xuôi
+   (PhieuThu.PhieuChiKemID). Hai dây nối này là thứ chanPhieuChiKem()/DELETE /phieuthu dựa vào để
+   cả cặp đi cùng nhau — ai sinh cặp mà quên một dây là xoá lẻ được một vế, quỹ lệch.
+   `khoanVayId` (tuỳ chọn): phiếu chi này là một lần GIẢI NGÂN vay (migration_v933) — ghi khi CSDL có cột.
+   ================================================================================================ */
+async function taoPhieuChiKemChuyenThang(pool, o) {
+  const coVay = o.khoanVayId ? await coCot(pool, 'PhieuChi', 'KhoanVayID') : false;
+  const kqChi = await pool.request()
+    .input('SoPhieu', sql.NVarChar, o.soPhieuChi)
+    .input('NgayChi', sql.Date, o.ngay)
+    .input('Loai', sql.NVarChar, o.nccId ? 'NhaCungCap' : 'Khac')
+    .input('NCC_ID', sql.Int, o.nccId || null)
+    .input('Ten', sql.NVarChar, o.tenNhan || null)
+    .input('TaiKhoanID', sql.Int, o.taiKhoanId || null)
+    .input('SoTien', sql.Decimal(18, 2), so(o.soTien))
+    .input('HinhThuc', sql.NVarChar, HT_CHUYEN_THANG)
+    .input('DienGiai', sql.NVarChar, o.dienGiai || null)
+    .input('NguoiTaoID', sql.Int, o.nguoiTaoId)
+    .input('PhieuThuKemID', sql.Int, o.phieuThuId)
+    .input('Vay', sql.Int, coVay ? Number(o.khoanVayId) : null)
+    .query(`INSERT INTO PhieuChi (SoPhieu, NgayChi, LoaiDoiTuong, NCC_ID, TenDoiTuong,
+              TaiKhoanID, SoTien, HinhThuc, DienGiai, NguoiTaoID, PhieuThuKemID${coVay ? ', KhoanVayID' : ''})
+            OUTPUT INSERTED.PhieuChiID
+            VALUES (@SoPhieu, @NgayChi, @Loai, @NCC_ID, @Ten,
+              @TaiKhoanID, @SoTien, @HinhThuc, @DienGiai, @NguoiTaoID, @PhieuThuKemID${coVay ? ', @Vay' : ''})`);
+  const pcId = (kqChi.recordset[0] || {}).PhieuChiID;
+  await pool.request()
+    .input('id', sql.Int, o.phieuThuId)
+    .input('pc', sql.Int, pcId)
+    .query('UPDATE PhieuThu SET PhieuChiKemID=@pc WHERE PhieuThuID=@id');
+  return pcId;
+}
 router.put('/phieuthu/:id', requireAuth, requirePermission('CONGNO', 'edit'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
   const pool = await getPool();
   const b = req.body || {};
@@ -864,6 +937,43 @@ router.get('/nhanvien', requireAuth, requirePermission('CONGNO', 'view'), requir
 /* v6.54: phiếu chi SINH RA TỪ phiếu thu chuyển thẳng không được sửa/xóa từ phía này — mọi thao tác
    phải làm ở phiếu thu để cả cặp đi cùng nhau. */
 async function chanPhieuChiKem(pool, phieuChiId) {
+  /* ================================================================================================
+     🔴 v11.08 — PHIẾU CHI GIẢI NGÂN VAY cũng không được sửa/xóa lẻ ở đây.
+     Xóa nó thì nợ NCC bật tăng trở lại đúng bằng khoản đã trả, trong khi bảng KhoanVay vẫn ghi là đã
+     giải ngân ⇒ hai sổ nói hai chuyện, mà không ai được báo. Sửa số tiền cũng vậy: số giải ngân của
+     khoản vay là căn cứ tính LÃI, đổi lén ở màn phiếu chi là lãi sai từ kỳ đó trở đi.
+     ⚠️ ĐẶT TRƯỚC `coCotChuyenThang` — hàm đó return null ngay khi CSDL chưa chạy migration_v675, để
+     sau là bản nào chưa chạy v675 thì mất luôn cổng gác này (hai migration khác nhau, đừng buộc
+     chung số phận).
+     ================================================================================================ */
+  /* v11.19 — PHIẾU CHI TRẢ NỢ VAY (lãi / gốc một kỳ) cũng không sửa/xoá lẻ ở đây. Nó được kỳ trả
+     trỏ tới (KhoanVayKyTra.PhieuChiLaiID / PhieuChiGocID): xoá phiếu là kỳ vẫn ghi "đã trả" mà quỹ
+     thì không mất tiền — hai sổ nói hai chuyện. Muốn gỡ thì "Bỏ đánh dấu đã trả" ở khoản vay, nó xoá
+     cả phiếu lẫn dấu cùng lúc. Dò cột trước: chưa chạy migration_v935 thì bỏ qua lớp chặn này. */
+  if (await coCot(pool, 'KhoanVayKyTra', 'PhieuChiLaiID')) {
+    const k = (await pool.request().input('id', sql.Int, phieuChiId).query(`
+      SELECT TOP 1 kt.Ky, v.TenKhoanVay, CASE WHEN kt.PhieuChiLaiID=@id THEN N'lãi' ELSE N'gốc' END AS Phan
+      FROM KhoanVayKyTra kt JOIN KhoanVay v ON v.KhoanVayID = kt.KhoanVayID
+      WHERE kt.PhieuChiLaiID=@id OR kt.PhieuChiGocID=@id`)).recordset[0];
+    if (k) {
+      return `Phiếu chi này là tiền trả ${k.Phan} kỳ ${k.Ky} của khoản vay "${k.TenKhoanVay}".`
+        + ' Muốn sửa hoặc xoá thì vào khoản vay bấm "Bỏ đánh dấu đã trả" — phiếu chi và dấu đã trả đi cùng nhau.';
+    }
+  }
+  if (await coCot(pool, 'PhieuChi', 'KhoanVayID')) {
+    const v = (await pool.request().input('id', sql.Int, phieuChiId)
+      .query('SELECT KhoanVayID FROM PhieuChi WHERE PhieuChiID=@id')).recordset[0];
+    if (v && v.KhoanVayID) {
+      let ten = '';
+      if (await coBang(pool, 'KhoanVay')) {
+        const k = (await pool.request().input('kv', sql.Int, v.KhoanVayID)
+          .query('SELECT TenKhoanVay FROM KhoanVay WHERE KhoanVayID=@kv')).recordset[0];
+        ten = (k && k.TenKhoanVay) ? ` "${k.TenKhoanVay}"` : '';
+      }
+      return `Phiếu chi này là tiền GIẢI NGÂN của khoản vay${ten} trả thẳng cho nhà cung cấp.`
+        + ' Muốn sửa hoặc xóa thì vào màn Khoản vay — số giải ngân là căn cứ tính lãi, sửa ở đây là lãi sai.';
+    }
+  }
   if (!await coCotChuyenThang(pool)) return null;
   const r = (await pool.request().input('id', sql.Int, phieuChiId)
     .query('SELECT PhieuThuKemID FROM PhieuChi WHERE PhieuChiID=@id')).recordset[0];
@@ -1677,9 +1787,14 @@ async function tinhSoQuy(pool) {
   const thu = (await pool.request().query(`
     SELECT HinhThuc, ${cot} AS TaiKhoanNHID, SUM(SoTien) AS Tien, COUNT(*) AS SoPhieu
     FROM PhieuThu GROUP BY HinhThuc, ${coNH ? 'TaiKhoanNHID' : 'CAST(NULL AS INT)'}`)).recordset;
+  /* v11.08: chỉ PhieuChi mới có KhoanVayID (migration_v933). Dò cột — chưa chạy migration thì câu
+     SQL KHÔNG nhắc tới cột đó một chữ nào, sổ quỹ chạy y như trước bản này. */
+  /* v11.19: giải ngân nay là CẶP thu–chi ⇒ chỉ trừ phiếu chi giải ngân MỒ CÔI (không có vế thu). */
+  const cotVay = (await coCot(pool, 'PhieuChi', 'KhoanVayID'))
+    ? tienVay.sqlCoGiaiNganVay('', await coCotChuyenThang(pool)) : null;
   const chi = (await pool.request().query(`
-    SELECT HinhThuc, ${cot} AS TaiKhoanNHID, SUM(SoTien) AS Tien, COUNT(*) AS SoPhieu
-    FROM PhieuChi GROUP BY HinhThuc, ${coNH ? 'TaiKhoanNHID' : 'CAST(NULL AS INT)'}`)).recordset;
+    SELECT HinhThuc, ${cot} AS TaiKhoanNHID, ${cotVay || '0'} AS LaGiaiNganVay, SUM(SoTien) AS Tien, COUNT(*) AS SoPhieu
+    FROM PhieuChi GROUP BY HinhThuc, ${coNH ? 'TaiKhoanNHID' : 'CAST(NULL AS INT)'}${cotVay ? ', ' + cotVay : ''}`)).recordset;
   const nh = coNH ? (await pool.request().query(
     'SELECT TaiKhoanNHID, TenNganHang, SoTaiKhoan, ChuTaiKhoan, SoDuDauKy FROM DanhMucTaiKhoanNganHang ORDER BY TenNganHang')).recordset : [];
 
@@ -1717,14 +1832,23 @@ async function tinhSoQuy(pool) {
      cap thi = 0; khac 0 nghia la co phieu thu chuyen thang chua co phieu chi di kem (du lieu ghi
      truoc migration_v675), can ra soat. */
   const ctThu = tong(thu, x => laChuyenThang(x.HinhThuc)), ctChi = tong(chi, x => laChuyenThang(x.HinhThuc));
+  /* 🔴 v11.08 (Nguyen 22/12/2026: *"tiền vay trả nợ thẳng ncc không về quỹ"*).
+     Giải ngân vay cũng là 'Chuyển thẳng' nhưng CHỈ CÓ VẾ CHI — vế đối ứng là dư nợ ở bảng KhoanVay,
+     không phải phiếu thu (xem utils/khoanVay.js). Không trừ ra thì `soDu` của dòng này âm đúng bằng
+     khoản vay, mà ghi chú ngay trên kia lại bảo "khác 0 nghĩa là có phiếu thu chưa có phiếu chi đi
+     kèm, cần rà soát" ⇒ người đọc đi tìm một lỗi không hề tồn tại.
+     Hai cột thu/chi GIỮ NGUYÊN cả phần vay (tiền đó có đi thật, giấu đi là nói dối); chỉ `soDu` —
+     tức PHẦN LỆCH CẶP — mới cộng bù lại. */
+  const gnChi = tong(chi, x => laChuyenThang(x.HinhThuc) && tienVay.laGiaiNganVay(x));
   if (ctThu || ctChi) {
     quy.push({
       loai: 'ChuyenThang', ten: 'Chuyển thẳng (không qua quỹ)', soTaiKhoan: '', dauKy: 0,
-      khongVaoTong: true, thu: ctThu, chi: ctChi,
-      soPhieuThu: dem(thu, x => laChuyenThang(x.HinhThuc)), soPhieuChi: dem(chi, x => laChuyenThang(x.HinhThuc))
+      khongVaoTong: true, thu: ctThu, chi: ctChi, giaiNganVay: gnChi,
+      soPhieuThu: dem(thu, x => laChuyenThang(x.HinhThuc)), soPhieuChi: dem(chi, x => laChuyenThang(x.HinhThuc)),
+      soPhieuGiaiNganVay: dem(chi, x => laChuyenThang(x.HinhThuc) && tienVay.laGiaiNganVay(x))
     });
   }
-  quy.forEach(q => { q.soDu = Math.round((q.dauKy + q.thu - q.chi) * 100) / 100; });
+  quy.forEach(q => { q.soDu = Math.round((q.dauKy + q.thu - q.chi + (q.giaiNganVay || 0)) * 100) / 100; });
   return { quy, coNH };
 }
 router.get('/soquy', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'soquy'), async (req, res) => {
@@ -1954,7 +2078,12 @@ async function soChiTietNhaGiaCong(pool, id, opt) {
   const dongGC = gc.map(r => ({
     Ngay: r.Ngay, SoPhieu: r.MaDH || '', Loai: 'Gia công',
     PhatSinh: so(r.ThanhTien), ThanhToan: 0,
-    DienGiai: [r.TenHangMuc, r.TenSanPham, `SL nhận ${so(r.SoLuongNhan)} × ${so(r.DonGia)}`].filter(Boolean).join(' · '),
+    /* v10.86a: lệnh giao gia công trọn gói tính theo SL NHẬP KHO, không phải SL nhận ở Nhận gia
+       công (lệnh đó không đi qua công đoạn NGC). Ghi đúng tên con số, kẻo kế toán đi tìm "SL nhận"
+       ở màn Nhận gia công và không thấy đâu. */
+    DienGiai: [r.TenHangMuc, r.TenSanPham,
+      `${Number(r.LaGiaoTronGoi) === 1 ? 'SL nhập kho' : 'SL nhận'} ${so(r.SoLuongNhan)} × ${so(r.DonGia)}`
+    ].filter(Boolean).join(' · '),
     /* KHONG co CtLoai/CtID: day khong phai chung tu rieng, no la dong ghi nhan tren LENH SX.
        Dat CtLoai bua se lam o so phieu bam duoc roi bao "khong mo duoc chung tu". */
     CtLoai: null, CtID: null
@@ -2544,6 +2673,80 @@ async function sheetSoKeToan(pool, wb, tienIch, opt) {
 }
 
 /* ================================================================================================
+   v10.96 — TÓM TẮT CÔNG NỢ MỘT KHÁCH: MỘT CÔNG THỨC, MỌI NƠI DÙNG.
+
+   Trước bản này bốn con số (tổng bán / điều chỉnh / đã thu / hàng trả lại) được viết HAI lần —
+   một trong fileCongNoKhach() để dựng Excel, một trong GET /hoithoai/:tid/congno của zalocanhan.js
+   để hiện "💰 Nợ:" cạnh tên khách. Bản này thêm đường thứ ba (ảnh công nợ gửi Zalo), mà ba bản
+   chép tay của một công thức TIỀN thì sớm muộn lệch nhau (CLAUDE.md §0.2, và đúng bài học v10.66
+   "một câu hỏi nghiệp vụ = một câu SQL, viết MỘT lần"). Nay gom về đây.
+
+   `rows` phải là kết quả soChiTietKH (MỚI → CŨ, đã có cột LuyKe). KHÔNG tự truy vấn lại.
+   ================================================================================================ */
+function tomTatCongNoKH(rows, conNoDenNgay) {
+  const ds = Array.isArray(rows) ? rows : [];
+  const tongLoai = (loai, cotTien) => lam2(ds.filter(r => r.Loai === loai).reduce((s, r) => s + so(r[cotTien]), 0));
+  /* Lũy kế theo tháng: duyệt CŨ → MỚI (ds đang MỚI → CŨ), lấy LuyKe của chứng từ cuối tháng. */
+  const theoThang = new Map();
+  ds.slice().reverse().forEach(r => {
+    const x = new Date(r.Ngay); if (isNaN(x)) return;
+    const k = `${x.getUTCFullYear()}-${hai(x.getUTCMonth() + 1)}`;
+    if (!theoThang.has(k)) theoThang.set(k, { Thang: `${hai(x.getUTCMonth() + 1)}/${x.getUTCFullYear()}`, Tang: 0, Giam: 0, CuoiThang: 0 });
+    const t = theoThang.get(k);
+    const ps = so(r.PhatSinh);
+    if (ps > 0) t.Tang += ps; else t.Giam += -ps;
+    t.Giam += so(r.ThanhToan);
+    t.CuoiThang = so(r.LuyKe);
+  });
+  return {
+    ban: tongLoai('Phiếu bán hàng', 'PhatSinh'),
+    dieuChinh: tongLoai('Điều chỉnh', 'PhatSinh'),
+    daThu: tongLoai('Phiếu thu', 'ThanhToan'),
+    traLai: -tongLoai('Phiếu nhập lại', 'PhatSinh'),
+    conNo: lam2(conNoDenNgay),
+    soChungTu: ds.length,
+    theoThang: [...theoThang.values()].map(t => ({ Thang: t.Thang, Tang: lam2(t.Tang), Giam: lam2(t.Giam), CuoiThang: lam2(t.CuoiThang) }))
+  };
+}
+
+/* v10.96 — DỮ LIỆU công nợ một khách cho màn Zalo dựng ẢNH (Nguyen 21/12: gửi ảnh chụp thay file Excel).
+   Trả DỮ LIỆU chứ không trả HTML: phần chữ của khách (tên, số phiếu, diễn giải) phải đi qua
+   escapeHtml của frontend như mọi màn khác — dựng HTML ở máy chủ là mở một đường chèn mã mới vào
+   đúng chỗ trình duyệt gán innerHTML. Cùng nguồn soChiTietKH + tomTatCongNoKH với bản Excel nên
+   ảnh và file không thể lệch số. */
+async function soLieuCongNoKhach(pool, opt) {
+  const ten = String((opt && opt.ten) || '').trim();
+  if (!ten) throw new Error('Thiếu tên khách.');
+  const denNgay = /^\d{4}-\d{2}-\d{2}$/.test(String((opt && opt.denNgay) || '')) ? String(opt.denNgay) : '';
+  const kieu = (opt && opt.kieu) === 'tonghop' ? 'tonghop' : 'chitiet';
+  const d = await soChiTietKH(pool, ten, '', denNgay);
+  const rows = Array.isArray(d.rows) ? d.rows : [];
+  const t = tomTatCongNoKH(rows, denNgay ? d.duCuoiKy : d.conNo);
+  /* DATE qua useUTC = nửa đêm UTC ⇒ cắt chuỗi ISO là ĐÚNG ngày. KHÔNG dùng toLocaleDateString ở
+     máy chủ (múi giờ tiến trình khác múi giờ người xem là lệch một ngày — bài học §5 về DATE). */
+  const ngayChuoi = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10));
+  /* 🔴 v11.05 — TRẢ ĐÚNG HÌNH DẠNG MÀ MÀN CÔNG NỢ ĐANG ĐỌC.
+     Ảnh công nợ nay do ModuleCongNo.bangCongNoHtml() dựng (cùng hàm với bảng trên màn), nên câu
+     trả lời ở đây phải khớp ĐÚNG các khoá nó đọc: rows / tuNgay / denNgay / duDauKy / duCuoiKy /
+     conNo. Đổi tên một khoá ở đây là ảnh ra trống mà không ai báo lỗi.
+     LUÔN trả `rows` (không còn phân biệt chi tiết / tổng hợp): ảnh gửi khách CHỈ CÓ MỘT kiểu —
+     chụp bảng công nợ. Hai kiểu tổng hợp/chi tiết chỉ còn dùng cho FILE EXCEL tải về. */
+  return {
+    ten, kieu,
+    tuNgay: '', denNgay,
+    conNo: t.conNo, duDauKy: 0, duCuoiKy: lam2(d.duCuoiKy),
+    soChungTu: t.soChungTu,
+    ban: t.ban, dieuChinh: t.dieuChinh, daThu: t.daThu, traLai: t.traLai,
+    theoThang: t.theoThang,
+    rows: rows.map(r => ({
+      Ngay: ngayChuoi(r.Ngay), Loai: r.Loai, SoPhieu: r.SoPhieu,
+      PhatSinh: so(r.PhatSinh), ThanhToan: so(r.ThanhToan), LuyKe: so(r.LuyKe),
+      DienGiai: r.DienGiai, LaHangMau: r.LaHangMau ? 1 : 0
+    }))
+  };
+}
+
+/* ================================================================================================
    v10.43 (Nguyen 1/12: "Từ hộp thoại Zalo có chỗ xuất file công nợ đến ngày. Lựa chọn chi tiết hay tổng
    hợp rồi gửi file luôn, không phải lưu ra"): FILE EXCEL CÔNG NỢ MỘT KHÁCH → Buffer (không có `res`) để
    routes/zalocanhan.js gửi thẳng cho khách qua Zalo hoặc trả về tải.
@@ -2573,8 +2776,9 @@ async function fileCongNoKhach(pool, opt) {
       { header: 'Còn nợ cuối tháng', key: 'CuoiThang', width: 20 }
     ];
     dauTrang(ws, cot.length, 'BẢNG TỔNG HỢP CÔNG NỢ KHÁCH HÀNG', ['Khách hàng: ' + ten, 'Tính đến ngày: ' + (denNgay ? ngayVN(denNgay) : ngayVN(new Date()))]);
-    const tongLoai = (loai, cotTien) => lam2(rows.filter(r => r.Loai === loai).reduce((s, r) => s + so(r[cotTien]), 0));
-    const ban = tongLoai('Phiếu bán hàng', 'PhatSinh'), dc = tongLoai('Điều chỉnh', 'PhatSinh'), thu = tongLoai('Phiếu thu', 'ThanhToan'), tra = -tongLoai('Phiếu nhập lại', 'PhatSinh');
+    // v10.96: bốn số này lấy từ tomTatCongNoKH() — cùng hàm với ảnh công nợ gửi Zalo, không chép công thức.
+    const tt = tomTatCongNoKH(rows, conNoDenNgay);
+    const ban = tt.ban, dc = tt.dieuChinh, thu = tt.daThu, tra = tt.traLai;
     const dongTT = (nhan, tien, dam) => { const r = ws.addRow([nhan, '', '', tien]); ws.mergeCells(r.number, 1, r.number, 3); r.getCell(4).numFmt = '#,##0'; if (dam) r.font = { bold: true }; return r; };
     const dauTT = ws.rowCount + 1;
     dongTT('Tổng tiền hàng (phiếu bán hàng)', ban);
@@ -2586,20 +2790,9 @@ async function fileCongNoKhach(pool, opt) {
     ws.addRow([]);
     const r0 = ws.addRow(['Diễn biến theo tháng']); r0.font = { bold: true };
     const dongTD = dongTieuDeCot(ws, cot).number;
-    /* Lũy kế theo tháng: duyệt CŨ → MỚI (rows đang MỚI → CŨ), lấy LuyKe của chứng từ cuối tháng. */
-    const theoThang = new Map();
-    rows.slice().reverse().forEach(r => {
-      const x = new Date(r.Ngay); if (isNaN(x)) return;
-      const k = `${x.getUTCFullYear()}-${hai(x.getUTCMonth() + 1)}`;
-      if (!theoThang.has(k)) theoThang.set(k, { Thang: `${hai(x.getUTCMonth() + 1)}/${x.getUTCFullYear()}`, Tang: 0, Giam: 0, CuoiThang: 0 });
-      const t = theoThang.get(k);
-      const ps = so(r.PhatSinh);
-      if (ps > 0) t.Tang += ps; else t.Giam += -ps;
-      t.Giam += so(r.ThanhToan);
-      t.CuoiThang = so(r.LuyKe);
-    });
-    const dsThang = [...theoThang.values()];
-    if (dsThang.length) dsThang.forEach(t => ws.addRow({ Thang: t.Thang, Tang: lam2(t.Tang), Giam: lam2(t.Giam), CuoiThang: lam2(t.CuoiThang) }));
+    // v10.96: bảng theo tháng cũng từ tomTatCongNoKH() — số đã làm tròn sẵn trong đó.
+    const dsThang = tt.theoThang;
+    if (dsThang.length) dsThang.forEach(t => ws.addRow({ Thang: t.Thang, Tang: t.Tang, Giam: t.Giam, CuoiThang: t.CuoiThang }));
     else ws.addRow(['(chưa có chứng từ nào)']);
     ketBang(ws, cot.length, dongTD);
   } else {
@@ -3126,11 +3319,27 @@ router.get('/export', requireAuth, requirePermission('CONGNO', 'view'), async (r
 });
 
 module.exports = router;
+/* v10.61 — Trợ lý AI rà soát (utils/aiAudit/gomDuLieu.js) tái dùng hai công thức công nợ này.
+   Gắn lên router, không đổi `module.exports`. */
+router.congNoKhachHang = congNoKhachHang;
+router.congNoNCC = congNoNCC;
 /* v10.43: màn Zalo bán hàng (routes/zalocanhan.js) hiện "Công nợ hiện tại" của khách đã gắn — dùng ĐÚNG sổ chi tiết
    này (Bán + ĐC − Đã thu − Hàng trả lại, lọc theo TÊN khách như mọi màn), KHÔNG chép công thức thành bản thứ tư
    (bài học 19/11: ba bản chép tay lệch 640 triệu — xem reference phai_thu_khach_mot_cong_thuc_ba_man). */
+/* v11.19: routes/khoanvay.js sinh SỐ PHIẾU CHI khi trả lãi/gốc và khi giải ngân. Dùng LẠI đúng
+   hàm này — chép một bản thứ hai là hai nơi cùng cấp số, trùng số phiếu ngay lần đầu có hai người
+   thao tác cùng lúc (§0.2). */
+module.exports.sinhSoPhieu = sinhSoPhieu;
+/* v11.19: GIẢI NGÂN vay = cặp chuyển thẳng (thu từ vay → chi thẳng NCC). Vế chi sinh bằng ĐÚNG hàm
+   này — cùng cột, cùng hai dây nối PhieuThuKemID/PhieuChiKemID, nên xoá/chặn sửa đi theo cặp y như
+   phiếu thu chuyển thẳng của khách (v6.54). */
+module.exports.taoPhieuChiKemChuyenThang = taoPhieuChiKemChuyenThang;
+module.exports.coCotChuyenThang = coCotChuyenThang;
 module.exports.soChiTietKH = soChiTietKH;
-module.exports.fileCongNoKhach = fileCongNoKhach;   // v10.43: file Excel công nợ một khách (Buffer) — gửi qua Zalo / tải về
+module.exports.fileCongNoKhach = fileCongNoKhach;
+// v10.96: dữ liệu công nợ một khách cho màn Zalo dựng ẢNH (cùng nguồn với file Excel — không thể lệch số).
+module.exports.soLieuCongNoKhach = soLieuCongNoKhach;
+module.exports.tomTatCongNoKH = tomTatCongNoKH;   // v10.43: file Excel công nợ một khách (Buffer) — gửi qua Zalo / tải về
 /* v7.34: mo cho utils/kiem_so_ke_toan.js kiem chung phan VE bang du lieu gia (khong can CSDL).
    Chi de kiem thu - khong route nao dung den. */
 module.exports.__kiemThu = {

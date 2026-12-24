@@ -1,0 +1,13 @@
+# QLNoiBo v10.88 — worker AI phát hiện cháy/khói (Windows 10, Python 3.10–3.12)
+# Cài:  cd services\fire_detector  &&  python -m venv .venv  &&  .venv\Scripts\pip install -r requirements.txt
+#
+# CPU Intel (không GPU): giữ nguyên; bật PCCC_OPENVINO=1 trong backend\.env để nhanh hơn 2–4 lần.
+# GPU NVIDIA: cài torch bản CUDA TRƯỚC theo https://pytorch.org/get-started/locally/ rồi mới cài file này.
+ultralytics>=8.3,<9
+opencv-python-headless>=4.9,<5
+numpy>=1.26,<3
+pyodbc>=5.0,<6
+requests>=2.31,<3
+python-dotenv>=1.0,<2
+# OpenVINO runtime — chỉ cần khi PCCC_OPENVINO=1 (ultralytics tự gọi khi export/nạp)
+openvino>=2024.0

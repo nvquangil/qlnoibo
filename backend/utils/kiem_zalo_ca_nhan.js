@@ -283,7 +283,12 @@ kiem('🔴 zalocanhan /khachhang = CRUD cua Danh muc duoi quyen KHOHANG + chuc n
   /router\.use\('\/khachhang', requireAuth, requireChucNang\('KHOHANG', 'zalo'\)/.test(rZS) && /moduleCode: 'KHOHANG'/.test(rZS) && /req\.method === 'GET' \|\| req\.method === 'POST'/.test(rZS) && /status\(405\)/.test(rZS));
 /* ---- v10.39: anh khach gui tai ve may chu ---- */
 kiem('🔴 tin DEN co dinh kem => xep hang tai ve zalo_files (nhan_<ID>.<duoi>), tin MINH gui thi khong (v10.44: nhom tat nhan anh thi anh/video khong tai)', /if \(!t\.tuToi && t\.url && \/photo\|file\|video\|voice\/i\.test\(t\.loai\) && \(nhanAnh \|\| !laMedia\)\) henTaiDinhKem/.test(uZS) && /'nhan_' \+ v\.id \+ '\.'/.test(uZS));
-kiem('chi tai tu host Zalo, tran 25MB, loi thi GIU link CDN, tat bang ZALO_LUU_DINH_KEM=0', /function hostZalo/.test(uZS) && /TRAN_TEP_TAI = 25 \* 1024 \* 1024/.test(uZS) && /giu link CDN/.test(uZS) && /ZALO_LUU_DINH_KEM/.test(uZS));
+kiem('chi tai tu host Zalo, tran 25MB, loi thi GIU link CDN, co co ZALO_LUU_DINH_KEM', /function hostZalo/.test(uZS) && /TRAN_TEP_TAI = 25 \* 1024 \* 1024/.test(uZS) && /giu link CDN/.test(uZS) && /ZALO_LUU_DINH_KEM/.test(uZS));
+/* v10.96: mac dinh DOI thanh KHONG TAI anh/tep khach gui ve may chu (o dia may chu day thi MOI
+   chuc nang tai anh chet cung luc). Kiem NGUYEN VAN chuoi mac dinh, vi day la mot ky tu duy nhat
+   ('1' -> '0') ma doi nham thi khong ai thay: anh van hien (link CDN), chi la vai thang nua het han. */
+kiem('v10.96 MAC DINH la KHONG tai dinh kem ve may chu (bat lai bang ZALO_LUU_DINH_KEM=1)',
+     uZS.includes("ZALO_LUU_DINH_KEM || '0'") && !uZS.includes("ZALO_LUU_DINH_KEM || '1'"));
 kiem('tai xong doi DinhKemUrl sang duong noi bo + day SSE zalo-dinh-kem', /SET DinhKemUrl = @url, DinhKemThumb = COALESCE\(@thumb, DinhKemThumb\)/.test(uZS) && /'zalo-dinh-kem'/.test(uZS));
 kiem('hang doi TUAN TU (mot luc mot tep), khong ban hang loat ve Zalo', /while \(hangDoiTai\.length\)/.test(uZS) && !/Promise\.all\(hangDoiTai/.test(uZS));
 kiem('danh sach tin AN tin DaXoa (khi co cot), chua co cot thi nhu cu', /AND DaXoa = 0/.test(rZS) && /CAST\(0 AS BIT\) AS DaXoa/.test(rZS));
@@ -292,6 +297,25 @@ kiem('🔴 /hoithoai: JOIN KhachHangZalo KHONG con loc LaNhom = 0 (nhom gan khac
 kiem('goiykhach: nhom KHONG hoi Zalo thong tin nguoi (tid la ma nhom); goi y khach da gan voi THANH VIEN tung nhan (chi tra CSDL)',
   /if \(!laNhom\) \{ try \{ const h = await Zc\.thongTinNguoi\(uid, tid\)/.test(rZS) && /kz\.ZaloUID IN \(SELECT m\.NguoiGuiUID FROM UserZaloMessages m WHERE m\.UserID = @u AND m\.ThreadID = @tid AND m\.TuToi = 0/.test(rZS) && /QuaThanhVien: 1/.test(rZS));
 kiem('/hoithoai/:tid/khach khong chan nhom (ZaloUID giu ma nhom nhu ma nguoi, khong doi bang)', !/LaNhom/.test(rZS.slice(rZS.indexOf("'/hoithoai/:tid/khach'"), rZS.indexOf("'/hoithoai/:tid/congno'"))));
+/* ---- v10.66 + v10.67: nhom ma 1 user da gan khach thi MOI user thay va dung duoc (Nguyen 5/12/2026) ---- */
+kiem('🔴 v10.67: dieu kien "cung nhom that" viet MOT lan (DK_CUNG_NHOM + DK_NHOM_CO_TEN), KHONG lap cau SQL',
+  /const DK_CUNG_NHOM = `/.test(rZ) && /const DK_NHOM_CO_TEN = `/.test(rZ)
+  && (rZS.match(/\$\{DK_CUNG_NHOM\}/g) || []).length >= 2 && (rZS.match(/\$\{DK_NHOM_CO_TEN\}/g) || []).length >= 2);
+kiem('🔴 v10.67: chi suy cho NHOM (LaNhom = 1 ca hai dau) + bo khoang trang thua (LTRIM/RTRIM) — khong suy cho hoi thoai 1-1',
+  /t2\.LaNhom = 1 AND t2\.ThreadID <> t\.ThreadID/.test(rZ) && /LTRIM\(RTRIM\(t2\.TenHienThi\)\) = LTRIM\(RTRIM\(t\.TenHienThi\)\)/.test(rZ) && /t\.LaNhom = 1 AND LTRIM\(RTRIM\(ISNULL\(t\.TenHienThi/.test(rZ));
+kiem('🔴 v10.67: khachCuaThread() tra { KhachHangID, TenKhachHang, SuyRa } — tra thang ZaloUID TRUOC, suy sau',
+  /async function khachCuaThread\(pool, tid, uid\)/.test(rZS) && /SuyRa: false/.test(rZS) && /SuyRa: true/.test(rZS));
+kiem('🔴 v10.67: /congno VA dungFileCongNo DUNG CHUNG khachCuaThread — het canh danh sach co khach ma Cong no trong',
+  /const kh = await khachCuaThread\(pool, tid, uidCua\(req\)\)/.test(rZS) && /async function dungFileCongNo\(pool, tid, q, uid\)/.test(rZS) && /const kh = await khachCuaThread\(pool, tid, uid\)/.test(rZS)
+  && !/SELECT kh\.KhachHangID, kh\.TenKhachHang FROM KhachHangZalo kz JOIN KhachHang kh/.test(rZS));
+kiem('🔴 v10.67: ca hai route tai/gui file cong no deu truyen uid vao dungFileCongNo (thieu uid = suy sai nguoi)',
+  /dungFileCongNo\(await getPool\(\), String\(req\.params\.tid\), req\.query \|\| \{\}, uidCua\(req\)\)/.test(rZS) && /dungFileCongNo\(pool, tid, b, uidCua\(req\)\)/.test(rZS));
+kiem('🔴 v10.67: CHI SUY LUC DOC — khachCuaThread khong INSERT/UPDATE/DELETE gi (khong backfill lén)',
+  !/(INSERT|UPDATE|DELETE)/i.test(rZS.slice(rZS.indexOf('async function khachCuaThread'), rZS.indexOf("router.get('/hoithoai'"))));
+kiem('v10.67: "Bo gan" chi xoa dong CUA CHINH thread nay, con suy ra tu nguoi khac thi NOI RA (canhBao + suyRa)',
+  /DELETE FROM KhachHangZalo WHERE ZaloUID = @tid/.test(rZS) && /canhBao: con && con\.SuyRa/.test(rZS) && /suyRa: con && con\.SuyRa/.test(rZS));
+kiem('frontend: nhan "(theo nhom cung ten)" khi khach la suy ra; bo gan ma con suy ra thi hien lai + toast canhBao',
+  /KhachSuyRa \? ' <span style="opacity:\.7;font-weight:400;">\(theo nhóm cùng tên\)<\/span>' : ''/.test(fZ) && /const sr = r\.suyRa \|\| null;/.test(fZS) && /toast\(r\.canhBao \|\| 'Đã bỏ gắn\.'/.test(fZ));
 /* ---- v10.43: cong no hien tai canh khach (Nguyen 1/12) — DUNG LAI so chi tiet cua congno.js, khong chep cong thuc ---- */
 const rCN = doc('backend', 'routes', 'congno.js');
 kiem('🔴 congno.js export soChiTietKH (mot cong thuc phai thu — bai hoc 640 trieu 19/11)', /module\.exports\.soChiTietKH = soChiTietKH;/.test(boCommentJs(rCN)));
@@ -305,9 +329,32 @@ kiem('🔴 congno.js: fileCongNoKhach(pool, {ten, denNgay, kieu}) -> Buffer; chi
 kiem('fileCongNoKhach lay so tu soChiTietKH(pool, ten, \'\', denNgay) (duCuoiKy = con no den ngay) — khong SUM tu viet', /const d = await soChiTietKH\(pool, ten, '', denNgay\);/.test(rCNS) && /denNgay \? d\.duCuoiKy : d\.conNo/.test(rCNS));
 kiem('sheetChiTietPBH / sheetPhieuThu nhan them denNgay TUY CHON (khong truyen = nhu cu)', /async function sheetChiTietPBH\(pool, wb, tienIch, khach, denNgay\)/.test(rCNS) && /async function sheetPhieuThu\(pool, wb, tienIch, khach, denNgay\)/.test(rCNS) && /AND p\.NgayBan <= @den/.test(rCNS) && /t\.NgayThu <= @den/.test(rCNS));
 kiem('🔴 zalocanhan: POST /hoithoai/:tid/congno/gui dung Zc.guiTin voi buffer (gui thang, khong luu /uploads); GET …/congno/excel tai ve', /router\.post\('\/hoithoai\/:tid\/congno\/gui', BAO_VE/.test(rZS) && /Zc\.guiTin\(uidCua\(req\), tid, !!th\.LaNhom, nd, \{ buffer: f\.buffer, filename: f\.tenFile/.test(rZS) && /router\.get\('\/hoithoai\/:tid\/congno\/excel', BAO_VE/.test(rZS) && /require\('\.\/congno'\)\.fileCongNoKhach/.test(rZS));
-kiem('frontend: hop Gui file cong no (den ngay, tong hop/chi tiet, loi nhan) -> POST …/congno/gui; nut o cot phai + link o dau chat; cong no hien tai co cache 2 phut + ↻',
-  /function moGuiCongNo\(\)/.test(fZ) && /\/congno\/gui'/.test(fZ) && /name="zlCnKieu" value="tonghop" checked/.test(fZ) && /class="btn small secondary zl-congno-gui"/.test(fZ) && /class="zl-congno-gui" style="font-size:12px;"/.test(fZ)
+/* v10.96 — ĐỔI HÀNH VI: hộp này nay GỬI ẢNH CHỤP, không gửi file Excel nữa (Nguyen 21/12/2026).
+   Phép kiểm cũ ghim `POST …/congno/gui` nên thành ĐỎ. Theo §5 (bài học v10.74→v10.75): KHÔNG xoá
+   phép kiểm — đảo nó thành phép kiểm NGƯỢC, bảo đảm đường cũ đã biến mất về mặt CÚ PHÁP.
+   Phần phủ định soi `fZS` (BẢN ĐÃ BỎ COMMENT), vì ghi chú trong mã có trích lại chính chữ
+   "/congno/gui" để giải thích vì sao giữ route đó ở máy chủ — soi bản thô là đỏ oan (§2). */
+kiem('frontend v10.96: hop Gui ANH cong no (den ngay, tong hop/chi tiet, loi nhan) -> GET …/congno/du-lieu + guiAnhTuHtml; KHONG con goi POST …/congno/gui; nut o cot phai + link o dau chat; cong no hien tai co cache 2 phut + ↻',
+  /function moGuiCongNo\(\)/.test(fZ) && /function htmlCongNoKhach\(d\)/.test(fZ)
+  && /\/congno\/du-lieu\?denNgay=/.test(fZS) && /guiAnhTuHtml\(htmlCongNoKhach\(d\)/.test(fZS)
+  && !/congno\/gui', \{ denNgay/.test(fZS)
+  && /name="zlCnKieu" value="tonghop" checked/.test(fZ) && /class="btn small secondary zl-congno-gui"/.test(fZ) && /class="zl-congno-gui" style="font-size:12px;"/.test(fZ)
   && /const congNoTheoThread = new Map\(\)/.test(fZ) && /2 \* 60e3/.test(fZ) && /\/congno'\)\)\.data/.test(fZ));
+/* Ảnh công nợ phải đi ĐÚNG đường ảnh phiếu bán hàng đang đi, và số phải từ ĐÚNG hàm dựng Excel —
+   hai bản chép tay của một công thức TIỀN là chỗ lệch không ai thấy (§0.2). */
+kiem('v10.96 backend: congno.js co tomTatCongNoKH + soLieuCongNoKhach va DEU export; fileCongNoKhach DUNG LAI tomTatCongNoKH chu khong tu tinh lai',
+  /function tomTatCongNoKH\(rows, conNoDenNgay\)/.test(rCNS) && /async function soLieuCongNoKhach\(pool, opt\)/.test(rCNS)
+  && /module\.exports\.soLieuCongNoKhach = soLieuCongNoKhach;/.test(rCNS)
+  && /const tt = tomTatCongNoKH\(rows, conNoDenNgay\);/.test(rCNS)
+  && (rCNS.split("const tongLoai = (loai, cotTien)").length - 1) === 1);   // DUNG MOT ban cong thuc, khong chep them
+kiem('v10.96 backend: route GET /hoithoai/:tid/congno/du-lieu dung khachCuaThread + require luoi congno.js, thieu ham thi bao 503 NOI RO phai copy file nao',
+  /router\.get\('\/hoithoai\/:tid\/congno\/du-lieu', BAO_VE/.test(rZS) && /khachCuaThread\(pool, String\(req\.params\.tid\), uidCua\(req\)\)/.test(rZS)
+  && /require\('\.\/congno'\)\.soLieuCongNoKhach/.test(rZS) && /chưa có soLieuCongNoKhach/.test(rZ));
+kiem('v11.05 frontend: anh cong no van di qua guiAnhTuHtml, va BANG do ModuleCongNo dung (khong con ban thu hai trong module.zalo.js)',
+  fZS.indexOf('await guiAnhTuHtml(htmlCongNoKhach(d), tenFile, oChu.value.trim())') >= 0
+  && fZS.indexOf('mcn.bangCongNoHtml(d, d.ten, { choAnh: true })') >= 0
+  && fZ.indexOf('<th>Phát sinh</th>') < 0);
+
 kiem('frontend: cuoc goi ve bong bong "goi" (xam, nghieng), tin cu "sendBubbleMessage" doi luc ve; tin cuoi o danh sach cung doi', /const laGoi = \/call\/i\.test\(loai\) \|\| laChuCuocGoi\(t\.NoiDung\);/.test(fZ) && /\.zl-b\.goi\{/.test(fZ) && /chuTinCuoi\(h\.TinCuoi\)/.test(fZ));
 /* ---- v10.41: canh don dat → SSE 'don-dat-doi' (Nguyen 30/11: "luon luon dong bo don dat") ---- */
 let CD = null;
@@ -368,7 +415,8 @@ kiem('#MaHang trong tin bam duoc (chi khi ma co that trong the kho)', /hang\.maS
 kiem('ngay cua DATETIME2 cat chuoi, KHONG qua Date() (bay +7)', /function ngayChuoi/.test(fZS) && !/Date\.parse\(d\.ThoiGian/.test(fZS));
 kiem('QR: tu doi ma khi het han, co nut Huy, canh bao khoa tai khoan + khong mo Zalo Web', /het-han/.test(fZS) && /zlQRHuy/.test(fZS) && /không mở Zalo Web/.test(fZ));
 kiem('chat.js co ChatNoiBo.nghe() + gan cho ca nguoi dang ky TRUOC khi mo duong', /nghe,/.test(fChat) && /nguoiNgheNgoai\.forEach\(n => es\.addEventListener/.test(fChat));
-kiem('module.khohang.js: tab zalo + uy quyen ModuleZalo + export moPhieuTuDon/moXemPhieuBanHang/htmlPhieuBanHangDayDu', /key: 'zalo'/.test(fKho) && /window\.ModuleZalo\.render\(container, user, activeTab\)/.test(fKho) && /moPhieuTuDon, moXemPhieuBanHang, htmlPhieuBanHangDayDu \}/.test(fKho));
+kiem('module.khohang.js: tab zalo + uy quyen ModuleZalo + export moPhieuTuDon/moXemPhieuBanHang/htmlPhieuBanHangDayDu', /key: 'zalo'/.test(fKho) && /window\.ModuleZalo\.render\(container, user, activeTab\)/.test(fKho) && /moPhieuTuDon, moXemPhieuBanHang, htmlPhieuBanHangDayDu/.test(fKho)
+  && /quyenSuaPhieuBanHang, moSuaPhieuBanHang \}/.test(fKho));   // v10.96: them 2 ham cho nut Sua phieu o so cong no
 /* #MaDon = SO PHIEU BH (Nguyen 27/11). Anh phieu dung tu DUNG HTML ban in — khong co ban HTML thu hai. */
 kiem('🔴 #SoPhieu (PX/PBH + so) bam duoc -> tra /phieubh/tim -> xem / gui anh', /\(\?:PX\|PBH\)\\d\{3,\}/.test(fZ) && /function moPhieuTheoSo/.test(fZS) && /\/phieubh\/tim\?so=/.test(fZS));
 kiem('🔴 anh phieu dung tu htmlPhieuBanHangDayDu cua module.khohang — KHONG co HTML phieu thu hai trong module.zalo', /mk\.htmlPhieuBanHangDayDu\(h, ct\)/.test(fZS) && !/PHIẾU XUẤT KHO/.test(fZ));
@@ -505,6 +553,19 @@ const mig919 = doc('database', 'migration_v919.sql');
 kiem('🔴 migration_v919: 6 cot (TatThongBao, TatTBDen, DaGhim, NhanZalo, LuuTru, TrangThaiLuc) deu gac COL_LENGTH, chan neu chua co v914',
   ['TatThongBao', 'TatTBDen', 'DaGhim', 'NhanZalo', 'LuuTru', 'TrangThaiLuc'].every(c => new RegExp("IF COL_LENGTH\\('dbo\\.UserZaloThreads', '" + c + "'\\) IS NULL").test(mig919)) && /RAISERROR/.test(mig919));
 kiem('migration_v919 ghi ro MOT CHIEU (khong ghi nguoc len Zalo)', /MỘT CHIỀU/.test(mig919));
+
+/* ---- v10.46: anh phieu gui Zalo bi "loi cot" (Nguyen 2/12) ----
+   Hop dung anh dat `table-layout:fixed` cho MOI bang (de ten hang dai xuong dong). Bang dau phieu
+   dung `.phieu-form th { width:1% } + white-space:nowrap` — meo co-theo-chu CHI chay voi
+   table-layout:auto; dinh fixed thi 1% la ~7px THAT va nhan bi cat con mot net.
+   Kiem HANH VI: phai co luat tra rieng .phieu-form ve auto, VA phai huy luat @media 760px cua
+   style.css (ho dung anh luon rong 794px, khong lien quan be rong cua so). */
+kiem('🔴 anh phieu gui Zalo: bang dau phieu (.phieu-form) duoc tra ve table-layout:auto, khong dinh fixed cua bang chi tiet',
+  /\.zl-anhphieu table\.phieu-form\{table-layout:auto;\}/.test(fZ) && /\.zl-anhphieu \.phieu-form th\{width:auto;white-space:nowrap;\}/.test(fZ));
+kiem('anh phieu gui Zalo: huy @media 760px (display:block) trong hop dung anh — cua so hep khong duoc lam anh xep doc',
+  /@media \(max-width:760px\)\{[\s\S]{0,400}?\.zl-anhphieu \.phieu-form th,\.zl-anhphieu \.phieu-form td\{display:table-cell/.test(fZ));
+kiem('hop dung anh VAN giu table-layout:fixed cho bang chi tiet (ten hang dai phai xuong dong, khong keo gian bang)',
+  /\.zl-anhphieu table\{[^}]*table-layout:fixed;/.test(fZ));
 
 console.log('\n=== 6. index.html / m.html / server.js ===');
 const layV = (html, f) => { const m = html.match(new RegExp('<script src="/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)"')); return m ? m[1] : null; };

@@ -29,6 +29,36 @@ window.ModuleQLSX = (function () {
   // v5.0: them tab "Ra lenh san xuat" (tach rieng khoi "Danh sach don hang", chi hien voi nguoi co
   // quyen tao don) va "Don gia cong doan may" (man hinh danh muc/dinh gia, xem duoc voi ai co quyen
   // xem QLSX, chinh sua can quyen tao/sua tuong ung o tung nut).
+  /* v10.49 — ô "Nhân viên" của form Ghi sản lượng. Trả HTML; dù nhánh nào cũng có phần tử `#slfNV`
+     mang `.value` là NhanVienID, để chỗ lọc lệnh và chỗ Lưu đọc y như trước. */
+  function oNhanVienSanLuongHtml(nvAll, r) {
+    const ds = nvAll || [];
+    /* "Được ghi hộ" = admin, hoặc có chức năng QLSX/xemtatca (MacDinhCho = 0 — phải tick mới có).
+       Đọc `chucNangPerm` y như getTabs ở trên; KHÔNG có hàm coQuyenChucNang ở frontend.
+       Máy chủ bản cũ không trả chucNangPerm ⇒ coi như KHÔNG được ghi hộ — mặc định an toàn, và
+       đúng cái Nguyen yêu cầu ("chỉ hiện nhân viên theo user của mình"). */
+    const cnXTC = currentUser && currentUser.chucNangPerm ? currentUser.chucNangPerm['QLSX:xemtatca'] : null;
+    const ghiHo = !!(currentUser && (currentUser.isAdmin || (cnXTC && cnXTC.canView !== false)));
+    /* Sửa một dòng đã có thì GIỮ nhân viên của dòng đó, không ép về người đang đăng nhập — không thì
+       mở ra sửa ghi chú là đổi luôn chủ của dòng sản lượng (và đổi cả tiền công). */
+    const idGiu = r && r.NhanVienID != null ? Number(r.NhanVienID) : null;
+    const idToi = currentUser && currentUser.nhanVienId != null ? Number(currentUser.nhanVienId) : null;
+    const idChon = idGiu != null ? idGiu : idToi;
+    if (ghiHo) {
+      return `<select id="slfNV" style="width:100%;"><option value="">-- Chọn --</option>
+        ${ds.map(nv => `<option value="${nv.NhanVienID}" ${idChon != null && Number(nv.NhanVienID) === idChon ? 'selected' : ''}>${escapeHtml(nv.HoTen)}${nv.MaNhanVien ? ' (' + escapeHtml(nv.MaNhanVien) + ')' : ''}${nv.TenBoPhan ? ' — ' + escapeHtml(nv.TenBoPhan) : ''}</option>`).join('')}</select>
+        <div style="font-size:12px;color:#5f6368;margin-top:2px;">Bạn được ghi hộ người khác — mặc định đang là chính bạn.</div>`;
+    }
+    if (idChon == null) {
+      return `<input type="hidden" id="slfNV" value="">
+        <div style="color:#c0392b;font-size:13px;">Tài khoản của bạn <b>chưa được liên kết</b> với hồ sơ nhân viên nên chưa ghi sản lượng được.
+        Nhờ quản trị vào <i>Quản lý User → sửa tài khoản của bạn → chọn "Liên kết nhân viên"</i>.</div>`;
+    }
+    const nv = ds.find(x => Number(x.NhanVienID) === idChon);
+    return `<input type="hidden" id="slfNV" value="${idChon}">
+      <div style="padding:7px 10px;background:#f1f3f4;border-radius:6px;font-weight:600;">${escapeHtml(nv ? nv.HoTen : ('#' + idChon))}${nv && nv.MaNhanVien ? ' <span style="font-weight:400;color:#5f6368;">(' + escapeHtml(nv.MaNhanVien) + ')</span>' : ''}${nv && nv.TenBoPhan ? ' <span style="font-weight:400;color:#5f6368;">— ' + escapeHtml(nv.TenBoPhan) + '</span>' : ''}</div>`;
+  }
+
   function getTabs(user) {
     const perm = user.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true } : (user.permissions.QLSX || {});
     const tabs = [{ key: 'dashboard', label: 'Dashboard' }];
@@ -63,6 +93,14 @@ window.ModuleQLSX = (function () {
        visibleTabsOf() của app.js không ẩn hộ. */
     const cnSL = user.isAdmin ? null : (user.chucNangPerm && user.chucNangPerm['QLSX:sanluong']);
     if (!cnSL || cnSL.canView !== false) tabs.push({ key: 'sanluong', label: 'Sản lượng theo lệnh' });
+    /* v10.47: Thiết kế & in TEM NHÃN. Nằm ở QLSX vì mọi dữ liệu của tem đều từ LỆNH SX (mã SP, tên SP
+       trên tem, thành phần — khai ở hộp Đơn giá công đoạn may; màu — lấy đúng danh sách của màn Ghi
+       sản lượng). Mã nguồn ở module.temnhan.js cho file này khỏi phình (như nhaplai / nhapkho). */
+    tabs.push({ key: 'temnhan', label: 'Tem nhãn' });
+    /* v11.32 (ChucNang QLSX/marap, migration_v937): Danh mục mã rập — sổ tra cứu rập theo Loại hàng / Thẻ kho, có
+       ảnh. Mã ở module.marap.js (như temnhan). Thiếu dòng ChucNang = cho phép; có dòng mà canView=false = ẩn tab. */
+    const cnMR = user.isAdmin ? null : (user.chucNangPerm && user.chucNangPerm['QLSX:marap']);
+    if (!cnMR || cnMR.canView !== false) tabs.push({ key: 'marap', label: 'Danh mục mã rập' });
     // v5.19 (muc 1.1.2 + 1.4): chuc nang con MOI "Chỉ định vải SX" - man hinh khai bao KG vai yeu cau
     // (tai su dung Cau truc vai cua Ra lenh san xuat). An/hien qua Ma tran phan quyen (ChucNangPermissions)
     // nhu moi tab khac - xem visibleTabsOf() trong app.js.
@@ -117,6 +155,24 @@ window.ModuleQLSX = (function () {
     if (activeTab === 'dinhmuc') return renderDinhMucHaoHut(perm);   // v6.04: chuyển từ Kho vải sang
     if (activeTab === 'giathanh') return renderGiaThanh(perm);       // v6.15
     if (activeTab === 'sanluong') return renderSanLuongTheoLenh(perm);   // v9.67
+    /* v10.47: tab Tem nhãn ở file riêng. Quên nạp script thì nói rõ, đừng để trang trắng. */
+    if (activeTab === 'temnhan') {
+      if (!window.ModuleTemNhan) {
+        document.getElementById('qBody').innerHTML =
+          '<div class="empty-hint">Chưa nạp module.temnhan.js — copy file này lên, thêm &lt;script&gt; vào index.html + m.html (TRƯỚC app.js) rồi Ctrl+F5.</div>';
+        return;
+      }
+      return window.ModuleTemNhan.render(document.getElementById('qBody'), currentUser);
+    }
+    /* v11.32: tab Danh mục mã rập ở file riêng — cùng khuôn với Tem nhãn. */
+    if (activeTab === 'marap') {
+      if (!window.ModuleMaRap) {
+        document.getElementById('qBody').innerHTML =
+          '<div class="empty-hint">Chưa nạp module.marap.js — copy file này lên, thêm &lt;script&gt; vào index.html + m.html (TRƯỚC app.js) rồi Ctrl+F5.</div>';
+        return;
+      }
+      return window.ModuleMaRap.render(document.getElementById('qBody'), currentUser);
+    }
     if (activeTab === 'chidinhnpl') return window.ModuleTaiLieuKyThuat.render(document.getElementById('qBody'), currentUser, 'chidinhnpl');   // v5.50: tab riêng, dùng nhóm 'chidinhnpl' của ModuleTaiLieuKyThuat
     // v5.6: "Danh sách lệnh sản xuất" gio gom 2 nhom quyen KHAC NHAU tu khi tach chuc nang o backend -
     // "Sửa"/"Xóa" (lenh san xuat, van chuc nang 'orders' - dung "perm" nhu cu) va "Ghi tiến độ"/"Giao
@@ -786,6 +842,15 @@ window.ModuleQLSX = (function () {
     printHtml('Chỉ định vải SX - ' + maDH, buildChiDinhVaiSXHtml(order, rows, ten));
   }
 
+  /* v11.38 (Nguyen 23/12: "dashboard sản xuất thêm cột ảnh"): ô ảnh nhỏ của lệnh trong hai bảng của Dashboard —
+     ảnh đã nằm sẵn trong /api/qlsx/dashboard (d.AnhSanPham) từ v5.42, chỉ chưa vẽ. Bấm ảnh ⇒ xem to (xemAnh dùng
+     chung), KHÔNG mở chi tiết lệnh (stopPropagation — cả dòng đang là clickable-row). Ảnh nhỏ qua anhNho() 160px. */
+  function anhLenhTd(o) {
+    return o.AnhSanPham ? `<img src="${escapeHtml(anhNho(o.AnhSanPham, 160))}" class="act-anh-lenh" data-anh="${escapeHtml(o.AnhSanPham)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:4px;cursor:zoom-in;display:block;">` : '';
+  }
+  function ganXemAnhLenh(goc) {
+    goc.querySelectorAll('.act-anh-lenh').forEach(im => im.addEventListener('click', (e) => { e.stopPropagation(); xemAnh(im.dataset.anh, im.closest('tr') ? im.closest('tr').dataset.madh : ''); }));
+  }
   async function renderDashboard(perm) {
     const body = document.getElementById('qBody');
     const res = await apiGet('/api/qlsx/dashboard');
@@ -811,12 +876,12 @@ window.ModuleQLSX = (function () {
         <h3 style="margin-top:0;">Đơn hàng đang sản xuất</h3>
         <p style="font-size:12px;color:#5f6368;margin-top:-6px;">Bấm vào 1 dòng để xem chi tiết đơn hàng.</p>
         <div style="max-height:360px;overflow-y:auto;">
-        <table><thead><tr><th>Mã ĐH</th><th>Sản phẩm</th><th>Khách hàng</th><th>Công đoạn hiện tại</th><th>%</th><th>Ngày giao dự kiến</th><th>Trạng thái</th></tr></thead>
+        <table><thead><tr><th>Mã ĐH</th><th style="width:48px;">Ảnh</th><th>Sản phẩm</th><th>Khách hàng</th><th>Công đoạn hiện tại</th><th>%</th><th>Ngày giao dự kiến</th><th>Trạng thái</th></tr></thead>
         <tbody>${inProgressOrders.map(o => `<tr class="clickable-row" data-madh="${o.MaDH}" style="cursor:pointer;">
-          <td>${escapeHtml(o.MaDH)}</td><td>${escapeHtml(o.TenSanPham)}</td><td>${escapeHtml(o.TenKhachHang || '')}</td>
+          <td>${escapeHtml(o.MaDH)}</td><td>${anhLenhTd(o)}</td><td>${escapeHtml(o.TenSanPham)}</td><td>${escapeHtml(o.TenKhachHang || '')}</td>
           <td>${escapeHtml(o.TenCongDoan || '')}</td><td>${o.PhanTramHoanThanh}%</td><td>${fmtDate(o.NgayGiaoDuKien)}</td>
           <td>${statusWithStage(o.TrangThai, o.TenCongDoan, o.TenNhaGiaCong, o.MaCongDoan)}</td>
-        </tr>`).join('') || '<tr><td colspan="7" class="empty-hint">Không có đơn hàng đang sản xuất</td></tr>'}</tbody></table>
+        </tr>`).join('') || '<tr><td colspan="8" class="empty-hint">Không có đơn hàng đang sản xuất</td></tr>'}</tbody></table>
         </div>
       </div>
       <div class="card">
@@ -843,6 +908,7 @@ window.ModuleQLSX = (function () {
     });
     // v5.2: click 1 dong trong bang "Dang san xuat" de xem chi tiet don hang (yeu cau v5.2 muc 1).
     body.querySelectorAll('tr.clickable-row').forEach(tr => tr.addEventListener('click', () => openOrderDetail(tr.dataset.madh)));
+    ganXemAnhLenh(body);   // v11.38
     /* v9.05: ô tìm cho 3 bảng của Dashboard (Đơn hàng đang SX, Nhà gia công, Nhà in thêu).
        Lọc bằng ẩn/hiện dòng nên sự kiện click mở chi tiết vừa gắn ở trên vẫn còn nguyên. */
     themOTimTuDong(body);
@@ -877,17 +943,18 @@ window.ModuleQLSX = (function () {
   function showOrderListPopup(rows, title) {
     const html = `<h3>${escapeHtml(title)} (${rows.length})</h3>
       <div style="max-height:60vh;overflow-y:auto;">
-      <table><thead><tr><th>Mã ĐH</th><th>Sản phẩm</th><th>Khách hàng</th><th>Công đoạn</th><th>%</th><th>Ngày giao dự kiến</th><th>Trạng thái</th></tr></thead>
+      <table><thead><tr><th>Mã ĐH</th><th style="width:48px;">Ảnh</th><th>Sản phẩm</th><th>Khách hàng</th><th>Công đoạn</th><th>%</th><th>Ngày giao dự kiến</th><th>Trạng thái</th></tr></thead>
       <tbody>${rows.map(o => `<tr class="clickable-row" data-madh="${o.MaDH}" style="cursor:pointer;">
-        <td>${escapeHtml(o.MaDH)}</td><td>${escapeHtml(o.TenSanPham)}</td><td>${escapeHtml(o.TenKhachHang || '')}</td>
+        <td>${escapeHtml(o.MaDH)}</td><td>${anhLenhTd(o)}</td><td>${escapeHtml(o.TenSanPham)}</td><td>${escapeHtml(o.TenKhachHang || '')}</td>
         <td>${escapeHtml(o.TenCongDoan || '')}</td><td>${o.PhanTramHoanThanh}%</td><td>${fmtDate(o.NgayGiaoDuKien)}</td>
         <td>${statusWithStage(o.TrangThai, o.TenCongDoan, o.TenNhaGiaCong, o.MaCongDoan)}</td>
-      </tr>`).join('') || '<tr><td colspan="7" class="empty-hint">Không có đơn hàng nào</td></tr>'}</tbody></table>
+      </tr>`).join('') || '<tr><td colspan="8" class="empty-hint">Không có đơn hàng nào</td></tr>'}</tbody></table>
       </div>
       <div class="modal-actions"><button type="button" class="btn secondary" id="btnClosePopupList">Đóng</button></div>`;
     const modal = openModal(html);
     modal.querySelector('#btnClosePopupList').addEventListener('click', closeModal);
     modal.querySelectorAll('tr.clickable-row').forEach(tr => tr.addEventListener('click', () => openOrderDetail(tr.dataset.madh)));
+    ganXemAnhLenh(modal);   // v11.38
   }
 
   // v5.2: modal "xem chi tiet don hang" tu Dashboard - tai su dung dung du lieu cua phieu bao cao
@@ -965,6 +1032,15 @@ window.ModuleQLSX = (function () {
     return null;
   }
 
+  /* v10.95 — DẤU NGĂN GIỮA CÁC TRƯỜNG TRONG CHUỖI TÌM.
+     Dùng SOH (U+0001) vì nó KHÔNG THỂ xuất hiện trong dữ liệu người dùng gõ vào, nên từ khoá tìm
+     không bao giờ vắt qua hai trường (gõ "thunxanh" không khớp "Áo thun" + "Xanh" nằm liền nhau).
+     Dựng bằng String.fromCharCode chứ KHÔNG gõ thẳng ký tự điều khiển vào mã nguồn (CLAUDE.md §2):
+     ký tự thô biến mất LẶNG LẼ khi file đi qua trình soạn thảo khác hoặc bị chuẩn hoá — lúc đó
+     các trường dính liền nhau, tìm kiếm đổi hành vi mà không ai biết vì sao.
+     boDau() giữ nguyên ký tự này (chỉ lọc 0x300-0x36f; trim() không cắt U+0001). */
+  const NGAN = ' ' + String.fromCharCode(1) + ' ';
+
   /* ================================================================================================
      v7.92 — TÌM KIẾM TOÀN DANH SÁCH LỆNH SX
      Nguyen: "Danh sách lệnh sản xuất thêm chức năng tìm kiếm, gõ ký tự bất kỳ tìm kiếm trong toàn bộ
@@ -986,7 +1062,7 @@ window.ModuleQLSX = (function () {
       fmtDate(o.NgayGiaoGCTienDo), fmtDate(o.NgayGiaoITTienDo),   // v8.57: ngày giao cũng tìm được
       o.PhanTramHoanThanh + '%', o.TrangThai,
       o.SoPhieuNhapKho, fmtDate(o.NgayNhapKho)
-    ].filter(x => x != null && x !== '').join('  '));
+    ].filter(x => x != null && x !== '').join(NGAN));
   }
 
   /* v8.48 — LỆNH ĐANG Ở KHO NHẬP MÀ CHƯA ĐỦ SỐ LƯỢNG: ghi ngay dưới Trạng thái đã nhập được bao
@@ -1033,7 +1109,10 @@ window.ModuleQLSX = (function () {
     let ngayGiao = null;
     if (ma === 'GC' || ma === 'NGC') {
       if (o.DaGiaoNhaLam) phan.push('May');
-      if (o.DaGiaoGiaCong && o.TenNhaGiaCongDaChon) phan.push(o.TenNhaGiaCongDaChon);
+      // v10.68: kênh 3 cũng là hàng đang ở nhà gia công ⇒ tên nhà hiện cho CẢ hai kênh thuê ngoài.
+      if ((o.DaGiaoGiaCong || o.DaGiaoGiaCongDongGoi) && o.TenNhaGiaCongDaChon) phan.push(o.TenNhaGiaCongDaChon);
+      // v10.68: lệnh giao gia công ĐÓNG GÓI — nhận xong vào thẳng Kho nhập, kho nhìn là biết.
+      if (o.DaGiaoGiaCongDongGoi) phan.push('đóng gói');
       /* Đơn cũ (trước v5.24) chưa có 2 cờ này: vẫn hiện tên nhà nếu đã chọn, còn hơn bỏ trống. */
       if (!phan.length && o.TenNhaGiaCongDaChon) phan.push(o.TenNhaGiaCongDaChon);
       ngayGiao = o.NgayGiaoGCTienDo;
@@ -1046,6 +1125,164 @@ window.ModuleQLSX = (function () {
        tiến độ bước Giao thì KHÔNG hiện gì — không bịa ngày, cũng không ghi "—" cho rối. */
     const ngay = ngayGiao ? ` · giao ${fmtDate(ngayGiao)}` : '';
     return ` - <span style="color:#0d47a1;font-weight:600;">${escapeHtml(phan.join(' · ') + ngay)}</span>`;
+  }
+
+  /* ================================================================================================
+     🔴 v10.84 — GÁN ĐƠN VỊ TÍNH (Bộ / Cái) HÀNG LOẠT CHO LỆNH CŨ
+
+     Nguyen 11/12/2026: *"làm cái chọn hoặc căn cứ theo tên lệnh. bộ = bộ. áo, quần = cái."*
+
+     Ô "Đơn vị tính" của lệnh chỉ có từ v10.72 và bắt buộc từ v10.74 ⇒ lệnh ra trước đó để trống,
+     giá thành coi là 'Cái' ⇒ lệnh thật ra là BỘ bị tính thiếu chi phí chung. Đây là màn khai bù.
+
+     🔴 CỐ Ý KHÔNG TỰ GHI. Gợi ý chỉ ĐIỀN SẴN vào ô chọn; người dùng nhìn, sửa, tích, rồi mới bấm Lưu.
+     Backfill ngầm theo tên sản phẩm là sửa dữ liệu thật bằng một phép đoán chuỗi — xem v10.83 trong
+     TRIEN_KHAI (đã thử suy đơn vị tự động và phải gỡ bỏ).
+
+     Gợi ý do MÁY CHỦ tính (`GoiY` trong API), màn hình không tự đoán lần hai: hai nơi đoán theo hai
+     bộ từ khoá là cùng một lệnh ra hai kết quả (CLAUDE.md §0.2). */
+  async function moGanDonViTinhHangLoat(sauKhiLuu) {
+    let d = null;
+    const docDS = async (chuaKhai, tim) => {
+      const q = '?chuaKhai=' + (chuaKhai ? '1' : '0') + (tim ? '&tim=' + encodeURIComponent(tim) : '');
+      return (await apiGet('/api/qlsx/donvitinh-hangloat' + q)).data || {};
+    };
+    try { d = await docDS(true, ''); }
+    catch (e) { alert('Không đọc được danh sách lệnh: ' + (e.message || e)); return; }
+    if (!d.coCot) {
+      alert('Máy chủ chưa có cột DonHangSanXuat.DonViTinh.\n\nChạy: sqlcmd -S . -d QLNoiBo -i database\\migration_v928.sql');
+      return;
+    }
+    /* Danh mục ĐVT đọc không được thì vẫn phải dùng được — phao Bộ/Cái, đúng hai giá trị anh nêu. */
+    const dsDonVi = (Array.isArray(d.dsDonVi) && d.dsDonVi.length) ? d.dsDonVi : ['Bộ', 'Cái'];
+    const m = openModal(`<h3 style="margin:0 0 6px;">⚖️ Gán đơn vị tính (Bộ / Cái) cho lệnh cũ</h3>
+      <div class="empty-hint" style="text-align:left;margin:0 0 8px;">
+        Lệnh ra trước bản v10.72 chưa có ô này nên giá thành đang coi là <b>Cái</b>.
+        Lệnh thật là <b>Bộ</b> thì chi phí chung đang tính thiếu một nửa.
+        Nút <b>Điền gợi ý theo tên</b> chỉ <i>điền sẵn</i> — <b>bấm Lưu mới ghi</b>.
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px;">
+        <input type="text" id="dvtTim" placeholder="🔍 Tìm mã lệnh / tên sản phẩm..." autocomplete="off" style="min-width:240px;flex:1;max-width:360px;">
+        <label style="font-size:13px;"><input type="checkbox" id="dvtCaDaKhai"> Hiện cả lệnh ĐÃ khai</label>
+        <button class="btn small secondary" id="dvtGoiY">✨ Điền gợi ý theo tên</button>
+        <button class="btn small secondary" id="dvtBoChon">Bỏ chọn hết</button>
+      </div>
+      <div id="dvtBang" style="max-height:52vh;overflow:auto;border:1px solid #e0e0e0;border-radius:4px;"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;">
+        <button class="btn" id="dvtLuu">💾 Lưu</button>
+        <button class="btn secondary" id="dvtDong">Đóng</button>
+        <span id="dvtTrangThai" style="color:#5f6368;font-size:13px;"></span>
+      </div>`);
+    const oBang = m.querySelector('#dvtBang');
+    const oTim = m.querySelector('#dvtTim');
+    const oCa = m.querySelector('#dvtCaDaKhai');
+    const oTrangThai = m.querySelector('#dvtTrangThai');
+
+    const optionsHtml = (dangChon) => {
+      const ds = dsDonVi.slice();
+      if (dangChon && ds.indexOf(dangChon) < 0) ds.push(dangChon);
+      return '<option value="">— chưa chọn —</option>' +
+        ds.map(x => `<option value="${escapeHtml(x)}"${x === dangChon ? ' selected' : ''}>${escapeHtml(x)}</option>`).join('');
+    };
+    const ve = (rows) => {
+      if (!rows.length) {
+        oBang.innerHTML = '<div class="empty-hint" style="padding:12px;">Không còn lệnh nào trống đơn vị tính. 👍</div>';
+        return;
+      }
+      oBang.innerHTML = `<table style="margin:0;"><thead><tr>
+          <th style="width:34px"><input type="checkbox" id="dvtTatCa" title="Chọn/bỏ tất cả dòng đang hiện"></th>
+          <th>Mã lệnh</th><th>Tên sản phẩm</th><th style="width:96px">Ngày ra lệnh</th>
+          <th style="width:92px">ĐVT hiện tại</th><th style="width:150px">Gán thành</th></tr></thead>
+        <tbody>${rows.map(r => `<tr data-id="${r.DonHangID}">
+          <td><input type="checkbox" class="dvtTick"></td>
+          <td>${escapeHtml(r.MaDH)}</td>
+          <td>${escapeHtml(r.TenSanPham)}</td>
+          <td>${fmtDate(r.NgayDat)}</td>
+          <td>${r.DonViTinh ? escapeHtml(r.DonViTinh) : '<span style="color:#b06000;">(trống)</span>'}</td>
+          <td><select class="dvtChon" data-goiy="${escapeHtml(r.GoiY || '')}" style="width:100%;">${optionsHtml(r.DonViTinh || '')}</select></td>
+        </tr>`).join('')}</tbody></table>`;
+      /* Chọn đơn vị xong thì tự tích luôn — không ai chọn rồi lại muốn bỏ dòng đó ra. */
+      oBang.querySelectorAll('.dvtChon').forEach(s => s.addEventListener('change', () => {
+        const tr = s.closest('tr'); const tick = tr && tr.querySelector('.dvtTick');
+        if (tick) tick.checked = !!s.value;
+        demLai();
+      }));
+      oBang.querySelectorAll('.dvtTick').forEach(c => c.addEventListener('change', demLai));
+      const tatCa = oBang.querySelector('#dvtTatCa');
+      if (tatCa) tatCa.addEventListener('change', () => {
+        oBang.querySelectorAll('tbody tr').forEach(tr => {
+          if (tr.style.display === 'none') return;
+          const c = tr.querySelector('.dvtTick'); if (c) c.checked = tatCa.checked;
+        });
+        demLai();
+      });
+      demLai();
+    };
+    const demLai = () => {
+      const chon = Array.from(oBang.querySelectorAll('tbody tr'))
+        .filter(tr => { const c = tr.querySelector('.dvtTick'); const s = tr.querySelector('.dvtChon'); return c && c.checked && s && s.value; });
+      oTrangThai.textContent = chon.length ? `Sẽ ghi ${chon.length} lệnh.` : 'Chưa dòng nào vừa được tích vừa có đơn vị.';
+      return chon;
+    };
+    /* Ô tìm lọc TẠI CHỖ trên danh sách đã tải (nhanh, không gọi lại máy chủ). Danh sách bị chặn
+       TOP 500 ở máy chủ nên gõ tìm cũng gọi lại một lần để với tới lệnh nằm ngoài 500 dòng đầu. */
+    let henTim = null;
+    const locTaiCho = () => {
+      const t = (oTim.value || '').trim().toLowerCase();
+      oBang.querySelectorAll('tbody tr').forEach(tr => {
+        tr.style.display = (!t || tr.textContent.toLowerCase().includes(t)) ? '' : 'none';
+      });
+    };
+    const taiLai = async () => {
+      oTrangThai.textContent = 'Đang tải...';
+      try { d = await docDS(!oCa.checked, (oTim.value || '').trim()); ve(d.rows || []); }
+      catch (e) { oTrangThai.textContent = 'Lỗi: ' + (e.message || e); }
+    };
+    oTim.addEventListener('input', () => {
+      locTaiCho();
+      clearTimeout(henTim);
+      henTim = setTimeout(taiLai, 400);
+    });
+    oCa.addEventListener('change', taiLai);
+    m.querySelector('#dvtGoiY').addEventListener('click', () => {
+      let n = 0;
+      oBang.querySelectorAll('tbody tr').forEach(tr => {
+        if (tr.style.display === 'none') return;
+        const s = tr.querySelector('.dvtChon'); if (!s || s.value) return;
+        const g = s.dataset.goiy || ''; if (!g) return;
+        s.value = g;
+        if (s.value !== g) return;   // gợi ý không có trong danh mục ĐVT thì bỏ qua, không ghi bừa
+        const c = tr.querySelector('.dvtTick'); if (c) c.checked = true;
+        n++;
+      });
+      const chon = demLai();
+      oTrangThai.textContent = `Đã điền gợi ý cho ${n} dòng. Sẽ ghi ${chon.length} lệnh — xem lại rồi bấm Lưu.`;
+    });
+    m.querySelector('#dvtBoChon').addEventListener('click', () => {
+      oBang.querySelectorAll('.dvtTick').forEach(c => { c.checked = false; });
+      demLai();
+    });
+    m.querySelector('#dvtDong').addEventListener('click', () => closeModal());
+    m.querySelector('#dvtLuu').addEventListener('click', async () => {
+      const chon = demLai();
+      if (!chon.length) { alert('Chưa có dòng nào vừa được tích vừa chọn đơn vị tính.'); return; }
+      if (!confirm(`Ghi đơn vị tính cho ${chon.length} lệnh?\n\nĐổi đơn vị là đổi chi phí chung (Bộ / Cái) ⇒ giá thành các lệnh này sẽ được tính lại.`)) return;
+      const items = chon.map(tr => ({ donHangId: parseInt(tr.dataset.id, 10), donViTinh: tr.querySelector('.dvtChon').value }));
+      const nut = m.querySelector('#dvtLuu');
+      nut.disabled = true; oTrangThai.textContent = 'Đang ghi...';
+      try {
+        const r = (await apiPost('/api/qlsx/donvitinh-hangloat', { items })).data || {};
+        alert(`Đã ghi ${r.daGhi || 0} lệnh.` + (r.soLoi ? `\nLỗi ${r.soLoi} dòng:\n` + (r.loi || []).join('\n') : '')
+          + '\n\nGiá vốn của các lệnh này đã vào hàng đợi, tự nạp sau ~8 giây.'
+          + '\nMuốn chạy ngay: Ctrl + bấm nút 🔄 Nạp lại giá vốn ngay ở màn Giá thành.');
+        closeModal();
+        if (typeof sauKhiLuu === 'function') sauKhiLuu();
+      } catch (e) {
+        oTrangThai.textContent = 'Lỗi: ' + (e.message || e);
+        nut.disabled = false;
+      }
+    });
+    ve(d.rows || []);
   }
 
   async function renderOrders(perm, permTiendo, permTLKT) {
@@ -1080,6 +1317,10 @@ window.ModuleQLSX = (function () {
           <input type="text" id="qTim" placeholder="🔍 Gõ để tìm trong toàn bộ danh sách..."
                  autocomplete="off" style="min-width:280px;flex:1;max-width:420px;">
           <span id="dlDangLoc" style="color:#1a73e8;"></span>
+          ${/* v10.84: lệnh ra trước v10.72 chưa có Đơn vị tính ⇒ giá thành coi là Cái. Nút khai bù
+               đặt ở ĐÂY vì đây là nơi duy nhất nhìn thấy toàn bộ lệnh cũ. Cùng quyền với nút Sửa —
+               đổi đơn vị là đổi chi phí chung của lệnh, không phải việc của người chỉ xem. */''}
+          ${perm.canEdit ? '<button class="btn small secondary" id="btnDVTHangLoat" title="Lệnh ra trước bản v10.72 chưa có ô Đơn vị tính (Bộ / Cái) nên giá thành đang coi là Cái — khai bù hàng loạt ở đây">⚖️ Gán đơn vị tính hàng loạt</button>' : ''}
         </div>
       </div>
       ${/* v7.87: cột PHIẾU NHẬP KHO — nhìn danh sách là biết lệnh nào đã nhập kho, phiếu số mấy,
@@ -1096,8 +1337,12 @@ window.ModuleQLSX = (function () {
         <td>${fmtNumber(o.TongSoLuong)}</td>
         <td>${fmtDate(o.NgayDat)}</td>
         <td>${fmtDate(o.NgayGiaoDuKien)}${dl ? `<div style="font-size:11px;font-weight:bold;color:${dl.chu};">${dl.nhan}</div>` : ''}</td>
-        ${/* v5.99: đơn nhiều sơ đồ chưa cắt đủ -> nhắc ngay cạnh công đoạn (tổ Cắt vẫn thấy đơn này) */''}
-        <td>${escapeHtml(o.TenCongDoan || '')}${noiGiuHang(o)}${o.ConPhaiCat ? `<div><span class="badge warn" title="Đơn có ${o.SoSoDo} sơ đồ, đã ghi sổ cắt ${o.SoSoDoDaCat} sơ đồ">✂️ Còn cắt ${o.SoSoDoConLai}/${o.SoSoDo} sơ đồ</span></div>` : ''}</td>
+        ${/* v5.99: đơn nhiều sơ đồ chưa cắt đủ -> nhắc ngay cạnh công đoạn (tổ Cắt vẫn thấy đơn này).
+             v10.91 (Nguyen 15/12): đổi chữ "Còn cắt 3/5 sơ đồ" thành "Có 3 sơ đồ cần cắt". Dạng "3/5"
+             đọc được theo HAI nghĩa ngược nhau (còn 3, hay đã cắt 3) nên tổ Cắt hiểu nhầm. Số tổng và
+             số đã cắt vẫn giữ nguyên trong tooltip. CHỈ đổi CHỮ: `ConPhaiCat` còn là bộ lọc quyết định
+             tổ Cắt có thấy lệnh hay không (qlsx.js:435) — đụng vào là đổi danh sách việc của họ. */''}
+        <td>${escapeHtml(o.TenCongDoan || '')}${noiGiuHang(o)}${o.ConPhaiCat ? `<div><span class="badge warn" title="Đơn có ${o.SoSoDo} sơ đồ, đã ghi sổ cắt ${o.SoSoDoDaCat} sơ đồ">✂️ Có ${o.SoSoDoConLai} sơ đồ cần cắt</span></div>` : ''}</td>
         <td>${o.PhanTramHoanThanh}%</td><td>${statusWithStage(o.TrangThai, o.TenCongDoan, o.TenNhaGiaCong, o.MaCongDoan)}${ghiChuKhoNhap(o)}</td>
         ${/* Chưa nhập kho thì để TRỐNG, không ghi "—": cột này trống ở phần lớn lệnh đang chạy.
              v10.09 (Nguyen 24/11: "click vào phiếu nhập kho xem chi tiết"): số phiếu thành link mở
@@ -1158,6 +1403,10 @@ window.ModuleQLSX = (function () {
       dangLoc = (l && l === dangLoc) ? '' : l;
       apLoc();
     }));
+    /* v10.84: KHÔNG vẽ lại bảng sau khi lưu — cột Đơn vị tính không có trên danh sách này, vẽ lại
+       chỉ làm mất bộ lọc / ô tìm người dùng đang gõ dở. */
+    const nutDVT = body.querySelector('#btnDVTHangLoat');
+    if (nutDVT) nutDVT.addEventListener('click', () => moGanDonViTinhHangLoat(null));
     const oTim = body.querySelector('#qTim');
     if (oTim) oTim.addEventListener('input', () => {
       tuTim = boDau(oTim.value).split(/\s+/).filter(Boolean);
@@ -1451,6 +1700,9 @@ window.ModuleQLSX = (function () {
           <div class="form-row"><label>Hệ số quy đổi (số cái trong 1 ri) <span style="color:#c62828;">*</span></label><input id="inpHeSoQuyDoiEdit" name="heSoQuyDoi" type="number" min="0" step="0.001" value="${Number(detail.HeSoQuyDoi) > 1 ? detail.HeSoQuyDoi : ''}" placeholder="Bắt buộc — VD: 5" required>
             <span style="color:#5f6368;font-size:12px;">Dùng quy đổi Ri → Cái ở Đóng gói / Kho nhập. VD dải 3-7 có 5 size → 5. <b style="color:#c62828;">Bắt buộc nhập và phải khác 1</b> — để 1 nghĩa là 1 ri = 1 cái, ô Ri sẽ bị khoá.</span>
             ${Number(detail.HeSoQuyDoi) > 1 ? '' : `<div style="color:#c62828;font-size:12px;padding-top:2px;">🔴 Lệnh này chưa khai số cái trong 1 ri (đang là ${detail.HeSoQuyDoi == null ? 'trống' : fmtNumber(detail.HeSoQuyDoi)}) — khai vào đây thì Đóng gói / Kho nhập mới gõ được theo Ri.</div>`}</div>
+          ${oDonViTinhLenhHtml('inpDonViTinhEdit', detail.DonViTinh)}
+          ${/* v10.85a: ô "Cắt ở nhà" KHÔNG đặt ở đây. Nó chỉ có nghĩa với lệnh đã giao gia công
+               đóng gói, nên nằm ở Ghi tiến độ › công đoạn "Giao gia công", ngay cạnh ô đẻ ra nó. */''}
           ${/* v9.85: ô "Đơn vị quy đổi" đã BỎ khỏi form. Bảng DanhMucDonViQuyDoi + cột DonViQuyDoiID GIỮ
                NGUYÊN (lệnh cũ vẫn in được "240 Ri × 5 = 1.200 Cái"); form Sửa chỉ chép lại giá trị cũ. */''}
           ${oThietKeHtml('Edit', detail)}
@@ -1458,7 +1710,7 @@ window.ModuleQLSX = (function () {
             <div style="display:flex;gap:4px;"><input name="kyThuatRap" id="inpKyThuatRapEdit" value="${escapeHtml(detail.KyThuatRap || '')}" style="flex:1;"><select id="selKyThuatRapEdit" title="Chọn từ danh sách nhân viên bộ phận Kỹ thuật" style="max-width:130px;"><option value="">↧ NV</option>${opt(nhanVienBoPhan('ky thuat'), 'HoTen', 'HoTen')}</select></div></div>
           ${/* v9.67: nhân viên may mẫu — FK NhanVien (không phải tên tự do như Thiết kế/Rập) vì sinh thưởng theo SP. */''}
           <div class="form-row"><label>Nhân viên may mẫu <span style="font-weight:normal;color:#5f6368;">(thưởng theo SP tự động)</span></label>
-            ${oNhanVienMayMauHtml('inpNhanVienMayMauEdit', detail.NhanVienMayMauID, detail.MayMauTenSP)}</div>
+            ${oNhanVienMayMauHtml('inpNhanVienMayMauEdit', detail.NhanVienMayMauID, detail.MayMauTenSP, detail.MayMauSoLuong)}</div>   ${/* v10.69: + SL */''}
         </div>
         <div class="form-row"><label>Có in thêu</label><label style="font-weight:normal;"><input type="checkbox" id="chkCoInTheuEdit" ${detail.CoInTheu ? 'checked' : ''}> Đơn hàng này có công đoạn in/thêu</label></div>
         <div class="form-row"><label>Dòng hình in</label><input name="dongHinhIn" value="${escapeHtml(detail.DongHinhIn || '')}"></div>
@@ -1581,6 +1833,8 @@ window.ModuleQLSX = (function () {
           };
         }));
 
+        const dvtEdit = docDonViTinhLenh(modal, 'inpDonViTinhEdit');   // v10.74: BẮT BUỘC
+        if (!dvtEdit) return;
         // v5.13 (muc 1.1.1/1.1.2): bo gui "tongSoLuong" (backend tu tinh tu chiTietVai, xem PUT
         // /orders/:maDH trong qlsx.js) - them gui "heSoQuyDoi".
         const kqSua = await apiPut(`/api/qlsx/orders/${maDH}`, {
@@ -1595,6 +1849,8 @@ window.ModuleQLSX = (function () {
           thietKeVien: fd.get('thietKeVien'), kyThuatRap: fd.get('kyThuatRap'),
           nhanVienMayMauId: modal.querySelector('#inpNhanVienMayMauEdit').value || null,   // v9.67: '' = bỏ chỉ định
           mayMauTenSP: modal.querySelector('#inpNhanVienMayMauEditSP').value || null,   // v9.76
+          mayMauSoLuong: docSLMayMau(modal, 'inpNhanVienMayMauEdit'),   // v10.69
+          donViTinh: dvtEdit,   // v10.72 · v10.74: BẮT BUỘC (đã kiểm ở trên)
           congTacVienId: docCongTacVien(modal, 'Edit'),   // v9.70: null = không phải CTV
           dongHinhIn: fd.get('dongHinhIn'), anhHinhIn,   // v6.02: chuỗi nhiều ảnh nối '\n' ('' = bỏ hết ảnh)
           coInTheu: modal.querySelector('#chkCoInTheuEdit') ? modal.querySelector('#chkCoInTheuEdit').checked : false,   // v5.33
@@ -1614,6 +1870,8 @@ window.ModuleQLSX = (function () {
     if (!mm) return;
     if (!String(mm.kieuThuong || '').includes('SanPham')) toast(`Nhân viên may mẫu: hợp đồng không phải kiểu "Theo sản phẩm" (đang: ${mm.kieuThuong || 'không có HĐ / Không'}) — bộ tính lương sẽ không cộng thưởng may mẫu.`, 'error');
     else if (!mm.khop) toast(`Nhân viên may mẫu: hợp đồng chưa có sản phẩm "${mm.ten}" — thưởng may mẫu 0 đ cho tới khi thêm vào hợp đồng (Nhân sự → Hợp đồng).`, 'error');
+    /* v10.69: nói rõ SL × đơn giá — người lập lệnh gõ SL khác 1 phải thấy ngay tổng, không đoán. */
+    else if (Number(mm.soLuong) > 1) toast(`Thưởng may mẫu: ${mm.ten} — ${fmtNumber(mm.soLuong)} × ${fmtNumber(mm.donGia)} đ = ${fmtNumber(mm.thanhTien)} đ (tự vào lương tháng của ngày đặt lệnh).`, 'success');
     else toast(`Thưởng may mẫu: ${mm.ten} — ${fmtNumber(mm.donGia)} đ/lệnh (tự vào lương tháng của ngày đặt lệnh).`, 'success');
   }
 
@@ -1866,13 +2124,14 @@ window.ModuleQLSX = (function () {
                  giá trị mặc định cũ chính là thứ làm ai cũng bấm Lưu mà không khai. */''}
             <div class="form-row"><label>Hệ số quy đổi (số cái trong 1 ri) <span style="color:#c62828;">*</span></label><input id="inpHeSoQuyDoi" name="heSoQuyDoi" type="number" min="0" step="0.001" value="" placeholder="Bắt buộc — VD: 5" required>
               <span style="color:#5f6368;font-size:12px;">Dùng quy đổi Ri → Cái ở Đóng gói / Kho nhập. VD dải 3-7 có 5 size → 5. <b style="color:#c62828;">Bắt buộc nhập và phải khác 1</b> — để 1 nghĩa là 1 ri = 1 cái, ô Ri sẽ bị khoá.</span></div>
+            ${oDonViTinhLenhHtml('inpDonViTinh', null)}
             <div class="form-row"><label>Ảnh sản phẩm</label><input type="file" name="anhFile" accept="image/*"></div>
             ${oThietKeHtml('', null)}
             <div class="form-row"><label>Kỹ thuật rập</label>
               <div style="display:flex;gap:4px;"><input name="kyThuatRap" id="inpKyThuatRap" placeholder="Chọn NV hoặc gõ tên" style="flex:1;"><select id="selKyThuatRap" title="Chọn từ danh sách nhân viên bộ phận Kỹ thuật" style="max-width:130px;"><option value="">↧ NV</option>${opt(nhanVienBoPhan('ky thuat'), 'HoTen', 'HoTen')}</select></div></div>
             ${/* v9.67: nhân viên may mẫu — chọn trong danh sách NV (FK), 1 lệnh = 1 sản phẩm "May mẫu" vào thưởng theo SP. */''}
             <div class="form-row"><label>Nhân viên may mẫu <span style="font-weight:normal;color:#5f6368;">(thưởng theo SP tự động)</span></label>
-              ${oNhanVienMayMauHtml('inpNhanVienMayMau', null)}</div>
+              ${oNhanVienMayMauHtml('inpNhanVienMayMau', null, null, 1)}</div>   ${/* v10.69: lệnh mới mặc định SL = 1 */''}
           </div>
           <div class="form-row"><label>Có in thêu</label><label style="font-weight:normal;"><input type="checkbox" id="chkCoInTheu"> Đơn hàng này có công đoạn in/thêu (bỏ trống = bỏ qua 2 công đoạn Giao/Nhận in thêu)</label></div>
           <div class="form-row"><label>Dòng hình in</label><input name="dongHinhIn" placeholder="VD: In ngực trái logo ABC, in lưng sau chữ XYZ..."></div>
@@ -1971,6 +2230,8 @@ window.ModuleQLSX = (function () {
           };
         }));
 
+        const dvtMoi = docDonViTinhLenh(document, 'inpDonViTinh');   // v10.74: BẮT BUỘC
+        if (!dvtMoi) return;
         // v5.13 (muc 1.1.1/1.1.2): bo gui "tongSoLuong" (backend tu tinh tu chiTietVai, xem POST /orders
         // trong qlsx.js) - them gui "heSoQuyDoi".
         const res = await apiPost('/api/qlsx/orders', {
@@ -1983,6 +2244,8 @@ window.ModuleQLSX = (function () {
           thietKeVien: fd.get('thietKeVien'), kyThuatRap: fd.get('kyThuatRap'),
           nhanVienMayMauId: document.getElementById('inpNhanVienMayMau').value || null,   // v9.67
           mayMauTenSP: document.getElementById('inpNhanVienMayMauSP').value || null,   // v9.76
+          mayMauSoLuong: docSLMayMau(document, 'inpNhanVienMayMau'),   // v10.69
+          donViTinh: dvtMoi,   // v10.72 · v10.74: BẮT BUỘC (đã kiểm ở trên)
           congTacVienId: docCongTacVien(area, ''),   // v9.70
           dongHinhIn: fd.get('dongHinhIn'), anhHinhIn, ghiChuLenh: fd.get('ghiChuLenh'),
           coInTheu: document.getElementById('chkCoInTheu') ? document.getElementById('chkCoInTheu').checked : false,   // v5.33
@@ -2084,39 +2347,168 @@ window.ModuleQLSX = (function () {
     const chk = root.querySelector('#chkCTV' + sfx), sel = root.querySelector('#selCTV' + sfx);
     return chk && chk.checked && sel && sel.value ? sel.value : null;
   }
+  /* ================================================================================================
+     🔴 v10.72 — ĐƠN VỊ TÍNH CỦA LỆNH (Nguyen 7/12/2026)
+
+     Chuyện: chi phí chung nay khác nhau theo đơn vị — *"đóng gói: Bộ 2k, cái 1k. CFC bộ 6k, cái 3k"*.
+     Nhưng giá thành CHỐT LÚC RỜI QC, tức TRƯỚC khi có thẻ kho; mà "Bộ / Cái" lâu nay chỉ nằm ở
+     `TheKhoHangHoa.DonViCoBan` — đúng lúc cần thì kho chưa biết gì (chính anh chỉ ra).
+     ⇒ Khai ngay tại Ra lệnh SX. Đây là nguồn DUY NHẤT có mặt từ lúc ra lệnh.
+
+     Danh sách lấy từ `DanhMucDonViTinh` (dm.donViTinh — Cái · Bộ · Mét · Kg · Cuộn · Ri · Chiếc),
+     KHÔNG gõ cứng hai lựa chọn "Bộ/Cái": mai có "Chiếc" thì khai ở Danh mục là xong (CLAUDE.md §7).
+     Để trống = **Cái** — đúng hành vi của mọi lệnh đang chạy, nên lệnh cũ không đổi một đồng nào.
+     Lệnh cũ có đơn vị lạ (không còn trong danh mục) vẫn giữ nguyên, thêm option riêng để không mất.
+     ================================================================================================ */
+  /* 🔴 v10.74 — CẤU PHẦN CỦA MỘT BỘ (Nguyen 7/12 chốt qua AskUserQuestion: cố định Áo + Quần).
+     Phần tử ĐẦU TIÊN là CHUẨN ĐẾM BỘ: số của nó chính là số bộ ghi nhận cho màu đó (anh chọn "lấy
+     dòng Áo làm chuẩn"). Các cấu phần sau chỉ lưu để đối chiếu.
+     Bộ 3 món thì thêm vào mảng này — nhưng nhớ: thêm xong phải xem lại ô "Đã ghi / Còn lại" và trần
+     SL sau Cắt, vì chúng đọc ô CHUẨN. */
+  const CAU_PHAN_BO = ['Áo', 'Quần'];
+  const TEN_DVT_BO = 'bộ';   // so khớp đã bỏ hoa/thường — CÙNG luật với backend (tinhGiaThanh)
+
+  /* 🔴 v10.74 (Nguyen 7/12): *"Đơn vị tính của lệnh là BẮT BUỘC tránh bị quên"* — bỏ lựa chọn trống
+     "(mặc định)". Ô trống là `disabled` nên không chọn lại được, `required` chặn lúc Gửi.
+     Lệnh CŨ chưa khai thì ô để trống + dòng đỏ: mở form Sửa ra là buộc phải chọn mới lưu được —
+     đúng ý "tránh quên", và cũng là cách duy nhất điền dần cho dữ liệu cũ.
+     ⚠️ Vẫn KHÔNG đoán hộ ("tên có chữ bộ ⇒ Bộ"): đoán sai là đổi giá thành của lệnh đã chốt. */
+  function oDonViTinhLenhHtml(id, chon) {
+    const ds = (dm && dm.donViTinh) || [];
+    const dv = String(chon || '').trim();
+    const co = ds.some(x => String(x.TenDonVi || '').trim().toLowerCase() === dv.toLowerCase());
+    return `<div class="form-row"><label>Đơn vị tính của lệnh <span style="color:#c62828;">*</span></label>
+      <select id="${id}" name="donViTinh" required>
+        <option value="" disabled ${dv ? '' : 'selected'}>-- Chọn đơn vị tính --</option>
+        ${ds.map(x => `<option value="${escapeHtml(x.TenDonVi)}" ${dv && String(x.TenDonVi || '').trim().toLowerCase() === dv.toLowerCase() ? 'selected' : ''}>${escapeHtml(x.TenDonVi)}</option>`).join('')}
+        ${dv && !co ? `<option value="${escapeHtml(dv)}" selected>${escapeHtml(dv)} (không còn trong danh mục)</option>` : ''}
+      </select>
+      <span style="color:#5f6368;font-size:12px;">Quyết định <b>chi phí chung</b> nào áp cho lệnh này (vd Đóng gói: Bộ 2.000đ / Cái 1.000đ), và <b>Bộ</b> thì công đoạn QC tách <b>${CAU_PHAN_BO.join(' / ')}</b>. Thêm đơn vị mới ở <b>Danh mục → Đơn vị tính</b>.</span>
+      ${dv ? '' : '<div style="color:#c62828;font-size:12px;padding-top:2px;">🔴 Lệnh này chưa khai đơn vị tính — chọn rồi mới lưu được.</div>'}</div>`;
+  }
+  /* ================================================================================================
+     🔴 v10.85 — Ô "CẮT Ở NHÀ" (migration_v929)
+
+     Nguyen 11/12/2026: *"phải có 2 lựa chọn cắt ở nhà hay không. nếu cắt ở nhà vẫn lấy sổ cắt.
+     không cắt ở nhà thì lấy màu ở khai màu tem nhãn."*
+
+     Ô này quyết định NGUỒN DANH SÁCH MÀU của mọi công đoạn sau Cắt (May, QC, Đóng gói, Kho nhập):
+       Cắt ở nhà (mặc định)  → sổ cắt, y như từ trước tới nay
+       Không cắt ở nhà        → danh sách màu KHAI TAY ở Tem nhãn › Thông tin sản phẩm
+     Lệnh giao cho nhà gia công cắt luôn thì không bao giờ có sổ cắt — không có ô này thì lưới nhập
+     kho trống vĩnh viễn.
+
+     Mặc định TÍCH (cắt ở nhà) cho lệnh mới và cho mọi lệnh cũ ⇒ không lệnh nào đổi hành vi.
+     ================================================================================================ */
+  /* 🔴 v10.85b (Nguyen 11/12/2026: *"nếu không cắt ở nhà thì công đoạn kỹ thuật SX chọn giao gia công
+     (ghi chú là không cắt ở nhà)"*): HAI LỰA CHỌN TƯỜNG MINH, không phải một ô tích.
+     Ô tích đơn ("Cắt ở nhà" có/không) đọc mập mờ khi chưa ai đụng vào — người dùng không phân biệt
+     được "đã chọn cắt ở nhà" với "chưa trả lời". Hai nút tròn thì nhìn là biết đang ở trạng thái nào.
+     `coCot === false` (chưa chạy migration_v929) ⇒ vẫn HIỆN nhưng khoá + nói rõ, không giấu đi
+     (giấu thì người dùng tưởng phần mềm không có chức năng này — CLAUDE.md §0.1-4). */
+  function oCatONhaHtml(id, catONha, coCot) {
+    const o1 = catONha === undefined || catONha === null ? true : Number(catONha) !== 0;
+    const khoa = coCot === false;
+    const nut = (giaTri, nhan, mo) => `<label style="display:flex;gap:6px;align-items:flex-start;font-weight:400;flex:1;min-width:280px;">
+        <input type="radio" name="${id}" value="${giaTri}" ${((giaTri === '1') === o1) ? 'checked' : ''} ${khoa ? 'disabled' : ''} style="margin-top:3px;">
+        <span>${nhan}<br><span style="color:#5f6368;font-size:12px;">${mo}</span></span>
+      </label>`;
+    return `<div class="form-row" style="background:#f8f9fa;border:1px solid #e0e0e0;border-radius:4px;padding:8px 10px;">
+      <label>Lệnh này làm ở đâu?</label>
+      <div style="display:flex;gap:24px;flex-wrap:wrap;">
+        ${nut('1', '<b>Cắt ở nhà</b>', 'Luồng như hiện tại: Kỹ thuật → <b>Cắt</b> → … → Kho nhập. Màu lấy từ <b>sổ cắt</b>.')}
+        ${nut('0', '<b>Giao gia công</b> — nhà gia công làm từ đầu, kể cả cắt', 'Chọn nhà gia công ở ô ngay dưới. Bấm Gửi: lệnh sang <b>Giao gia công</b> (bỏ Cắt), rồi từ đó sang <b>thẳng Kho nhập</b> (bỏ Nhận GC / May / QC / Đóng gói / In thêu). Kho nhập lấy màu từ <b>Khai màu ở Tem nhãn › Thông tin sản phẩm</b>; tiền gia công tính theo <b>SL nhập kho</b>.')}
+      </div>
+      ${khoa ? '<div style="color:#c62828;font-size:12px;padding-top:4px;">🔴 Máy chủ chưa chạy <b>migration_v929.sql</b> nên lựa chọn này chưa lưu được — mọi lệnh đang được coi là <b>cắt ở nhà</b>.</div>' : ''}</div>`;
+  }
+  /* Đọc lựa chọn. Chưa chạy migration (bị khoá) hoặc màn hình không hiện khối này ⇒ trả `undefined`
+     = KHÔNG gửi lên ⇒ máy chủ giữ nguyên giá trị đang lưu. Phải phân biệt được "người dùng chọn cắt
+     ở nhà" với "màn hình không hỏi" — nhập nhèm hai thứ đó là âm thầm đổi nguồn màu của lệnh. */
+  function docCatONha(root, id) {
+    const r = root && root.querySelector ? root : document;
+    const chon = r.querySelector(`input[name="${id}"]:checked`);
+    if (!chon || chon.disabled) return undefined;
+    return chon.value === '1' ? 1 : 0;
+  }
+
+  /* Đọc + kiểm ô ĐVT trước khi gửi. Trả '' và báo đỏ nếu chưa chọn (nơi gọi `return`). */
+  function docDonViTinhLenh(root, id) {
+    const o = root.querySelector ? root.querySelector('#' + id) : document.getElementById(id);
+    const v = String((o && o.value) || '').trim();
+    if (!v) { toast('Chưa chọn Đơn vị tính của lệnh — bắt buộc (quyết định chi phí chung và cách ghi QC).', 'error'); if (o) o.focus(); }
+    return v;
+  }
+
   /* v9.67: ô chọn "Nhân viên may mẫu" — TOÀN BỘ nhân viên đang làm (dm.nhanVien), giá trị = NhanVienID (FK),
      có mã + bộ phận để không nhầm người trùng tên. Người đã nghỉ mà lệnh cũ còn gắn: thêm option riêng để không mất. */
-  function oNhanVienMayMauHtml(id, chonId, tenSPChon) {
+  function oNhanVienMayMauHtml(id, chonId, tenSPChon, slChon) {
     const ds = dm.nhanVien || [];
     const co = ds.some(nv => String(nv.NhanVienID) === String(chonId || ''));
     /* v9.76: + ô chọn SẢN PHẨM theo danh mục hợp đồng của người may mẫu (vd "May mẫu áo" / "May mẫu quần" đơn giá khác).
-       Nạp qua wireMayMauSP() sau khi vẽ; giá trị = TenSanPham (khóa khớp đơn giá). Trống = luật cũ (dòng có chữ "mẫu"). */
+       Nạp qua wireMayMauSP() sau khi vẽ; giá trị = TenSanPham (khóa khớp đơn giá). Trống = luật cũ (dòng có chữ "mẫu").
+       v10.69 (Nguyen 7/12): + ô SỐ LƯỢNG, mặc định 1. Thưởng = SL × đơn giá của sản phẩm đã chọn. Lệnh cũ
+       không có số nào ⇒ hiện 1, đúng hành vi trước đây. */
+    const sl = Number(slChon) >= 1 ? Math.floor(Number(slChon)) : 1;
     return `<select id="${id}" style="width:100%;">
       <option value="">-- Không chỉ định --</option>
       ${ds.map(nv => `<option value="${nv.NhanVienID}" ${String(nv.NhanVienID) === String(chonId || '') ? 'selected' : ''}>${escapeHtml(nv.HoTen)}${nv.MaNhanVien ? ' (' + escapeHtml(nv.MaNhanVien) + ')' : ''}${nv.TenBoPhan ? ' — ' + escapeHtml(nv.TenBoPhan) : ''}</option>`).join('')}
       ${chonId && !co ? `<option value="${chonId}" selected>NV #${chonId} (không còn trong danh sách đang làm)</option>` : ''}
     </select>
-    <select id="${id}SP" data-chon="${escapeHtml(tenSPChon || '')}" style="width:100%;margin-top:4px;" title="Sản phẩm may mẫu theo danh mục hợp đồng của người này — quyết định đơn giá thưởng"><option value="">-- Sản phẩm may mẫu: theo hợp đồng (tự chọn dòng có chữ "mẫu") --</option></select>`;
+    <div style="display:flex;gap:6px;margin-top:4px;align-items:center;">
+      <select id="${id}SP" data-chon="${escapeHtml(tenSPChon || '')}" style="flex:1;min-width:0;" title="Sản phẩm may mẫu theo danh mục hợp đồng của người này — quyết định đơn giá thưởng"><option value="">-- Sản phẩm may mẫu: theo hợp đồng (tự chọn dòng có chữ "mẫu") --</option></select>
+      <span style="white-space:nowrap;color:#5f6368;">SL</span>
+      <input type="number" id="${id}SL" value="${sl}" min="1" step="1" style="width:80px;" title="Số lượng mẫu của lệnh này — thưởng = SL × đơn giá. Mặc định 1.">
+    </div>
+    <div class="empty-hint" id="${id}TT" style="text-align:left;margin-top:2px;"></div>`;
   }
   /* v9.76: nạp danh mục SP của hợp đồng người may mẫu vào ô #<id>SP mỗi khi đổi người; giữ lựa chọn cũ nếu còn trong danh mục. */
   function wireMayMauSP(root, id, oNgay) {
     const selNV = root.querySelector('#' + id), selSP = root.querySelector('#' + id + 'SP');
     if (!selNV || !selSP) return;
+    const oSL = root.querySelector('#' + id + 'SL');          // v10.69
+    const oTT = root.querySelector('#' + id + 'TT');          // v10.69: dòng "SL × đơn giá = tổng"
+    let giaCua = new Map();                                   // tên SP -> đơn giá (của người đang chọn)
+    /* v10.69: tính nhẩm NGAY trên form — người lập lệnh thấy tiền trước khi bấm Lưu, không phải đợi
+       toast sau khi lưu rồi mới biết gõ nhầm số lượng. Chỉ hiển thị, tiền thật vẫn do bảng lương tính. */
+    const veTien = () => {
+      if (!oTT) return;
+      const sl = Math.max(1, Math.floor(Number(oSL && oSL.value) || 1));
+      if (!selNV.value) { oTT.textContent = ''; return; }
+      const ten = selSP.value || '';
+      if (!ten || !giaCua.has(ten)) { oTT.textContent = 'Số lượng ' + fmtNumber(sl) + ' — đơn giá lấy theo hợp đồng lúc tính lương.'; return; }
+      const dg = giaCua.get(ten);
+      oTT.textContent = `Thưởng tạm tính: ${fmtNumber(sl)} × ${fmtNumber(dg)} đ = ${fmtNumber(Math.round(sl * dg))} đ`;
+    };
     const nap = async () => {
       const nv = selNV.value, cu = selSP.value || selSP.dataset.chon || '';
       selSP.innerHTML = '<option value="">-- Sản phẩm may mẫu: theo hợp đồng (tự chọn dòng có chữ "mẫu") --</option>';
-      if (!nv) return;
+      giaCua = new Map();
+      if (!nv) { veTien(); return; }
       try {
         const hd = (await apiGet(`/api/qlsx/maymau/sanpham?nhanVienId=${nv}&ngay=${(oNgay && oNgay.value) || ''}`)).data;
-        if (!hd.hopDongId) { selSP.innerHTML += '<option value="" disabled>(người này chưa có hợp đồng hiệu lực)</option>'; return; }
+        if (!hd.hopDongId) { selSP.innerHTML += '<option value="" disabled>(người này chưa có hợp đồng hiệu lực)</option>'; veTien(); return; }
         if (!hd.theoSanPham) selSP.innerHTML += '<option value="" disabled>(hợp đồng không có kiểu thưởng Theo sản phẩm — sẽ không tính tiền)</option>';
-        hd.sanPham.forEach(sp => selSP.innerHTML += `<option value="${escapeHtml(sp.TenSanPham)}" ${sp.TenSanPham === cu ? 'selected' : ''}>${escapeHtml(sp.TenSanPham)} — ${fmtNumber(sp.DonGia)} đ</option>`);
+        hd.sanPham.forEach(sp => {
+          giaCua.set(sp.TenSanPham, Number(sp.DonGia) || 0);
+          selSP.innerHTML += `<option value="${escapeHtml(sp.TenSanPham)}" ${sp.TenSanPham === cu ? 'selected' : ''}>${escapeHtml(sp.TenSanPham)} — ${fmtNumber(sp.DonGia)} đ</option>`;
+        });
         if (cu && selSP.value !== cu) selSP.innerHTML += `<option value="${escapeHtml(cu)}" selected>${escapeHtml(cu)} (không còn trong danh mục hợp đồng — 0 đ)</option>`;
       } catch (e) { toast('Không nạp được danh mục sản phẩm may mẫu: ' + e.message, 'error'); }
+      veTien();
     };
     selNV.addEventListener('change', nap);
+    selSP.addEventListener('change', veTien);                 // v10.69
+    if (oSL) oSL.addEventListener('input', veTien);           // v10.69
     if (oNgay) oNgay.addEventListener('change', nap);
     nap();
+  }
+  /* v10.69: đọc ô SL của một form may mẫu — chuẩn hoá Y HỆT backend (slMayMau trong
+     utils/sanLuongTheoLenh.js): trống / sai / < 1 ⇒ 1. Hai bên lệch luật là người dùng thấy một đằng,
+     lương tính một nẻo. */
+  function docSLMayMau(root, id) {
+    const o = root.querySelector('#' + id + 'SL');
+    const n = Math.floor(Number(o && o.value));
+    return Number.isFinite(n) && n >= 1 ? n : 1;
   }
 
   /* ================================================================================================
@@ -2209,6 +2601,8 @@ window.ModuleQLSX = (function () {
         <div id="slfOLenh">
           <input type="text" id="slfLenhTim" list="slfLenhDS" placeholder="Gõ mã lệnh hoặc tên sản phẩm rồi chọn" value="${r && r.MaDH ? escapeHtml(r.MaDH) : ''}" autocomplete="off">
           <datalist id="slfLenhDS"></datalist>
+          ${/* v10.77: nói rõ danh sách có trần 300 lệnh mới nhất — lệnh cũ hơn thì GÕ để tìm. */''}
+          <div style="font-size:11.5px;color:#5f6368;margin-top:2px;">Danh sách thả xuống hiện <b>300 lệnh mới nhất</b> (kể cả lệnh <b>đã ghi</b> và <b>đã Hoàn thành</b>). Lệnh cũ hơn: gõ mã hoặc tên để tìm.</div>
           <div id="slfLenhChon" style="font-size:12px;color:#5f6368;margin-top:2px;">${r && r.MaDH ? escapeHtml(r.MaDH + ' — ' + (r.TenSPLenh || '')) : 'Chưa chọn lệnh'}</div>
         </div>
         <div id="slfOMaCu" style="display:none;">
@@ -2222,10 +2616,18 @@ window.ModuleQLSX = (function () {
       <div class="form-row" id="slfKhoiAnh" style="display:none;"><label>🖼️ Ảnh sản phẩm theo màu của lệnh <span id="slfSoMau" style="font-weight:400;color:#5f6368;"></span></label>
         <table style="font-size:13px;"><tbody id="slfAnhMau"></tbody></table>
         <button type="button" class="btn small secondary" id="slfThemMau" style="margin-top:4px;">＋ Thêm màu</button>
+        ${/* 🔴 v10.78 (Nguyen 7/12: *"Khi vào mầu thì để trắng tự thêm tay"*): dọn một cú cho lệnh
+             CŨ đã lỡ ghi tên cây vải vào danh sách màu (trước v10.75 màn này liệt kê cả màu suy từ
+             vải, bấm Lưu là ghi xuống thật). Chỉ xoá TRÊN FORM — bấm Lưu mới có hiệu lực. */''}
+        <button type="button" class="btn small secondary" id="slfXoaHetMau" style="margin-top:4px;" title="Xoá hết màu trên form để gõ lại tay. Chỉ có hiệu lực khi bấm Lưu.">🧹 Xoá hết màu</button>
         <datalist id="slfMauDS">${(dm.mauSac || []).map(x => `<option value="${escapeHtml(x.TenMau)}"></option>`).join('')}</datalist>
         <div id="slfAnhGhiChu" style="font-size:12px;color:#5f6368;margin-top:2px;"></div></div>
-      <div class="form-row"><label>Nhân viên</label><select id="slfNV" style="width:100%;"><option value="">-- Chọn --</option>
-        ${nvAll.map(nv => `<option value="${nv.NhanVienID}" ${r && String(r.NhanVienID) === String(nv.NhanVienID) ? 'selected' : ''}>${escapeHtml(nv.HoTen)}${nv.MaNhanVien ? ' (' + escapeHtml(nv.MaNhanVien) + ')' : ''}${nv.TenBoPhan ? ' — ' + escapeHtml(nv.TenBoPhan) : ''}</option>`).join('')}</select></div>
+      ${/* 🔴 v10.49 (Nguyen 3/12: *"chỗ nhân viên chỉ hiện nhân viên theo user của mình, không phải
+           chọn"*). Người thường: KHÔNG còn ô chọn — tự điền chính mình (ô ẩn giữ id để phần lọc lệnh
+           và lúc Lưu đọc như cũ). Người ghi hộ (admin / có quyền "xem tất cả" của QLSX) vẫn giữ ô
+           chọn, vì quản lý ghi hộ là đường có thật (xem qlsx.js POST /sanluong).
+           Tài khoản chưa gắn hồ sơ nhân viên thì NÓI RÕ, không để ô trống im lặng. */''}
+      <div class="form-row"><label>Nhân viên</label>${oNhanVienSanLuongHtml(nvAll, r)}</div>
       ${/* v9.67c: NHIỀU dòng sản phẩm cho một lệnh (Nguyen 16/11) — mỗi dòng = SP chọn từ list hợp đồng + SL + ghi chú. Sửa (r) = 1 dòng. */''}
       <div class="form-row"><label>Sản phẩm (theo danh mục hợp đồng của nhân viên) — số lượng — ghi chú</label>
         <table style="font-size:13px;"><tbody id="slfDong">${dongSanLuongHtml(r)}</tbody></table>
@@ -2249,11 +2651,14 @@ window.ModuleQLSX = (function () {
     const timLenh = async () => {
       if (oLamLai.checked) return;   // đang làm lại mã cũ thì không cần tìm lệnh
       const q = oTim.value.trim();
-      /* v9.70: máy chủ loại lệnh người này đã ghi (chưa chọn người ⇒ loại lệnh bất kỳ ai đã ghi); đang sửa thì giữ lệnh đó. */
+      /* 🔴 v10.77 (Nguyen 7/12: "lấy cả những lệnh đã hoàn thành", "lệnh trước tháng 10 cũng bị giấu"):
+         `tatCa=1` ⇒ máy chủ KHÔNG giấu lệnh đã ghi nữa (luật v9.70 chỉ còn ở màn MYPAY), và lấy 300
+         lệnh thay vì 60. Lệnh đã ghi / đã Hoàn thành vẫn hiện, chỉ gắn NHÃN để phân biệt. */
       const nvDangChon = (m.querySelector('#slfNV') || {}).value || '';
-      try { dsLenh = (await apiGet(`/api/qlsx/sanluong/lenh?q=${encodeURIComponent(q)}&nhanVienId=${encodeURIComponent(nvDangChon)}&giu=${encodeURIComponent(r ? r.MaDH : '')}`)).data || []; } catch (e) { dsLenh = []; }
+      try { dsLenh = (await apiGet(`/api/qlsx/sanluong/lenh?tatCa=1&q=${encodeURIComponent(q)}&nhanVienId=${encodeURIComponent(nvDangChon)}&giu=${encodeURIComponent(r ? r.MaDH : '')}`)).data || []; } catch (e) { dsLenh = []; }
       /* v9.78 (Nguyen 19/11: "sổ list danh sách lệnh thêm cả mã rập") — mã rập đứng ĐẦU phần mô tả để nhìn thấy ngay. */
-      dl.innerHTML = dsLenh.map(l => `<option value="${escapeHtml(l.MaDH)}">${l.MaRap ? 'Rập ' + escapeHtml(l.MaRap) + ' · ' : ''}${escapeHtml(l.TenSanPham || '')} · ${fmtDate(l.NgayDat)}</option>`).join('');
+      dl.innerHTML = dsLenh.map(l => `<option value="${escapeHtml(l.MaDH)}">${l.MaRap ? 'Rập ' + escapeHtml(l.MaRap) + ' · ' : ''}${escapeHtml(l.TenSanPham || '')} · ${fmtDate(l.NgayDat)}${
+        Number(l.DaGhi) ? ' · ✔ đã ghi' : ''}${String(l.TrangThai || '') === 'Hoàn thành' ? ' · ✅ Hoàn thành' : (String(l.TrangThai || '') === 'Đã hủy' ? ' · ⛔ Đã hủy' : '')}</option>`).join('');
       const hit = dsLenh.find(l => l.MaDH === q);
       if (hit) { lenhChon = hit; oChon.textContent = `${hit.MaDH} — ${hit.TenSanPham || ''}${hit.MaRap ? ' — rập ' + hit.MaRap : ''} (${fmtDate(hit.NgayDat)})`; }
       else if (q !== (lenhChon && lenhChon.MaDH)) { lenhChon = null; oChon.textContent = 'Chưa chọn lệnh'; }
@@ -2264,6 +2669,7 @@ window.ModuleQLSX = (function () {
     let anhMauLenhId = null;      // lệnh mà anhMau đang thuộc về
     let anhMauDaDoi = false;      // có đụng vào (tải ảnh / thêm / bỏ) thì Lưu mới gọi PUT
     let anhMauCoBang = true;
+    let anhMauChoNull = true;     // v10.55: migration_v924 (LinkAnh cho phép NULL) đã chạy chưa
     const demMauCoAnh = () => anhMau.filter(x => x.linkAnh).length;
     const veAnhMau = () => {
       oSoMau.textContent = anhMau.length ? `— ${demMauCoAnh()} màu có ảnh / ${anhMau.length} màu` : '— chưa có màu nào';
@@ -2271,7 +2677,7 @@ window.ModuleQLSX = (function () {
           <td style="min-width:150px;">${x.mauSacId ? `<b>${escapeHtml(x.tenMau)}</b><input type="hidden" class="slf-am-id" value="${x.mauSacId}">` : `<input type="text" class="slf-am-ten" list="slfMauDS" value="${escapeHtml(x.tenMau || '')}" placeholder="Tên màu (gõ hoặc chọn)" style="width:100%;">`}${x.nguon === 'vai' && !anhMauDaDoi ? '<div style="font-size:11px;color:#5f6368;">ảnh ở dòng vải của lệnh</div>' : ''}</td>
           <td style="width:64px;">${x.linkAnh ? `<a href="${escapeHtml(x.linkAnh)}" target="_blank"><img class="thumb" src="${escapeHtml(anhNho(x.linkAnh, 160))}" style="width:44px;height:44px;object-fit:cover;border-radius:4px;border:1px solid var(--border);"></a>` : '<span style="color:#bbb;">—</span>'}</td>
           <td><input type="file" class="slf-am-file" accept="image/*" style="max-width:220px;"></td>
-          <td><button type="button" class="btn small secondary slf-am-bo" title="Bỏ ảnh / bỏ dòng">✕</button></td></tr>`).join('')
+          <td style="white-space:nowrap;">${x.linkAnh ? `<button type="button" class="btn small secondary slf-am-boanh" title="Bỏ ảnh — MÀU vẫn là màu của lệnh">🖼️✕</button> ` : ''}${/* 🔴 v10.75 bỏ nguồn màu suy từ vải ⇒ câu "màu này còn ở dòng vải nên sẽ hiện lại" nay SAI, bỏ hẳn. */''}<button type="button" class="btn small secondary slf-am-bomau" title="Gỡ hẳn MÀU này khỏi lệnh (gỡ xong KHÔNG tự hiện lại)">✕ màu</button></td></tr>`).join('')
         || '<tr><td colspan="4" style="color:#5f6368;font-size:12px;">Lệnh chưa có màu nào — bấm "+ Thêm màu".</td></tr>';
       oAnhMau.querySelectorAll('tr[data-i]').forEach(tr => {
         const i = Number(tr.dataset.i);
@@ -2286,11 +2692,19 @@ window.ModuleQLSX = (function () {
           } catch (err) { toast('Không tải được ảnh: ' + err.message, 'error'); }
           finally { nut.disabled = false; nut.textContent = '💾 Lưu'; }
         });
-        tr.querySelector('.slf-am-bo').addEventListener('click', () => {
-          /* màu của dòng vải thì chỉ BỎ ẢNH (màu vẫn là màu của lệnh); màu thêm tay thì bỏ cả dòng. */
-          if (anhMau[i].nguon === 'vai' || anhMau[i].nguon === 'lenh' || anhMau[i].mauSacId) { anhMau[i].linkAnh = null; anhMau[i].nguon = null; }
-          else anhMau.splice(i, 1);
-          anhMauDaDoi = true; veAnhMau();
+        /* 🔴 v10.52 (Nguyen chốt 3/12) — HAI NÚT RIÊNG, không còn một nút đoán ý:
+             🖼️✕ bỏ ẢNH  → màu VẪN là màu của lệnh (trước v10.52 bỏ ảnh là màu biến mất luôn,
+                            vì chỉ dòng có ảnh mới được gửi lên và phần còn lại bị xoá).
+             ✕ màu       → gỡ hẳn MÀU khỏi lệnh.
+           Cần migration_v924 (DonHangAnhMau.LinkAnh cho phép NULL) mới giữ được màu chưa có ảnh. */
+        const bAnh = tr.querySelector('.slf-am-boanh');
+        if (bAnh) bAnh.addEventListener('click', () => {
+          anhMau[i].linkAnh = null; anhMau[i].nguon = null; anhMauDaDoi = true; veAnhMau();
+        });
+        tr.querySelector('.slf-am-bomau').addEventListener('click', () => {
+          const ten = String(anhMau[i].tenMau || '').trim();
+          if (ten && !confirm(`Gỡ màu "${ten}" khỏi lệnh này?\n\nChỉ gỡ khỏi DANH SÁCH MÀU CỦA LỆNH — không xoá màu khỏi danh mục, không đụng số sản lượng đã ghi.`)) return;
+          anhMau.splice(i, 1); anhMauDaDoi = true; veAnhMau();
         });
       });
     };
@@ -2311,8 +2725,16 @@ window.ModuleQLSX = (function () {
         const kq = await apiGet(`/api/qlsx/donhang/${idLenh}/anhmau`);
         if (lenhChon && lenhChon.DonHangID !== idLenh) return;   // người dùng đã đổi lệnh khác trong lúc chờ
         anhMauCoBang = kq.coBang !== false;
+        anhMauChoNull = kq.coNull !== false;   // v10.55: đã chạy migration_v924 chưa
         anhMau = (kq.data || []).map(x => ({ mauSacId: x.MauSacID, tenMau: x.TenMau, linkAnh: x.LinkAnh || null, nguon: x.Nguon }));
-        oAnhGc.innerHTML = anhMauCoBang ? 'Ảnh tải lên ngay khi chọn; bấm <b>Lưu</b> mới ghi vào lệnh. Phiếu nhập kho gắn lệnh này sẽ tự lấy ảnh theo màu.' : '<span style="color:#c0392b;">Chưa chạy database\\migration_v918.sql — ảnh theo màu chưa lưu được (vẫn ghi sản lượng bình thường).</span>';
+        /* 🔴 v10.55 — chưa chạy v924 thì màu KHÔNG CÓ ẢNH chưa giữ lại được: nói thẳng ở đây, vì
+           nút 🖼️✕ khi đó vẫn cư xử như bản cũ (bỏ ảnh = mất màu lúc Lưu). */
+        oAnhGc.innerHTML = !anhMauCoBang
+          ? '<span style="color:#c0392b;">Chưa chạy database\\migration_v918.sql — ảnh theo màu chưa lưu được (vẫn ghi sản lượng bình thường).</span>'
+          : ('🔴 Từ v10.75 màu <b>KHÔNG tự suy từ vải</b> nữa — lệnh chưa khai thì danh sách <b>để trắng</b>, gõ tay bằng <b>＋ Thêm màu</b> (hoặc khai ở <b>Tem nhãn › Thông tin sản phẩm</b>, hai nơi dùng chung một danh sách). '
+            + 'Lệnh cũ còn sót tên <i>cây vải</i> thì bấm <b>🧹 Xoá hết màu</b> rồi gõ lại. '
+            + 'Ảnh tải lên ngay khi chọn; bấm <b>Lưu</b> mới ghi vào lệnh. <b>🖼️✕</b> bỏ ảnh — màu vẫn giữ; <b>✕ màu</b> mới gỡ màu. Phiếu nhập kho gắn lệnh này sẽ tự lấy ảnh theo màu.'
+            + (anhMauChoNull ? '' : '<div style="color:#c0392b;margin-top:4px;">⚠️ Chưa chạy <b>database\\migration_v924.sql</b> — màu <b>chưa có ảnh</b> chưa giữ lại được, nên <b>🖼️✕ bỏ ảnh vẫn là bỏ màu</b> như bản cũ. Chạy migration rồi Ctrl+F5 là đúng như mô tả ở trên.</div>'));
       } catch (e) { oAnhGc.innerHTML = `<span style="color:#c0392b;">Không tải được màu của lệnh: ${escapeHtml(e.message)}</span>`; }
       veAnhMau();
     };
@@ -2320,17 +2742,40 @@ window.ModuleQLSX = (function () {
       anhMau.push({ mauSacId: null, tenMau: '', linkAnh: null, nguon: null }); anhMauDaDoi = true; veAnhMau();
       const l = oAnhMau.querySelector('tr:last-child .slf-am-ten'); if (l) l.focus();
     });
+    /* v10.78 — xoá hết màu trên form rồi gõ lại tay. KHÔNG gọi máy chủ: bấm Lưu thì
+       `luuAnhMauLenh` (ghi đè toàn bộ danh sách) mới xoá thật. Hủy / đóng form là không mất gì. */
+    m.querySelector('#slfXoaHetMau').addEventListener('click', () => {
+      if (!anhMau.length) { toast('Danh sách màu đang trống rồi.', 'info'); return; }
+      const coAnh = demMauCoAnh();
+      if (!confirm('Xoá hết ' + anhMau.length + ' màu của lệnh này khỏi danh sách?\n\n'
+        + (coAnh ? '⚠️ Trong đó có ' + coAnh + ' màu ĐÃ CÓ ẢNH — ảnh đó sẽ mất khi bấm Lưu.\n' : '')
+        + 'Chỉ xoá trên form — bấm Lưu mới ghi. Không đụng vào dòng vải của lệnh, không đụng số sản lượng đã ghi.')) return;
+      anhMau = []; anhMauDaDoi = true; veAnhMau();
+      toast('Đã xoá hết màu trên form. Gõ lại bằng ＋ Thêm màu, rồi bấm Lưu.', 'success', 6000);
+    });
     const luuAnhMauNeuCan = async () => {
       if (oLamLai.checked || !lenhChon || !anhMauDaDoi || !anhMauCoBang) return null;
       if (anhMauLenhId !== lenhChon.DonHangID) throw new Error('Ảnh màu đang sửa thuộc lệnh khác với lệnh đang chọn — chọn lại lệnh (hoặc bấm Hủy rồi mở lại) trước khi Lưu.');   // lưới cuối, không ghi chéo lệnh
-      const rows = anhMau.filter(x => x.linkAnh).map(x => ({ mauSacId: x.mauSacId, tenMau: x.tenMau, linkAnh: x.linkAnh }));
+      /* 🔴 v10.52 — GỬI LÊN MỌI DÒNG CÓ MÀU, kể cả chưa có ảnh. Trước đây chỉ gửi dòng CÓ ẢNH nên
+         máy chủ xoá sạch phần còn lại ⇒ bỏ ảnh = mất màu. Nay màu chỉ mất khi dòng bị BỎ HẲN khỏi
+         bảng (nút "✕ màu"). Dòng trống hẳn (bấm + Thêm màu rồi bỏ đó) không gửi. */
+      const rows = anhMau
+        .filter(x => x.mauSacId || String(x.tenMau || '').trim())
+        .map(x => ({ mauSacId: x.mauSacId, tenMau: x.tenMau, linkAnh: x.linkAnh || '' }));
       const thieuTen = anhMau.some(x => x.linkAnh && !x.mauSacId && !String(x.tenMau || '').trim());
       if (thieuTen) throw new Error('Có ảnh chưa ghi tên màu — gõ tên màu rồi Lưu.');
       const kq = await apiPut(`/api/qlsx/donhang/${lenhChon.DonHangID}/anhmau`, { rows });
       anhMauDaDoi = false;
+      /* Máy chủ báo lại "chưa chạy v924" thì đẩy lên màn hình — lưu VẪN thành công (ảnh đã ghi),
+         chỉ là màu không ảnh chưa giữ được. Nuốt im lặng là người dùng tưởng đã giữ. */
+      ((kq.data && kq.data.canhBao) || []).forEach(c => toast(c, 'info', 10000));
       return kq.data;
     };
-    const timLenhVaAnh = async () => { await timLenh(); await napAnhMau(); };
+    /* 🔴 v10.79 — đổi LỆNH thì ô "Sản phẩm" cũng phải nạp lại (danh sách SP đã ghi là THEO TỪNG LỆNH).
+       Dùng móc nối khai TRƯỚC, gán SAU khi `napSP` đã có — gọi thẳng `napSP()` ở đây là TDZ, vì
+       `const napSP` khai bên dưới (CLAUDE.md §2). Cũng tránh được đua giữa hai bộ debounce. */
+    let sauKhiDoiLenh = null;
+    const timLenhVaAnh = async () => { await timLenh(); await napAnhMau(); if (sauKhiDoiLenh) await sauKhiDoiLenh(); };
     oTim.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(timLenhVaAnh, 250); });
     oTim.addEventListener('change', timLenhVaAnh);
     oLamLai.addEventListener('change', () => { napAnhMau(); });
@@ -2341,13 +2786,31 @@ window.ModuleQLSX = (function () {
       const nv = oNV.value;
       if (!nv) { dsSP = []; oDong.querySelectorAll('.slf-sp').forEach(s => { s.innerHTML = '<option value="">-- Chọn nhân viên trước --</option>'; }); oSPgc.textContent = ''; return; }
       let hd;
-      try { hd = (await apiGet(`/api/qlsx/sanluong/hopdong?nhanVienId=${nv}&ngay=${oNgay.value || ''}`)).data; } catch (e) { toast(e.message, 'error'); return; }
-      dsSP = hd.sanPham || [];
+      /* 🔴 v10.79 — gửi kèm lệnh đang chọn + ID dòng đang sửa, để máy chủ trả về SP đã ghi cho lệnh đó. */
+      const idLenhSP = (!oLamLai.checked && lenhChon) ? lenhChon.DonHangID : '';
+      try {
+        hd = (await apiGet(`/api/qlsx/sanluong/hopdong?nhanVienId=${nv}&ngay=${oNgay.value || ''}`
+          + `&donHangId=${encodeURIComponent(idLenhSP)}&boQua=${encodeURIComponent(r && r.ID ? r.ID : '')}`)).data;
+      } catch (e) { toast(e.message, 'error'); return; }
+      const spHD = hd.sanPham || [];
+      /* 🔴 v10.79 (Nguyen 7/12: *"1 lệnh sản xuất mỗi sp chỉ ghi 1 lần… thì không hiện lên"*):
+         ẩn khỏi ô chọn những SP mà CHÍNH người này đã ghi cho CHÍNH lệnh này.
+         ⚠️ Nhưng PHẢI nói ra là đã ẩn cái gì và vì sao — bài học v9.70/v10.77: giấu im lặng là người
+         dùng tưởng hệ thống hỏng (CLAUDE.md §5). Danh sách ẩn hiện ngay dưới ô. */
+      const daGhi = hd.daGhi || [];
+      const khoaSP = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const bo = new Set(daGhi.map(x => khoaSP(x.TenSanPham)));
+      dsSP = spHD.filter(x => !bo.has(khoaSP(x.TenSanPham)));
       oDong.querySelectorAll('.slf-sp').forEach(s => { s.innerHTML = optSanLuongSP(dsSP, s.value || (r ? r.TenSanPham : '')); });
-      if (!hd.hopDongId) oSPgc.innerHTML = '<span style="color:#c0392b;">Nhân viên chưa có hợp đồng hiệu lực tại ngày này — ghi được nhưng 0 đ.</span>';
-      else if (!String(hd.kieuThuong || '').includes('SanPham')) oSPgc.innerHTML = `<span style="color:#c0392b;">Hợp đồng kiểu thưởng "${escapeHtml(hd.kieuThuong || 'Không')}", không phải "Theo sản phẩm" — bộ tính lương sẽ không cộng.</span>`;
-      else if (!dsSP.length) oSPgc.innerHTML = '<span style="color:#c0392b;">Hợp đồng chưa khai danh mục sản phẩm — thêm ở Nhân sự → Hợp đồng (vd "Ảnh", "Video", "May mẫu").</span>';
-      else oSPgc.textContent = `${dsSP.length} sản phẩm theo hợp đồng — mỗi sản phẩm một dòng.`;
+      const nhanDaGhi = daGhi.length
+        ? `<div style="color:#b06000;margin-top:2px;">🔒 Lệnh này đã ghi (của chính nhân viên đang chọn), <b>đã ẩn khỏi ô Sản phẩm</b>: `
+          + daGhi.map(x => `<b>${escapeHtml(x.TenSanPham)}</b> — SL ${fmtNumber(x.SoLuong)}, tháng ${x.Thang}/${x.Nam}`).join(' · ')
+          + `. Cần ghi lại thì sửa/xoá dòng cũ ở bảng dưới.</div>` : '';
+      if (!hd.hopDongId) oSPgc.innerHTML = '<span style="color:#c0392b;">Nhân viên chưa có hợp đồng hiệu lực tại ngày này — ghi được nhưng 0 đ.</span>' + nhanDaGhi;
+      else if (!String(hd.kieuThuong || '').includes('SanPham')) oSPgc.innerHTML = `<span style="color:#c0392b;">Hợp đồng kiểu thưởng "${escapeHtml(hd.kieuThuong || 'Không')}", không phải "Theo sản phẩm" — bộ tính lương sẽ không cộng.</span>` + nhanDaGhi;
+      else if (!spHD.length) oSPgc.innerHTML = '<span style="color:#c0392b;">Hợp đồng chưa khai danh mục sản phẩm — thêm ở Nhân sự → Hợp đồng (vd "Ảnh", "Video", "May mẫu").</span>';
+      else if (!dsSP.length) oSPgc.innerHTML = '<span style="color:#c0392b;">Mọi sản phẩm của hợp đồng đều đã ghi cho lệnh này rồi — không còn gì để chọn.</span>' + nhanDaGhi;
+      else oSPgc.innerHTML = `${dsSP.length}/${spHD.length} sản phẩm còn ghi được — mỗi sản phẩm một dòng.` + nhanDaGhi;
     };
     const noiDong = (tr) => { const x = tr.querySelector('.slf-xoa'); if (x) x.addEventListener('click', () => { if (oDong.children.length > 1) tr.remove(); }); };
     oDong.querySelectorAll('tr').forEach(noiDong);
@@ -2358,6 +2821,8 @@ window.ModuleQLSX = (function () {
     });
     oNV.addEventListener('change', () => { napSP(); timLenhVaAnh(); });   // v9.70: đổi người ⇒ danh sách lệnh chưa ghi của người đó
     oNgay.addEventListener('change', napSP);
+    sauKhiDoiLenh = () => (oNV.value ? napSP() : null);   // v10.79: gán SAU khi napSP đã khai
+    oLamLai.addEventListener('change', () => { if (oNV.value) napSP(); });   // v10.79: "Làm lại mã cũ" ⇒ bỏ lọc theo lệnh
     if (oNV.value) napSP();
     m.querySelector('#slfHuy').addEventListener('click', closeModal);
     m.querySelector('#slfLuu').addEventListener('click', async () => {
@@ -2485,7 +2950,7 @@ window.ModuleQLSX = (function () {
         <tr><td><b>Mã sản phẩm:</b> ${escapeHtml(o.MaSanPham || o.MaDH || '')}</td><td><b>Kỹ thuật rập:</b> ${escapeHtml(o.KyThuatRap || '')}</td></tr>
         <tr><td colspan="2"><b>Mã rập (sơ đồ):</b> ${escapeHtml(o.MaRap || '')}</td></tr>
         <tr><td><b>Tên sản phẩm:</b> ${escapeHtml(o.TenSanPham || '')}</td><td><b>Thiết kế:</b> ${escapeHtml(o.ThietKeVien || '')}${o.TenCongTacVien ? ' (CTV)' : ''}</td></tr>
-        ${o.TenNhanVienMayMau ? `<tr><td colspan="2"><b>May mẫu:</b> ${escapeHtml(o.TenNhanVienMayMau)}</td></tr>` : ''}
+        ${o.TenNhanVienMayMau ? `<tr><td colspan="2"><b>May mẫu:</b> ${escapeHtml(o.TenNhanVienMayMau)}${Number(o.MayMauSoLuong) > 1 ? ` — SL ${fmtNumber(o.MayMauSoLuong)}` : ''}</td></tr>` : ''}
         ${/* v8.35: LUÔN in dòng này kể cả khi trống (Nguyen: "luôn in nhãn với ô trống để ghi tay") -
              đơn cũ chưa có dữ liệu sẽ ra ô trống, xưởng điền tay, bố cục phiếu không đổi. */''}
         <tr><td colspan="2"><b>Tên sản phẩm trên tem:</b> ${escapeHtml(o.TenSanPhamTem || '')}</td></tr>
@@ -2516,7 +2981,7 @@ window.ModuleQLSX = (function () {
       <table style="margin-top:8px;"><tbody>
         <tr><td><b>Tên sản phẩm:</b> ${escapeHtml(o.TenSanPham || '')}</td><td><b>Mã SP:</b> ${escapeHtml(o.MaSanPham || o.MaDH || '')}</td><td><b>Size:</b> ${escapeHtml(o.Size || '')}</td></tr>
         <tr><td><b>Thiết kế:</b> ${escapeHtml(o.ThietKeVien || '')}${o.TenCongTacVien ? ' (CTV)' : ''}</td><td><b>Kỹ thuật rập:</b> ${escapeHtml(o.KyThuatRap || '')}</td><td><b>Deadline ra hàng:</b> ${fmtDate(o.NgayGiaoDuKien)}</td></tr>
-        ${o.TenNhanVienMayMau ? `<tr><td colspan="3"><b>May mẫu:</b> ${escapeHtml(o.TenNhanVienMayMau)}</td></tr>` : ''}
+        ${o.TenNhanVienMayMau ? `<tr><td colspan="3"><b>May mẫu:</b> ${escapeHtml(o.TenNhanVienMayMau)}${Number(o.MayMauSoLuong) > 1 ? ` — SL ${fmtNumber(o.MayMauSoLuong)}` : ''}</td></tr>` : ''}
         ${/* v8.35: LUÔN in dòng này kể cả khi trống (Nguyen: "luôn in nhãn với ô trống để ghi tay"). */''}
         <tr><td colspan="3"><b>Tên sản phẩm trên tem:</b> ${escapeHtml(o.TenSanPhamTem || '')}</td></tr>
         <tr><td colspan="3"><b>Khách hàng:</b> ${escapeHtml(o.TenKhachHang || '')}</td></tr>
@@ -2760,11 +3225,112 @@ window.ModuleQLSX = (function () {
      Số liệu lấy từ dữ liệu ĐÃ CÓ, không nhập lại; chỗ nào thiếu đơn giá hay thiếu KG/mét đã dùng thì
      ĐÁNH DẤU ĐỎ chứ không âm thầm tính 0 — nhìn là biết phải đi khai thêm ở đâu.
      ================================================================================================ */
+  /* ==============================================================================================
+     v11.09 — BẢNG GIÁ BÁN THEO NHÓM KHÁCH trên Danh sách Giá thành.
+
+     🔴 BA HÀM NÀY CHỈ VẼ. Mọi con số (giá bán, hai cột lãi) do máy chủ tính sẵn ở
+     `utils/giaBanTheoNhom.js`. Đừng bao giờ thêm một phép nhân vào đây — thêm là có bản công thức
+     thứ hai, rồi bản in có bản thứ ba (bài học v9.86: phải-thu-khách lệch 640 triệu vì đúng chuyện
+     này).
+     ============================================================================================== */
+  function nutBangGiaHtml(cotGia, hienGia) {
+    if (!cotGia.length) {
+      /* Chưa khai nhóm nào thì KHÔNG hiện nút — nhưng phải chỉ đường, không thì người dùng chạy
+         migration xong mở màn ra thấy y như cũ và tưởng bản mới không có gì. */
+      return `<div class="empty-hint" style="margin-bottom:8px;">💲 <b>Bảng giá bán theo nhóm khách</b>:
+        chưa có nhóm nào khai giá. Vào <b>Danh mục → Nhóm khách hàng</b>, gõ <b>% giá bán</b> và tích
+        <b>“Hiện thành một cột giá”</b> cho nhóm nào muốn hiện cột.</div>`;
+    }
+    return `<div class="toolbar" style="margin-bottom:8px;">
+      <button type="button" class="btn small ${hienGia ? '' : 'secondary'}" id="btnHienGia">💲 ${hienGia ? 'Ẩn' : 'Hiện'} bảng giá bán (${cotGia.length} nhóm)</button>
+      <span class="empty-hint" style="padding:0;">Giá bán = <b>Giá thành chia sổ cắt × %</b> của nhóm.</span>
+    </div>
+    ${/* 🔴 v11.10 — GIẢI THÍCH HAI CỘT LÃI NGAY TRÊN MÀN, không giấu trong tooltip.
+         Nguyen hỏi thẳng "lãi trên giá bán với lãi trên giá vốn là như nào" — câu hỏi đó mà phải di
+         chuột lên tiêu đề mới có lời đáp thì thiết kế sai. Đặt ví dụ bằng SỐ, không định nghĩa suông. */''}
+    ${hienGia ? `<div class="empty-hint" style="margin-bottom:8px;line-height:1.6;">
+      <b>Hai cột lãi khác nhau ở MẪU SỐ — cùng một số tiền lãi, chia cho hai thứ khác nhau.</b>
+      Vốn <b>100.000</b>, bán <b>130.000</b> ⇒ lãi <b>30.000 đ</b>:<br>
+      · <b>Lãi / giá bán = 23,1%</b> — trong 100 đồng <i>khách trả</i> thì 23,1 đồng là lãi. Đây là số
+      kế toán dùng, và là số <b>Báo cáo kinh doanh</b> đang hiện.<br>
+      · <b>Lãi / giá vốn = 30%</b> — bỏ ra 100 đồng <i>vốn</i> thì lãi 30 đồng. Đây là số hay nói miệng
+      khi bảo "ăn 30%". <b>Luôn lớn hơn</b> cột bên trái.<br>
+      ⚠️ Cả hai so với <b>giá vốn đã chốt</b> (chia nhập kho), không so với giá thành sổ cắt — nên lãi
+      thật thường <b>thấp hơn</b> % đã gõ. Dấu <b style="color:#ef6c00;">*</b> = lệnh chưa chốt giá vốn, số còn là tạm.
+    </div>` : ''}`;
+  }
+  /* 🔴 v11.10 — TIÊU ĐỀ HAI TẦNG (Nguyen vẽ tay: tên nhóm trùm lên các cột con).
+     Bản v11.09 để một tầng phẳng nên "NPP 130% | lãi/bán | lãi/vốn | Siêu Thị 125% | lãi/bán |
+     lãi/vốn" nhìn không ra cột nào thuộc nhóm nào — chính chỗ anh chỉ.
+     `common.js` đã có sẵn luật cho thead nhiều hàng (xem dòng "thead nhiều hàng (tiêu đề nhóm)"):
+     `__soCotCuaBang` chỉ đếm HÀNG ĐẦU và có cộng colspan, bản in cho ô STT cao trọn khối tiêu đề.
+     ⇒ TẦNG MỘT phải khai đủ colspan/rowspan, không thì mọi thứ ăn theo số cột đều lệch. */
+  function tieuDeGiaTang1Html(cotGia) {
+    return `<th class="num" rowspan="2" style="width:110px;background:#fff8e1;vertical-align:bottom;" title="Giá thành 1 SP chia TỔNG SỔ CẮT — đây là số đem nhân %. Khác với cột Giá thành đã chốt (chia nhập kho).">Giá thành<br>(sổ cắt)</th>`
+      + cotGia.map(c => `
+        <th colspan="3" style="text-align:center;background:#e8f5e9;border-left:2px solid #a5d6a7;" title="${escapeHtml(c.tenNhom)}: bán bằng ${c.phanTram}% giá thành sổ cắt${c.lamTron ? `, làm tròn ${c.lamTron}` : ''}">
+          ${escapeHtml(c.tenNhom)}
+          <span style="font-weight:400;font-size:11px;${c.duoiGiaVon ? 'color:#c62828;' : 'color:#5f6368;'}">· ${c.phanTram}%${c.duoiGiaVon ? ' ⚠ dưới vốn' : ''}</span></th>`).join('');
+  }
+  function tieuDeGiaTang2Html(cotGia) {
+    return cotGia.map(() => `
+        <th class="num" style="background:#e8f5e9;border-left:2px solid #a5d6a7;">Giá bán</th>
+        <th class="num" style="background:#e8f5e9;font-weight:400;font-size:11px;" title="(giá bán − giá vốn) ÷ GIÁ BÁN. Trong 100 đồng thu của khách thì bao nhiêu đồng là lãi. Cùng công thức Tỷ lệ lãi của Báo cáo kinh doanh.">Lãi / giá bán</th>
+        <th class="num" style="background:#e8f5e9;font-weight:400;font-size:11px;" title="(giá bán − giá vốn) ÷ GIÁ VỐN. Bỏ ra 100 đồng vốn thì lãi bao nhiêu đồng. Luôn LỚN HƠN cột bên trái.">Lãi / giá vốn</th>`).join('');
+  }
+  function oGiaHtml(o, cotGia) {
+    const mo = '<span class="empty-hint" style="padding:0;">—</span>';
+    const goc = (o.GiaThanhCat === null || o.GiaThanhCat === undefined) ? null : Number(o.GiaThanhCat);
+    /* 🔴 v11.10 (Nguyen: *"Sao lại có giá thành / sổ cắt chưa tính. phải tự động chứ"*).
+       Không còn trạng thái "chưa tính" bắt người dùng đi bấm — hàng đợi tự nghiền. Chỉ còn HAI ca,
+       và phải phân biệt được, vì chúng khác hẳn nhau:
+         · chưa ghi sổ cắt → KHÔNG CÓ mẫu số, tính mấy cũng không ra. Chờ là chờ vô ích.
+         · còn lại         → đang trong hàng đợi, tải lại là có.
+       Dùng `TongSLCatChinh` danh sách vốn đã có sẵn, không hỏi thêm máy chủ câu nào. */
+    const coSoCat = Number(o.TongSLCatChinh) > 0;
+    const oGoc = goc != null && goc > 0
+      ? `<b>${fmtNumber(goc)}</b>${o.GiaThanhCatNgay ? `<div style="font-size:11px;color:#5f6368;">${fmtDate(o.GiaThanhCatNgay)}</div>` : ''}`
+      : (coSoCat
+        ? `<span style="font-size:12px;color:#ef6c00;" title="Máy chủ đang tính ở nền. Tải lại trang sau ít giây.">đang tính…</span>`
+        : `<span class="empty-hint" style="padding:0;" title="Chưa ghi sổ cắt thì không có mẫu số để chia — không phải lỗi, và chờ cũng không ra số.">chưa ghi sổ cắt</span>`);
+    const ds = Array.isArray(o.GiaBan) ? o.GiaBan : [];
+    const oLai = (v, tam) => {
+      if (v === null || v === undefined) return mo;
+      const n = Number(v);
+      return `<span style="font-size:12px;color:${n < 0 ? '#c62828' : '#137333'};">${n}%${tam ? '<span title="Lệnh chưa chốt giá vốn — lãi đang tính tạm theo chính giá thành sổ cắt, nên CAO hơn lãi thật." style="color:#ef6c00;">*</span>' : ''}</span>`;
+    };
+    return `<td class="num" style="background:#fffdf5;">${oGoc}</td>`
+      + cotGia.map((c, i) => {
+        const g = ds[i] || {};
+        return `<td class="num" style="background:#f6fbf6;">${g.giaBan == null ? mo : `<b>${fmtNumber(g.giaBan)}</b>`}</td>`
+          + `<td class="num" style="background:#f6fbf6;">${oLai(g.laiTrenBan, g.laiTheoTam)}</td>`
+          + `<td class="num" style="background:#f6fbf6;">${oLai(g.laiTrenVon, g.laiTheoTam)}</td>`;
+      }).join('');
+  }
+
   async function renderGiaThanh(perm) {
     const body = document.getElementById('qBody');
     const resGT = await apiGet('/api/qlsx/giathanh');
     const orders = resGT.data || [];
     const soMacDinh = Number(resGT.soChiPhiChungMacDinh) || 0;   // v8.95
+    /* ============================================================================================
+       v11.09 (Nguyen 22/12/2026) — BẢNG GIÁ BÁN THEO NHÓM KHÁCH.
+       `cotGia` + từng ô giá ĐỀU do máy chủ tính sẵn (utils/giaBanTheoNhom.js). Màn này CHỈ VẼ —
+       không có một phép nhân nào ở đây, và đừng thêm vào: thêm là có bản công thức thứ hai.
+       Rỗng (chưa chạy migration_v934 / chưa khai nhóm nào) ⇒ bảng hiện y như trước bản này.
+       ============================================================================================ */
+    const cotGia = resGT.cotGia || [];
+    /* v11.10: máy chủ vừa đẩy bao nhiêu lệnh vào hàng đợi tính giá thành ở nền. Nói ra + tự tải lại
+       MỘT lần, để người dùng không phải tự đoán khi nào số hiện. Chỉ một lần: `dangTinh` lần sau sẽ
+       là 0 (hàng đợi nhớ đã thử lệnh nào) nên không có vòng lặp tải vô tận. */
+    const dangTinh = Number(resGT.dangTinh) || 0;
+    const treGiay = Math.max(8, Math.ceil((Number(resGT.treHangDoiMs) || 8000) / 1000));
+    /* Bảng vốn đã 8 cột; mỗi nhóm khách thêm 3 cột nữa nên 3 nhóm là 17 cột — gập lại được, và nhớ
+       lựa chọn của người dùng cho lần mở sau. */
+    const KHOA_HIEN_GIA = 'qlsxHienBangGia';
+    let hienGia = false;
+    try { hienGia = localStorage.getItem(KHOA_HIEN_GIA) === '1'; } catch (e) { hienGia = false; }
+    const veGia = cotGia.length > 0 && hienGia;
     body.innerHTML = `
       <h3 style="margin-top:0;">Giá thành sản phẩm</h3>
       ${/* v7.89: giá thành 1 SP = (chi phí sản xuất ÷ SL) + chi phí chung. Chi phí chung nay là số
@@ -2786,7 +3352,14 @@ window.ModuleQLSX = (function () {
            lệnh mới ra chưa cắt), mà giá thành chỉ có nghĩa khi lệnh đã chạy xong — không nhìn thấy
            trạng thái thì phải mở từng lệnh ra mới biết con số đang tính là của lệnh còn dở.
            Dùng ĐÚNG statusWithStage của Danh sách lệnh SX để hai màn cùng một màu, một cách gọi. */''}
-      <table><thead><tr><th>Mã ĐH</th><th>Tên sản phẩm</th><th>Mã rập</th><th>Trạng thái</th><th>Tổng SL (sổ cắt — vải chính)</th><th>Chi phí chung</th><th>Giá thành đã chốt</th><th style="width:210px">Thao tác</th></tr></thead>
+      ${dangTinh > 0 ? `<div class="empty-hint" style="margin-bottom:8px;color:#ef6c00;">⏳ Đang tính giá thành (sổ cắt) cho <b>${dangTinh}</b> lệnh ở nền — không phải bấm gì. Màn hình tự tải lại sau khoảng ${treGiay * 2} giây.</div>` : ''}
+      ${nutBangGiaHtml(cotGia, hienGia)}
+      ${/* v11.10: khi có bảng giá thì thead có HAI hàng — 7 cột gốc + Thao tác phải rowspan="2",
+            không thì chúng chỉ cao một nửa và hàng hai đội lên. */''}
+      <table><thead><tr>${['Mã ĐH', 'Tên sản phẩm', 'Mã rập', 'Trạng thái', 'Tổng SL (sổ cắt — vải chính)', 'Chi phí chung', 'Giá thành đã chốt']
+          .map(t => `<th${veGia ? ' rowspan="2" style="vertical-align:bottom;"' : ''}>${t}</th>`).join('')}${
+        veGia ? tieuDeGiaTang1Html(cotGia) : ''}<th style="width:210px${veGia ? ';vertical-align:bottom' : ''}"${veGia ? ' rowspan="2"' : ''}>Thao tác</th></tr>${
+        veGia ? `<tr>${tieuDeGiaTang2Html(cotGia)}</tr>` : ''}</thead>
       <tbody>${orders.map(o => `<tr>
         <td><a href="#" class="act-gt-lenh" data-madh="${escapeHtml(o.MaDH)}" title="Xem/in Lệnh sản xuất">${escapeHtml(o.MaDH)}</a></td>
         <td>${escapeHtml(o.TenSanPham || '')}</td><td>${escapeHtml(o.MaRap || '')}</td>
@@ -2802,22 +3375,47 @@ window.ModuleQLSX = (function () {
         <td style="text-align:right;">${o.GiaThanhChot != null
             ? `<b>${fmtNumber(o.GiaThanhChot)}</b><div style="font-size:11px;color:#5f6368;">${o.GiaThanhChotNgay ? fmtDate(o.GiaThanhChotNgay) : ''}</div>`
             : '<span class="empty-hint" style="padding:0;">—</span>'}</td>
+        ${veGia ? oGiaHtml(o, cotGia) : ''}
         <td><button class="btn small secondary act-gt" data-madh="${escapeHtml(o.MaDH)}">💰 Tính giá thành</button></td>
-      </tr>`).join('') || '<tr><td colspan="8" class="empty-hint">Chưa có lệnh sản xuất nào</td></tr>'}</tbody></table>`;
+      </tr>`).join('') || `<tr><td colspan="${8 + (veGia ? cotGia.length * 3 + 1 : 0)}" class="empty-hint">Chưa có lệnh sản xuất nào</td></tr>`}</tbody></table>`;
     themOTimTuDong(body);   // v9.05: ô tìm Mã ĐH / Tên SP / Mã rập / Trạng thái
     body.querySelectorAll('.act-gt').forEach(b => b.addEventListener('click', () => openGiaThanhModal(b.dataset.madh, perm)));
     body.querySelectorAll('.act-gt-lenh').forEach(a => a.addEventListener('click', (e) => { e.preventDefault(); printLenhSanXuat(a.dataset.madh); }));
     const bCD = body.querySelector('#btnCaiDatCPC');
     if (bCD) bCD.addEventListener('click', () => openCaiDatChiPhiChungModal(perm));
+    /* v11.09: bật/tắt bảng giá. Vẽ lại cả màn thay vì giấu cột bằng CSS — giấu bằng CSS thì ô tìm
+       (`themOTimTuDong`) vẫn soi vào các cột đang ẩn và lọc ra những dòng người dùng không thấy lý do. */
+    /* v11.10: tự tải lại MỘT lần sau khi hàng đợi kịp chạy. `dangTinh` lần sau = 0 nên không lặp.
+       Kiểm `document.body.contains(body)` — người dùng chuyển tab trong lúc chờ thì đừng vẽ đè. */
+    if (dangTinh > 0) setTimeout(() => {
+      if (document.body.contains(body)) renderGiaThanh(perm).catch(() => {});
+    }, treGiay * 2000);
+    const bG = body.querySelector('#btnHienGia');
+    if (bG) bG.addEventListener('click', () => {
+      try { localStorage.setItem(KHOA_HIEN_GIA, hienGia ? '0' : '1'); } catch (e) { /* chế độ ẩn danh */ }
+      renderGiaThanh(perm);
+    });
   }
 
   let __cpcIdx = 0;
   /* Một dòng nhập chi phí chung — dùng chung cho form RIÊNG từng lệnh và form MẶC ĐỊNH (v8.95). */
-  function dongChiPhiChungHtml(p) {
+  /* v10.72: + cột NHÓM (anh nói "CFC là nhóm gồm nhiều khoản con") và + cột ĐƠN VỊ (chỉ ở bộ MẶC
+     ĐỊNH — `coDV`). Form RIÊNG của một lệnh KHÔNG có cột đơn vị: dòng riêng vốn đã thuộc về đúng một
+     lệnh, mà lệnh thì đã có đơn vị của nó; thêm ô nữa chỉ tạo chỗ để khai mâu thuẫn. */
+  function dongChiPhiChungHtml(p, coDV) {
     const i = ++__cpcIdx;
     p = p || {};
+    const dv = String(p.DonViTinh || '').trim();
+    const dsDV = (dm && dm.donViTinh) || [];
+    const coTrongDM = dsDV.some(x => String(x.TenDonVi || '').trim().toLowerCase() === dv.toLowerCase());
     return `<tr data-cpcrow data-idx="${i}">
-      <td><input class="cpc-ten" value="${escapeHtml(p.TenChiPhi || '')}" placeholder="VD: Điện nước, vận chuyển, khấu hao..."></td>
+      <td><input class="cpc-nhom" value="${escapeHtml(p.NhomChiPhi || '')}" placeholder="VD: CFC"></td>
+      <td><input class="cpc-ten" value="${escapeHtml(p.TenChiPhi || '')}" placeholder="VD: Đóng gói, điện nước, khấu hao..."></td>
+      ${coDV ? `<td><select class="cpc-dv" title="Để trống = áp cho MỌI lệnh. Chọn đơn vị = chỉ áp cho lệnh cùng đơn vị tính.">
+        <option value="">-- mọi đơn vị --</option>
+        ${dsDV.map(x => `<option value="${escapeHtml(x.TenDonVi)}" ${dv && String(x.TenDonVi || '').trim().toLowerCase() === dv.toLowerCase() ? 'selected' : ''}>${escapeHtml(x.TenDonVi)}</option>`).join('')}
+        ${dv && !coTrongDM ? `<option value="${escapeHtml(dv)}" selected>${escapeHtml(dv)} (ngoài danh mục)</option>` : ''}
+      </select></td>` : ''}
       <td class="col-so"><input class="cpc-tien" type="number" min="0" step="0.01" value="${p.SoTien != null ? p.SoTien : ''}"></td>
       <td><input class="cpc-ghichu" value="${escapeHtml(p.GhiChu || '')}"></td>
       <td class="col-nut"><button type="button" class="btn small danger cpc-xoa" title="Xóa dòng">X</button></td></tr>`;
@@ -2826,7 +3424,9 @@ window.ModuleQLSX = (function () {
     return Array.from(root.querySelectorAll('[data-cpcrow]')).map(r => ({
       tenChiPhi: r.querySelector('.cpc-ten').value || '',
       soTien: r.querySelector('.cpc-tien').value || 0,
-      ghiChu: r.querySelector('.cpc-ghichu').value || null
+      ghiChu: r.querySelector('.cpc-ghichu').value || null,
+      nhomChiPhi: (r.querySelector('.cpc-nhom') || {}).value || null,   // v10.72
+      donViTinh: (r.querySelector('.cpc-dv') || {}).value || ''          // v10.72: '' = mọi đơn vị
     })).filter(x => String(x.tenChiPhi).trim() || Number(x.soTien) > 0);
   }
 
@@ -2837,10 +3437,10 @@ window.ModuleQLSX = (function () {
      Luật kết hợp (Nguyen chốt): lệnh CÓ khai riêng → dùng riêng, bỏ chung. Không cộng hai nguồn.
      ============================================================================================ */
   async function openCaiDatChiPhiChungModal(perm) {
-    let ds = [], chuaMigration = false;
+    let ds = [], chuaMigration = false, coDVT = false;
     try {
       const r = await apiGet('/api/qlsx/caidat-giathanh/chiphichung');
-      ds = r.data || []; chuaMigration = !!r.chuaMigration;
+      ds = r.data || []; chuaMigration = !!r.chuaMigration; coDVT = !!r.coDonViTinh;   // v10.72
     } catch (err) { toast('Không tải được chi phí chung mặc định: ' + err.message, 'error'); return; }
     const suaDuoc = !perm || perm.canEdit;
     const modal = openModal(`
@@ -2849,10 +3449,15 @@ window.ModuleQLSX = (function () {
         Lệnh <b>đã khai riêng</b> thì dùng phần riêng, <b>không</b> cộng bộ này. Sửa ở đây là mọi lệnh đang dùng bộ mặc định đổi theo ngay
         (giá vốn đã chốt trong Báo cáo kinh doanh thì <b>không</b> tự đổi — bấm "Chốt giá thành" ở từng lệnh nếu muốn cập nhật).</p>
       ${chuaMigration ? '<div class="empty-hint" style="color:#c62828;text-align:left;">⚠️ Chưa chạy <b>migration_v882.sql</b> — chưa lưu được.</div>' : ''}
+      ${/* v10.72: chưa chạy migration_v928 thì KHÔNG hiện cột Đơn vị — hiện mà lưu không được là người
+           dùng khai xong mới biết mất (CLAUDE.md §0.1-3). */''}
+      ${coDVT ? `<div class="empty-hint" style="text-align:left;color:#0d47a1;">🆕 Cột <b>Đơn vị</b>: để trống = áp cho <b>mọi</b> lệnh (như cũ). Chọn đơn vị = chỉ áp cho lệnh có <b>cùng đơn vị tính</b>.
+        VD khai hai dòng "Đóng gói": <b>Bộ</b> 2.000 và <b>Cái</b> 1.000 — lệnh tự nhặt dòng khớp đơn vị của nó.</div>`
+        : '<div class="empty-hint" style="text-align:left;color:#b06000;">Chưa tách được giá theo đơn vị (Bộ / Cái): máy chủ chưa chạy <b>migration_v928.sql</b>.</div>'}
       <div class="lap-wrap"><table class="lap-table">
-        <colgroup><col style="width:38%"><col style="width:20%"><col><col style="width:42px"></colgroup>
-        <thead><tr><th>Tên chi phí</th><th>Số tiền / 1 SP</th><th>Ghi chú</th><th></th></tr></thead>
-        <tbody id="cpcMdRows">${ds.length ? ds.map(dongChiPhiChungHtml).join('') : dongChiPhiChungHtml(null)}</tbody></table></div>
+        <colgroup><col style="width:14%"><col style="width:30%">${coDVT ? '<col style="width:14%">' : ''}<col style="width:16%"><col><col style="width:42px"></colgroup>
+        <thead><tr><th>Nhóm</th><th>Tên chi phí</th>${coDVT ? '<th>Đơn vị</th>' : ''}<th>Số tiền / 1 SP</th><th>Ghi chú</th><th></th></tr></thead>
+        <tbody id="cpcMdRows">${ds.length ? ds.map(x => dongChiPhiChungHtml(x, coDVT)).join('') : dongChiPhiChungHtml(null, coDVT)}</tbody></table></div>
       <div class="toolbar" style="margin-top:6px;">
         <button type="button" class="btn small secondary" id="cpcMdThem">+ Thêm dòng</button>
         <span class="empty-hint" style="padding:0;">Tổng / 1 SP: <b id="cpcMdTong">0</b></span>
@@ -2879,7 +3484,7 @@ window.ModuleQLSX = (function () {
     tinhTong();
     modal.querySelector('#cpcMdDong').addEventListener('click', closeModal);
     modal.querySelector('#cpcMdThem').addEventListener('click', () => {
-      modal.querySelector('#cpcMdRows').insertAdjacentHTML('beforeend', dongChiPhiChungHtml(null));
+      modal.querySelector('#cpcMdRows').insertAdjacentHTML('beforeend', dongChiPhiChungHtml(null, coDVT));
       wire(modal.querySelector('#cpcMdRows [data-cpcrow]:last-child'));
     });
     const bLuu = modal.querySelector('#cpcMdLuu');
@@ -2911,9 +3516,11 @@ window.ModuleQLSX = (function () {
       ${dangDungChung ? `<div class="empty-hint" style="text-align:left;color:#0d47a1;">Lệnh này đang dùng <b>bộ chi phí chung mặc định</b> (${(d.chiPhiChung || []).length} dòng, ${fmtNumber(d.tong && d.tong.chiPhiChung)} đ/SP).
         Khai ở đây là <b>thay thế hẳn</b> bộ mặc định cho riêng lệnh này. <button type="button" class="btn small secondary" id="cpcChepMacDinh">Chép bộ mặc định xuống để sửa</button></div>` : ''}
       <div class="lap-wrap"><table class="lap-table">
-        <colgroup><col style="width:38%"><col style="width:20%"><col><col style="width:42px"></colgroup>
-        <thead><tr><th>Tên chi phí</th><th>Số tiền / 1 SP</th><th>Ghi chú</th><th></th></tr></thead>
-        <tbody id="cpcRows">${cpcRieng.length ? cpcRieng.map(dongCPC).join('') : dongCPC(null)}</tbody></table></div>
+        ${/* v10.72: form RIÊNG không có cột Đơn vị — dòng riêng đã thuộc về đúng một lệnh, mà lệnh đã
+             có đơn vị của nó; thêm ô nữa chỉ tạo chỗ khai mâu thuẫn. */''}
+        <colgroup><col style="width:14%"><col style="width:30%"><col style="width:18%"><col><col style="width:42px"></colgroup>
+        <thead><tr><th>Nhóm</th><th>Tên chi phí</th><th>Số tiền / 1 SP</th><th>Ghi chú</th><th></th></tr></thead>
+        <tbody id="cpcRows">${cpcRieng.length ? cpcRieng.map(x => dongCPC(x, false)).join('') : dongCPC(null, false)}</tbody></table></div>
       <div class="toolbar" style="margin-top:6px;">
         <button type="button" class="btn small secondary" id="cpcThem">+ Thêm dòng chi phí</button>
         <button type="button" class="btn small" id="cpcLuu">💾 Lưu chi phí chung &amp; tính lại</button>
@@ -2921,24 +3528,59 @@ window.ModuleQLSX = (function () {
       </div>` : ''}
       <div class="modal-actions">
         ${suaDuoc ? '<button type="button" class="btn secondary" id="gtChot" title="Ghi mốc giá thành lên lệnh và nạp vào Giá vốn hàng hóa (luật: chỉ ghi đè giá vốn cùng lệnh SX)">📌 Chốt giá thành &amp; nạp giá vốn</button>' : ''}
+        ${/* v10.77: từ bản này giá vốn TỰ nạp lại sau ~8 giây mỗi khi sửa chi phí. Nút này chỉ để
+             KHÔNG PHẢI CHỜ, và để quét lại toàn bộ lệnh cũ sau lần copy đầu tiên. */''}
+        ${suaDuoc ? '<button type="button" class="btn secondary" id="gtQuet" title="Chạy ngay hàng đợi tự nạp giá vốn (bình thường nó tự chạy sau ~8 giây). Giữ Ctrl khi bấm để quét lại TOÀN BỘ lệnh đã từng chốt.">🔄 Nạp lại giá vốn ngay</button>' : ''}
         <button type="button" class="btn secondary" id="gtIn">🖨️ In bảng giá thành</button>
         <button type="button" class="btn" id="gtDong">Đóng</button>
       </div>`);
     const bChep = modal.querySelector('#cpcChepMacDinh');
     if (bChep) bChep.addEventListener('click', () => {
       const tb = modal.querySelector('#cpcRows');
-      tb.innerHTML = (d.chiPhiChung || []).map(dongCPC).join('') || dongCPC(null);
+      tb.innerHTML = (d.chiPhiChung || []).map(x => dongCPC(x, false)).join('') || dongCPC(null, false);
       modal.querySelectorAll('#cpcRows [data-cpcrow]').forEach(wireCPC);
       tinhTongCPC();
       bChep.disabled = true;
     });
+    /* v10.77 — chạy ngay hàng đợi tự nạp giá vốn. Ctrl+bấm = quét lại MỌI lệnh đã từng chốt
+       (dùng một lần sau khi copy bản này lên, để các lệnh cũ bắt kịp). */
+    const bQuet = modal.querySelector('#gtQuet');
+    if (bQuet) bQuet.addEventListener('click', async (ev) => {
+      const tatCa = ev.ctrlKey || ev.metaKey;
+      if (tatCa && !confirm('Quét lại giá vốn cho TOÀN BỘ lệnh đã từng chốt?\n\n'
+        + 'Chỉ nạp lại những lệnh có giá thành đã lệch; luật ghi đè giữ nguyên (không đụng mã Khai tay / mã của lệnh khác).\n'
+        + 'Có thể mất vài phút nếu nhiều lệnh.')) return;
+      bQuet.disabled = true; const cu = bQuet.textContent; bQuet.textContent = '⏳ Đang nạp...';
+      try {
+        const kq = (await apiPost('/api/qlsx/giavon/napngay' + (tatCa ? '?tatca=1' : ''), {})).data || {};
+        toast(`Đã xét ${fmtNumber(kq.daXet || 0)} lệnh, nạp lại giá vốn ${fmtNumber(kq.daNap || 0)} lệnh`
+          + (kq.loi ? `, ${fmtNumber(kq.loi)} lỗi (xem log pm2)` : '') + '.', kq.loi ? 'warning' : 'success', 7000);
+        closeModal(); openGiaThanhModal(maDH, perm);
+      } catch (err) { toast(err.message, 'error', 8000); bQuet.disabled = false; bQuet.textContent = cu; }
+    });
+    /* v10.99 — lưu SỐ LƯỢNG THÀNH PHẨM gõ tay (chỉ hiện với lệnh giao gia công đóng gói).
+       Lưu xong mở lại modal để mọi con số tính lại từ máy chủ — KHÔNG tự sửa số trên màn, vì mẫu số
+       đổi thì giá thành, tổng chi phí và dòng giá vốn đối chiếu đều đổi theo. */
+    const bSLTP = modal.querySelector('#gtSLTPLuu');
+    if (bSLTP) bSLTP.addEventListener('click', async () => {
+      const o = modal.querySelector('#gtSLTP');
+      bSLTP.disabled = true; const cu = bSLTP.textContent; bSLTP.textContent = '⏳ Đang lưu...';
+      try {
+        await apiPut('/api/qlsx/giathanh/' + encodeURIComponent(maDH) + '/slthanhpham', { soLuong: o ? o.value : '' });
+        toast((o && String(o.value).trim() !== '') ? 'Đã lưu số lượng thành phẩm.' : 'Đã xoá số lượng thành phẩm gõ tay.', 'success');
+        closeModal(); openGiaThanhModal(maDH, perm);
+      } catch (err) { toast(err.message, 'error', 8000); bSLTP.disabled = false; bSLTP.textContent = cu; }
+    });
     const bChot = modal.querySelector('#gtChot');
     if (bChot) bChot.addEventListener('click', async () => {
-      if (!confirm('Chốt giá thành của lệnh ' + maDH + ' theo số đang hiện và nạp vào Giá vốn hàng hóa?\n\n'
+      if (!confirm('Chốt giá vốn của lệnh ' + maDH + ' và nạp vào Giá vốn hàng hóa?\n\n'
+        + '🔴 Lấy dòng "Giá vốn nhập kho" (chia SL QC đạt / phiếu nhập kho), KHÔNG lấy dòng "GIÁ THÀNH 1 SẢN PHẨM" (chia sổ cắt).\n\n'
         + 'Giá vốn chỉ bị ghi đè cho mã hàng thuộc CHÍNH lệnh này (hoặc chưa có giá vốn). Mã đang khai tay / thuộc lệnh khác giữ nguyên.')) return;
       try {
         const kq = (await apiPost(`/api/qlsx/giathanh/${encodeURIComponent(maDH)}/chot`, {})).data || {};
-        if (kq.daChot) toast(`Đã chốt ${fmtNumber(kq.giaThanh1SP)} đ/cái (SL ${fmtNumber(kq.slDungTinh)}).` + (kq.loiNhanGiaVon || ''), 'success');
+        /* v10.76: nói rõ đây là số GIÁ VỐN (chia SL QC/nhập kho), KHÔNG phải dòng "Giá thành 1 SP"
+           trên bảng (chia sổ cắt) — hai số khác nhau, không nói rõ là người dùng tưởng máy tính sai. */
+        if (kq.daChot) toast(`Đã chốt GIÁ VỐN ${fmtNumber(kq.giaThanh1SP)} đ/cái (SL ${fmtNumber(kq.slDungTinh)} — ${kq.nguonSL || ''}).` + (kq.loiNhanGiaVon || ''), 'success');
         else toast('Chưa chốt được: ' + (kq.lyDo || 'không rõ') + (kq.loiNhanGiaVon || ''), 'error');
         closeModal(); openGiaThanhModal(maDH, perm);
       } catch (err) { toast(err.message, 'error'); }
@@ -2964,16 +3606,14 @@ window.ModuleQLSX = (function () {
     modal.querySelector('#gtIn').addEventListener('click', () => printHtml('Gia thanh - ' + maDH, buildGiaThanhBody(d, true)));
     const bThem = modal.querySelector('#cpcThem');
     if (bThem) bThem.addEventListener('click', () => {
-      modal.querySelector('#cpcRows').insertAdjacentHTML('beforeend', dongCPC(null));
+      modal.querySelector('#cpcRows').insertAdjacentHTML('beforeend', dongCPC(null, false));
       wireCPC(modal.querySelector('#cpcRows [data-cpcrow]:last-child'));
     });
     const bLuu = modal.querySelector('#cpcLuu');
     if (bLuu) bLuu.addEventListener('click', async () => {
-      const items = Array.from(modal.querySelectorAll('[data-cpcrow]')).map(r => ({
-        tenChiPhi: r.querySelector('.cpc-ten').value || '',
-        soTien: r.querySelector('.cpc-tien').value || 0,
-        ghiChu: r.querySelector('.cpc-ghichu').value || null
-      })).filter(x => String(x.tenChiPhi).trim() || Number(x.soTien) > 0);
+      /* v10.72: dùng CHUNG docChiPhiChungTuForm() thay vì bản chép tay ở đây — thêm cột Nhóm mà quên
+         chỗ này là ô Nhóm gõ xong không lưu, không ai báo (CLAUDE.md §0.2). */
+      const items = docChiPhiChungTuForm(modal);
       try {
         await apiPut(`/api/qlsx/giathanh/${encodeURIComponent(maDH)}/chiphichung`, { items });
         toast('Đã lưu chi phí chung.', 'success');
@@ -3000,6 +3640,38 @@ window.ModuleQLSX = (function () {
   }
 
   // Bảng bóc tách giá thành — dùng CHUNG cho màn hình và bản in (choIn = thêm đầu phiếu).
+  /* ================================================================================================
+     v10.99 — Ô NHẬP SỐ LƯỢNG HÀNG THÀNH PHẨM, chỉ cho lệnh GIAO GIA CÔNG ĐÓNG GÓI
+     (Nguyen 21/12/2026). Lệnh kênh 3 bỏ công đoạn QC và không có sổ cắt, nên chưa lập phiếu nhập
+     kho là cả chuỗi mẫu số về 0 ⇒ giá thành trống. Gõ số vào đây để ra được giá tạm.
+
+     KHÔNG hiện ở BẢN IN (`choIn`): tờ in là chứng từ để đọc, không phải chỗ bấm.
+     Thiếu cột thì nói thẳng phải chạy migration nào kèm câu lệnh — không hiện ô rồi để người dùng
+     bấm Lưu và nhận một câu lỗi SQL (CLAUDE.md §0.1-3). */
+  function oSLThanhPhamHtml(d, choIn) {
+    if (choIn || d.nguonVai !== 'phieuxuat') return '';
+    if (!d.coCotSLThanhPham) {
+      return '<div style="border:1px solid #f0d9a8;background:#fff7e6;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12.5px;color:#b06000;">'
+        + '⚠️ Chưa nhập được <b>số lượng hàng thành phẩm</b> vì máy chủ chưa có cột <b>SLThanhPham</b>.<br>'
+        + 'Chạy: <code>sqlcmd -S server -d QLNoiBo -i database\migration_v932.sql</code> rồi <code>pm2 restart all</code>.</div>';
+    }
+    const coPhieu = Number(d.slNhapKho) > 0;
+    const dangGo = Number(d.slThanhPhamGoTay) > 0;
+    return '<div style="border:1px solid #cfe3ff;background:#f3f8ff;border-radius:8px;padding:8px 10px;margin:8px 0;">'
+      + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
+      + '<label style="font-size:13px;font-weight:600;" for="gtSLTP">Số lượng hàng thành phẩm</label>'
+      + '<input type="number" id="gtSLTP" min="0" step="1" style="width:150px;" placeholder="gõ số rồi Lưu"'
+      + ' value="' + (dangGo ? fmtNumber(d.slThanhPhamGoTay).replace(/\./g, '') : '') + '">'
+      + '<button type="button" class="btn small" id="gtSLTPLuu">💾 Lưu</button>'
+      + '<span style="font-size:12px;color:#5f6368;">Lệnh <b>giao gia công đóng gói</b> không qua QC và không có sổ cắt — chưa có phiếu nhập kho thì không có mẫu số để chia.</span>'
+      + '</div>'
+      + (coPhieu
+        ? '<div style="font-size:12px;color:#b06000;margin-top:5px;">⚠️ Lệnh này <b>đã có phiếu nhập kho</b> (' + fmtNumber(d.slNhapKho)
+          + '). Giá thành đang chia theo <b>phiếu</b> — số gõ tay chỉ còn là số dự phòng, không được dùng.</div>'
+        : '<div style="font-size:12px;color:#5f6368;margin-top:5px;">Để trống rồi Lưu là <b>xoá</b> số đã gõ. Lập phiếu nhập kho xong thì phiếu tự thắng số này.</div>')
+      + '</div>';
+  }
+
   function buildGiaThanhBody(d, choIn) {
     const o = d.order || {};
     const t = d.tong || {};
@@ -3011,7 +3683,7 @@ window.ModuleQLSX = (function () {
         <tbody>${dong || `<tr><td colspan="${cot.length}" style="text-align:center;color:#5f6368;">(không có)</td></tr>`}</tbody></table>`;
 
     const dongVai = (d.vai || []).map(r => `<tr>
-      <td>${escapeHtml(r.MaCay)}${canhBao(r.ThieuSoLuong, 'chưa khai KG/mét đã dùng')}</td>
+      <td>${escapeHtml(r.MaCay)}${canhBao(r.ThieuSoLuong, d.nguonVai === 'phieuxuat' ? 'chưa xuất kho KG/mét nào cho cây này' : 'chưa khai KG/mét đã dùng')}</td>
       <td>${escapeHtml(r.TenLoaiVai)} ${escapeHtml(r.TenMau)}</td>
       <td style="text-align:right;">${fmtNumber(r.SoLuong)}</td>
       ${/* v9.36: đơn giá ở cột này ĐÃ GỒM phí vận chuyển. Phải nói rõ phí bao nhiêu, nếu không người
@@ -3046,6 +3718,29 @@ window.ModuleQLSX = (function () {
     const dongCPC = (d.chiPhiChung || []).map(r => `<tr><td>${escapeHtml(r.TenChiPhi)}</td><td>${escapeHtml(r.GhiChu)}</td>
       <td style="text-align:right;">${tien(r.SoTien)}</td></tr>`).join('');
 
+    /* ============================================================================================
+       🔴 v10.76 — HAI MẪU SỐ, HIỆN CẢ HAI (Nguyen 7/12/2026)
+
+       Dòng CHÍNH  = chi phí ÷ TỔNG SỔ CẮT MÀU CHÍNH  ("mỗi sản phẩm CẮT RA tốn bao nhiêu").
+       Dòng đối chiếu = chi phí ÷ SL QC đạt / nhập kho ("mỗi sản phẩm BÁN ĐƯỢC tốn bao nhiêu") —
+       đây mới là số được NẠP VÀO GIÁ VỐN tồn kho (anh chốt: giá vốn vẫn theo nhập kho/QC).
+
+       Hai số lệch nhau đúng bằng tỉ lệ hao hụt, nên PHẢI hiện cả hai: bỏ một cái là sớm muộn có
+       người lấy nhầm số sổ cắt đi báo giá và bán hụt đúng bằng tỉ lệ hỏng.
+
+       `coCat = false` khi (a) máy chủ chưa copy qlsx.js mới, hoặc (b) lệnh chưa ghi sổ cắt nào.
+       Cả hai trường hợp đều lùi về cách hiện CŨ — không trắng màn, không NaN (CLAUDE.md §0.1-4). */
+    const coCat = d.giaThanhCat1SP != null;
+    const slChinh = coCat ? Number(d.slCat) : Number(d.slDungTinh);
+    const gtChinh = coCat ? d.giaThanhCat1SP : d.giaThanh1SP;
+    const tongChinh = coCat ? d.tongCongCat : t.tongCong;
+    const dvChinh = coCat ? (o.DonViTinhLenh || 'Cái') : (d.donViSLDungTinh || o.DonViTinhLenh || 'Cái');
+    const nguonChinh = coCat ? 'tổng sổ cắt màu chính' : (d.nguonSL || '');
+    /* Chỉ đối chiếu khi mẫu số kia là SỐ THẬT và khác sổ cắt — bằng nhau thì thêm một dòng trùng số
+       chỉ làm rối. */
+    const coDoiChieu = coCat && d.giaThanh1SP != null
+      && Number(d.slDungTinh) > 0 && Number(d.slDungTinh) !== slChinh;
+
     const dauPhieu = choIn ? `
       <h2 style="text-align:center;margin:8px 0 2px;text-transform:uppercase;">Bảng tính giá thành sản phẩm</h2>
       <div style="text-align:right;font-size:13px;margin-bottom:6px;">Mã ĐH: <b>${escapeHtml(o.MaDH || '')}</b></div>
@@ -3057,15 +3752,17 @@ window.ModuleQLSX = (function () {
             ${o.Size ? `<tr><td style="background:#f5f6f8;"><b>Size</b></td><td>${escapeHtml(o.Size)}</td></tr>` : ''}
             <tr><td style="background:#f5f6f8;"><b>Mã rập</b></td><td>${escapeHtml(o.MaRap || '')}</td></tr>
             <tr><td style="background:#f5f6f8;"><b>Tổng SL chỉ định</b></td><td>${o.TongSoLuong != null ? fmtQuyDoi(o.TongSoLuong, o.HeSoQuyDoi, o.PhepTinhQuyDoi, o.DonViTinhLenh || 'Cái', o.TenDonViQuyDoi) : ''}</td></tr>
-            <tr><td style="background:#f5f6f8;"><b>SL dùng để tính</b></td><td><b>${fmtNumber(d.slDungTinh)} ${escapeHtml(d.donViSLDungTinh || o.DonViTinhLenh || 'Cái')}</b> (${escapeHtml(d.nguonSL || '')})</td></tr>
+            <tr><td style="background:#f5f6f8;"><b>SL dùng để tính</b></td><td><b>${fmtNumber(slChinh)} ${escapeHtml(dvChinh)}</b> (${escapeHtml(nguonChinh)})${
+              coDoiChieu ? `<br><span style="font-size:12px;color:#5f6368;">Giá vốn nhập kho tính theo ${fmtNumber(d.slDungTinh)} ${escapeHtml(d.donViSLDungTinh || dvChinh)} (${escapeHtml(d.nguonSL || '')})</span>` : ''}</td></tr>
           </table>
         </td>${o.AnhSanPham ? `<td style="width:130px;vertical-align:top;padding-left:10px;text-align:center;">
           <img src="${escapeHtml(o.AnhSanPham)}" style="max-width:125px;max-height:150px;object-fit:contain;border:1px solid #ccc;"></td>` : ''}
       </tr></table>` : `
       <div class="empty-hint" style="padding:0 0 6px;">
         ${escapeHtml(o.TenSanPham || '')}${o.MaSanPham ? ' · Mã hàng ' + escapeHtml(o.MaSanPham) : ''}${o.MaRap ? ' · Mã rập ' + escapeHtml(o.MaRap) : ''}<br>
-        SL dùng để tính: <b>${fmtNumber(d.slDungTinh)} ${escapeHtml(d.donViSLDungTinh || o.DonViTinhLenh || 'Cái')}</b> (${escapeHtml(d.nguonSL || '')})
-        ${Number(d.slNhapKho) > 0 ? '' : ' — <span style="color:#b06000;">chưa có SL QC / nhập kho nên đang lấy SL cắt</span>'}
+        SL dùng để tính: <b>${fmtNumber(slChinh)} ${escapeHtml(dvChinh)}</b> (${escapeHtml(nguonChinh)})
+        ${coCat ? '' : (Number(d.slNhapKho) > 0 ? '' : ' — <span style="color:#b06000;">chưa có SL QC / nhập kho nên đang lấy SL cắt</span>')}
+        ${coCat && !coDoiChieu && Number(d.slDungTinh) <= 0 ? ' — <span style="color:#b06000;">chưa có SL QC / nhập kho nên chưa nạp được giá vốn</span>' : ''}
         ${khoiChotHtml(d)}
       </div>`;
 
@@ -3088,17 +3785,46 @@ window.ModuleQLSX = (function () {
         <tr><td style="background:#f5f6f8;"><b>7. Chi phí chung</b> <span style="font-weight:400;font-size:12px;color:#5f6368;">— khai cho <b>1 sản phẩm</b>${
             d.nguonChiPhiChung === 'chung' ? ' · <span style="color:#0d47a1;">đang dùng <b>bộ mặc định</b> (áp cho mọi lệnh)</span>'
             : d.nguonChiPhiChung === 'rieng' ? ' · khai <b>riêng</b> cho lệnh này (bỏ bộ mặc định)'
-            : ' · <span style="color:#b06000;">chưa khai, bộ mặc định cũng trống</span>'}</span></td>
+            : ' · <span style="color:#b06000;">chưa khai, bộ mặc định cũng trống</span>'}${
+            /* 🔴 v10.72: nói RÕ đang lấy đơn giá theo đơn vị nào, và bộ chung còn bao nhiêu dòng
+               dành cho đơn vị khác — không nói thì người xem tưởng khoản đó bị mất. */
+            d.nguonChiPhiChung === 'chung'
+              ? ` · theo đơn vị <b>${escapeHtml(d.donViTinhLenh || 'Cái')}</b>${
+                  /* 🔴 v10.84: lệnh CŨ chưa khai ô "Đơn vị tính" đang bị coi là Cái. Phải nói ra —
+                     im lặng là người xem tưởng giá thành của lệnh Bộ đã đúng. KHÔNG tự suy từ chỗ
+                     khác: ĐVT ở Cấu trúc vải đã quy ra Cái, suy từ đó là sai (xem ghi chú v10.83
+                     trong qlsx.js). */
+                  d.chuaKhaiDonViTinh
+                    ? ' <span style="color:#b06000;" title="Lệnh này chưa khai Đơn vị tính nên đang tính theo Cái. Nếu thực tế là Bộ thì chi phí chung đang thiếu. Khai ở Sửa lệnh, hoặc dùng hộp Gán đơn vị tính hàng loạt ở danh sách lệnh.">⚠️ chưa khai — đang coi là Cái</span>' : ''}${Number(d.soDongChungKhacDonVi) > 0
+                  ? ` <span style="color:#5f6368;">(bỏ ${fmtNumber(d.soDongChungKhacDonVi)} dòng của đơn vị khác)</span>` : ''}${
+                  d.coCotDonViTinhLenh === false ? ' <span style="color:#b06000;">— chưa chạy migration_v928, mọi lệnh đang coi là Cái</span>' : ''}`
+              : ''}</span></td>
           <td style="text-align:right;">${tien(t.chiPhiChung)}</td></tr>
-        <tr style="font-weight:700;background:#fff8e1;"><td>GIÁ THÀNH 1 SẢN PHẨM${d.slDungTinh > 0
-            ? ` <span style="font-weight:400;font-size:12px;">= ${tien(t.sanXuat)} ÷ ${fmtNumber(d.slDungTinh)} + ${tien(t.chiPhiChung)}</span>` : ''}</td>
-          <td style="text-align:right;">${d.giaThanh1SP != null ? tien(d.giaThanh1SP) : '<span style="color:#c0392b;">chưa có SL hoàn thành</span>'}</td></tr>
-        <tr style="font-weight:700;background:#e8f5e9;"><td>TỔNG CHI PHÍ CẢ LỆNH${d.giaThanh1SP != null
-            ? ` <span style="font-weight:400;font-size:12px;">= ${tien(d.giaThanh1SP)} × ${fmtNumber(d.slDungTinh)}</span>`
+        ${/* 🔴 v10.76 — dòng CHÍNH chia TỔNG SỔ CẮT MÀU CHÍNH. Xem khối ghi chú ở trên. */''}
+        <tr style="font-weight:700;background:#fff8e1;"><td>GIÁ THÀNH 1 SẢN PHẨM${slChinh > 0
+            ? ` <span style="font-weight:400;font-size:12px;">= ${tien(t.sanXuat)} ÷ ${fmtNumber(slChinh)} + ${tien(t.chiPhiChung)}</span>` : ''}${
+            coCat ? `<div style="font-weight:400;font-size:12px;color:#5f6368;">chia <b>tổng sổ cắt màu chính</b> — vải/in hỏng vẫn nằm trong chi phí, nên đây là chi phí trên mỗi sản phẩm <b>cắt ra</b></div>` : ''}</td>
+          <td style="text-align:right;">${gtChinh != null ? tien(gtChinh) : '<span style="color:#c0392b;">chưa có SL hoàn thành</span>'}</td></tr>
+        <tr style="font-weight:700;background:#e8f5e9;"><td>TỔNG CHI PHÍ CẢ LỆNH${gtChinh != null
+            ? ` <span style="font-weight:400;font-size:12px;">= ${tien(gtChinh)} × ${fmtNumber(slChinh)}</span>`
             : ' <span style="font-weight:400;font-size:12px;">(chưa có SL — mới có phần sản xuất)</span>'}</td>
-          <td style="text-align:right;">${tien(t.tongCong)}</td></tr>
+          <td style="text-align:right;">${tien(tongChinh != null ? tongChinh : t.tongCong)}</td></tr>
+        ${/* 🔴 Dòng ĐỐI CHIẾU: con số thật sự được nạp vào Giá vốn hàng hoá. Không bỏ dòng này. */''}
+        ${coDoiChieu ? `<tr style="background:#eceff1;"><td><b>Giá vốn nhập kho</b> — để đối chiếu
+            <div style="font-weight:400;font-size:12px;color:#5f6368;">= ${tien(t.sanXuat)} ÷ ${fmtNumber(d.slDungTinh)} + ${tien(t.chiPhiChung)} · ${escapeHtml(d.nguonSL || '')}.
+              <b>Đây là số nạp vào Giá vốn hàng hoá</b>, không phải dòng trên.${
+              d.slHaoHut != null ? ` Hao hụt ${fmtNumber(d.slHaoHut)} ${escapeHtml(dvChinh)} (${fmtNumber(d.tyLeHaoHut)}%).` : ''}</div></td>
+          <td style="text-align:right;font-weight:700;">${tien(d.giaThanh1SP)}</td></tr>` : ''}
       </table>
-      ${bang('1. Vải theo từng cây đã cắt', ['Mã cây', 'Loại vải / màu', 'KG-mét dùng', 'Đơn giá', 'Thành tiền'], dongVai, t.vai)}
+      ${oSLThanhPhamHtml(d, choIn)}
+      ${/* v10.97 — lệnh GIAO GIA CÔNG ĐÓNG GÓI tính tiền vải theo PHIẾU XUẤT KHO, không theo sổ cắt
+           (Nguyen 21/12/2026). Tiêu đề + tên cột + ghi chú phải đổi theo, nếu không bảng vẫn ghi
+           "đã cắt" trong khi số lấy từ chỗ khác — người xem không có cách nào biết. */''}
+      ${bang(d.nguonVai === 'phieuxuat' ? '1. Vải theo PHIẾU XUẤT KHO' : '1. Vải theo từng cây đã cắt',
+        ['Mã cây', 'Loại vải / màu', d.nguonVai === 'phieuxuat' ? 'KG-mét đã xuất' : 'KG-mét dùng', 'Đơn giá', 'Thành tiền'], dongVai, t.vai)}
+      ${d.nguonVai === 'phieuxuat'
+        ? '<div style="font-size:12px;color:#5f6368;margin:-2px 0 6px;">Lệnh này <b>giao gia công đóng gói</b> nên tiền vải = <b>số lượng vải đã xuất kho cho lệnh × đơn giá nhập của cây</b> (đã trừ phiếu trả nhà cung cấp), <b>không</b> lấy theo sổ cắt.</div>'
+        : ''}
       ${bang('2. Phụ kiện đã xuất cho lệnh', ['Mã PK', 'Tên phụ kiện', 'Số lượng', 'Đơn giá', 'Thành tiền'], dongPK, t.phuKien)}
       ${bang('3. Gia công ngoài', ['Nhà gia công', 'Hạng mục', 'SL nhận', 'Đơn giá', 'Thành tiền'], dongGC, t.giaCong)}
       ${bang('4. May nhà làm', ['Công đoạn', 'Nhân viên', 'SL giao', 'Đơn giá/cái', 'Thành tiền'], dongMay, t.mayNhaLam)}
@@ -4253,9 +4979,20 @@ window.ModuleQLSX = (function () {
     // khi CHI gia cong ngoai (khong co phan Nha Lam nao). Don CU chua tung mo lai 'GC' tu sau nang cap se
     // co ca 2 co = false truoc khi backfill - fallback ve suy luan cu tu NhaGiaCongID/LaNoiBoNhaGiaCong
     // (dong nhat voi migration_v524.sql).
-    const giaCongNgoaiFE = (detail.DaGiaoNhaLam || detail.DaGiaoGiaCong)
-      ? (!!detail.DaGiaoGiaCong && !detail.DaGiaoNhaLam)
+    /* v10.68: kênh 3 "Giao gia công đóng gói" cũng là hàng THUÊ NGOÀI nên dùng chung công đoạn 'NGC'
+       và cùng bỏ 'May' khi không có phần Nhà Làm — gộp bằng OR đúng như biến coGiaCongNgoai bên backend
+       (tinhNextStage trong qlsx.js). Đây là chỗ DUY NHẤT hai kênh dùng chung; cờ của kênh 2
+       (DaGiaoGiaCong) không bị đụng tới. */
+    const coGiaCongNgoaiFE = !!detail.DaGiaoGiaCong || !!detail.DaGiaoGiaCongDongGoi;
+    const giaCongNgoaiFE = (detail.DaGiaoNhaLam || coGiaCongNgoaiFE)
+      ? (coGiaCongNgoaiFE && !detail.DaGiaoNhaLam)
       : (detail.NhaGiaCongID != null && detail.LaNoiBoNhaGiaCong === false);
+    /* v10.68: đơn đi DUY NHẤT kênh 3 ⇒ QC và Đóng gói không còn trên đường đi của nó (backend
+       tinhNextStage() đã bỏ qua) ⇒ ẩn luôn khỏi ô chọn Công đoạn để không ai chọn tay được. Y HỆT cách
+       v5.22 đã làm cho "May". Người có quyền Sửa/Xoá lệnh (hoặc admin) vẫn thấy.
+       🔴 Phải Y HỆT điều kiện chiGiaCongDongGoi bên backend: có tích kèm kênh 1 hoặc kênh 2 thì KHÔNG
+       ẩn — hai kênh đó giữ nguyên QC + Đóng gói của chúng. */
+    const chiDongGoiFE = !!detail.DaGiaoGiaCongDongGoi && !detail.DaGiaoNhaLam && !detail.DaGiaoGiaCong;
     // v5.26 (phan hoi truc tiep qua AskUserQuestion: "Luôn hiện MAY đối với quyền sửa, xóa, admin. Không
     // hiện lệnh sản xuất ở công đoạn may nếu ở công đoạn Giao gia công không tích vào Giao nhà làm"):
     // nguoi co quyen Sua/Xoa lenh san xuat (hoac admin) duoc quyen VAN thay "May" trong dropdown ke ca voi
@@ -4294,7 +5031,8 @@ window.ModuleQLSX = (function () {
       && s.TenCongDoan !== 'Giao nhà gia công' && s.TenCongDoan !== 'Nhận nhà gia công'
       && s.TenCongDoan !== 'Giao nhà in thêu' && s.TenCongDoan !== 'Nhận nhà in thêu'
       && !(giaCongNgoaiFE && !canOverrideMayHide && s.MaCongDoan === 'MAY')
-      && !(!detail.DaGiaoGiaCong && !canOverrideMayHide && s.MaCongDoan === 'NGC')
+      && !(!coGiaCongNgoaiFE && !canOverrideMayHide && s.MaCongDoan === 'NGC')
+      && !(chiDongGoiFE && !canOverrideMayHide && (s.MaCongDoan === 'QC' || s.MaCongDoan === 'DG'))   // v10.68
       && !((s.MaCongDoan === 'GIT' || s.MaCongDoan === 'NIT') && !detail.CoInTheu)   // v5.33: don khong in theu -> an GIT/NIT
       && (seeAllStages || myStageIds.indexOf(s.StageID) !== -1));
     const chinhColors = (detail.chiTietVai || []).filter(ct => ct.Kieu === 'Chính');
@@ -4302,6 +5040,16 @@ window.ModuleQLSX = (function () {
     // (detail.catMauList = [{MauSacID, TenMau, SoLuong}]) - KHONG tu Cau truc vai (mau o Ra lenh SX gio
     // go tu do CHI THAM KHAO). Nho vay MauSacID luon that (tu cay vai da cat), khong loi NOT NULL.
     const catMauList = detail.catMauList || [];
+    /* 🔴 v10.85: lệnh KHÔNG cắt ở nhà thì `catMauList` ở trên KHÔNG phải sổ cắt — máy chủ đã thay
+       bằng danh sách màu KHAI TAY (Tem nhãn › Thông tin sản phẩm), mọi con số đo-từ-cắt là 0.
+       Vì vậy mọi ô "SL từ Cắt" / "Còn lại" phải hiện "—", KHÔNG hiện số 0: số 0 đọc như *"đã đo và
+       bằng 0"*, còn "—" đọc đúng là *"không có mốc"*. Máy chủ cũng đã bỏ chặn trần cho lệnh này
+       (xem lenhCatONha trong routes/qlsx.js) nên hai bên nói cùng một chuyện. */
+    const mauTuKhaiTay = String(detail.nguonMauTienDo || '') === 'khaitay';
+    /* v11.00: lệnh GIAO GIA CÔNG ĐÓNG GÓI thì luật đọc từ cờ đóng gói, tích lại 'Cắt ở nhà' cũng
+       không đổi được — câu khuyên ở băng dưới phải khác, kẻo chỉ người dùng đi làm một việc vô ích. */
+    const khongCatViDongGoi = Number(detail.khongCatONhaViDongGoi) === 1;
+    const oMocHtml = (v) => mauTuKhaiTay ? '<span style="color:#8a8a8a;" title="Lệnh không cắt ở nhà — không có sổ cắt để đối chiếu">—</span>' : fmtNumber(v);
     const nhanVienCat = (dm.nhanVien || []).filter(nv => nv.TenBoPhan === 'Cắt');
     const nhanVienMay = (dm.nhanVien || []).filter(nv => nv.TenBoPhan === 'May');
     const slCatTheoMau = detail.slCatTheoMau || {};
@@ -4473,6 +5221,10 @@ window.ModuleQLSX = (function () {
        ================================================================================================ */
     const CONG_DOAN_CONG_DON = ['KN', 'QC', 'DG'];
     const laCongDoanCongDon = (ma) => CONG_DOAN_CONG_DON.indexOf(ma) !== -1;
+    /* v10.74: lệnh này có Đơn vị tính = "Bộ" không. So khớp bỏ hoa/thường + khoảng trắng thừa, ĐÚNG
+       cách backend so (tinhGiaThanh, khoaDV) — hai bên lệch luật là màn hình tách dòng mà tiền không
+       tách, hoặc ngược lại. Lệnh cũ chưa khai ⇒ false ⇒ QC y như trước. */
+    const laLenhBo = () => String(detail.DonViTinh || '').trim().toLowerCase() === TEN_DVT_BO;
 
     /* Hai ô "Đã ghi (lũy kế)" + "Còn lại" cho công đoạn ghi nhiều đợt. Trả chuỗi RỖNG cho công đoạn
        không cộng dồn — nơi gọi phải cộng `soOLuyKe(stageCode)` vào grid-template-columns.
@@ -4522,6 +5274,20 @@ window.ModuleQLSX = (function () {
        Trả về false = KHÔNG được ghi, nơi gọi phải `return` ngay.
        ============================================================================================ */
     function chanVuotSoCat(chiTietMau, ma) {
+      /* 🔴 v11.00 — LỆNH KHÔNG CÓ SỔ CẮT THÌ KHÔNG CÓ TRẦN ĐỂ SO.
+         Nguyen 21/12/2026 gửi ảnh: *"KHÔNG ghi được — vượt sổ cắt của bàn đó · Phấn: nhập 711 /
+         chỉ còn 0"* trên một lệnh giao gia công đóng gói.
+
+         LỖI CÓ SẴN TỪ v10.85, KHÔNG PHẢI MỚI: v10.85 bỏ chặn trần ở MÁY CHỦ (kiemTranSauCat →
+         lenhCatONha) và đổi ô "Còn lại" thành "—" ở màn hình, nhưng QUÊN hàm chặn này. Kết quả:
+         màn hình hiện "—" (không có mốc) mà bấm Lưu vẫn bị chặn với câu "chỉ còn 0" — hai bên nói
+         hai chuyện khác nhau, và người dùng KHÔNG CÓ ĐƯỜNG NÀO đi tiếp. Ghi chú v10.85 ở trên
+         ("máy chủ cũng đã bỏ chặn... nên hai bên nói cùng một chuyện") vì thế SAI cho tới bản này.
+         v11.00 kéo lệnh đóng gói vào diện "không cắt ở nhà" nên lỗi cũ lộ ra ở đó luôn.
+
+         `mauTuKhaiTay` là CHÍNH cờ mà ô "Còn lại" dùng để hiện "—" ⇒ một cờ, một câu trả lời. */
+      if (mauTuKhaiTay) return true;
+
       /* v9.23: kiểu MẪU thì các mẫu ăn CHUNG một bàn cắt ⇒ phải GOM THEO MÀU rồi mới so. So từng
          mẫu với trần chung (108) thì ghi 108 cho mẫu 1 và 108 cho mẫu 2 vẫn im lặng, dù tổng 216
          gấp đôi số thật đã cắt. */
@@ -4603,10 +5369,29 @@ window.ModuleQLSX = (function () {
       /* v8.74: ô nhập của công đoạn cộng dồn là SỐ CỦA ĐỢT NÀY, không phải lũy kế — nhãn phải nói rõ,
          nếu không người dùng gõ lại tổng và số bị cộng gấp đôi. */
       const goiY = laCongDoanCongDon(stageCode) ? 'SL đợt này' : 'SL lũy kế';
+      /* 🔴 v10.74 (Nguyen 7/12): *"Nếu là bộ thì ghi tiến độ công đoạn QC sẽ tách ra làm 2 dòng từng
+         màu: 1 dòng là Quần, 1 dòng là áo để cập nhật số lượng. Các công đoạn sau như đóng gói, kho
+         nhập thì không cần vẫn giữ nguyên."*
+         ⇒ CHỈ `QC` và CHỈ khi lệnh khai Đơn vị tính = Bộ. Mọi công đoạn khác, mọi lệnh khác: y nguyên.
+         Ô CHUẨN (cấu phần đầu — "Áo") mang class `.mau-qty` nên toàn bộ mã cũ (chanVuotSoCat, submit,
+         ô Đã ghi/Còn lại) chạy không sửa một dòng. Ô cấu phần sau chỉ để ghi nhận, class khác. */
+      const tachBo = stageCode === 'QC' && laLenhBo();
+      const oQC = (ct, dai) => {
+        if (!tachBo) return `<div class="form-row"><input type="number" min="0" class="mau-qty" data-mausac="${ct.MauSacID}" data-dai="${dai ? dai.ID : ''}" placeholder="${goiY}"></div>`;
+        return `<div class="form-row"><div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${CAU_PHAN_BO.map((ten, i) => `<label style="display:flex;gap:4px;align-items:center;font-weight:normal;white-space:nowrap;">
+              <span style="color:#5f6368;">${escapeHtml(ten)}</span>
+              <input type="number" min="0" style="width:92px;"
+                class="${i === 0 ? 'mau-qty' : 'mau-qty-phu'}" data-cauphan="${escapeHtml(ten)}"
+                data-mausac="${ct.MauSacID}" data-dai="${dai ? dai.ID : ''}" placeholder="${goiY}">
+            </label>`).join('')}
+        </div>
+        <span style="color:#5f6368;font-size:11px;">Số <b>${escapeHtml(CAU_PHAN_BO[0])}</b> là số <b>bộ</b> ghi nhận cho màu này; ${escapeHtml(CAU_PHAN_BO.slice(1).join(' / '))} chỉ để đối chiếu.</span></div>`;
+      };
       // v9.33: lệnh đã tách thì mỗi dải/mẫu là một khối riêng (xem khoiTheoDai).
       return khoiTheoDai(({ ct, dai }) => `<div class="row-item" style="grid-template-columns:${cols};">
           <div class="form-row"><label>${nhanDong(ct, dai)}</label></div>
-          <div class="form-row"><input type="number" min="0" class="mau-qty" data-mausac="${ct.MauSacID}" data-dai="${dai ? dai.ID : ''}" placeholder="${goiY}"></div>
+          ${oQC(ct, dai)}
           ${oDoiChieuHtml(stageCode, ct, dai)}
           ${oLuyKeHtml(stageCode, ct, dai)}
         </div>`, '<div class="empty-hint">Chưa ghi nhận Cắt — chưa có màu để nhập (màu theo dõi lấy từ kết quả Cắt).</div>');
@@ -5955,6 +6740,29 @@ window.ModuleQLSX = (function () {
        đồ này vào thành phẩm. Chính = vào hết, bất kể Kiểu trên phiếu xuất.
        ============================================================================================ */
     const KIEU_SO_DO = [['', '— chưa khai —'], ['Chính', 'Chính (thân)'], ['Phối', 'Phối (bo/phối/Lót)']];
+    /* v11.36 (Nguyen 23/12: "ghi tiến độ công đoạn kỹ thuật trường mã rập chọn từ list mã rập bên danh mục mã rập"):
+       ô Mã rập của sơ đồ là ô CHỌN từ Danh mục mã rập (QLSX → Danh mục mã rập, v11.32). Nạp danh mục MỘT lần khi mở
+       form Kỹ thuật; nạp lỗi (chưa chạy migration_v937, hay nhóm này không được xem danh mục) thì lùi về ô gõ tay
+       như cũ — không vì danh mục mà chặn Kỹ thuật ghi sơ đồ. Mã cũ không có trong danh mục vẫn giữ (một option
+       riêng ghi rõ) để sửa dòng cũ không mất mã. Hai hàm nhỏ, bộ kiểm kiem_danh_muc_ma_rap.js chạy thật. */
+    let dsMaRapDM = null, daNapMaRap = false;   // null = chưa nạp / nạp lỗi ⇒ ô gõ tay; [] = danh mục trống ⇒ vẫn ô chọn
+    async function napDsMaRap() {
+      try {
+        const kq = await apiGet('/api/marap');
+        dsMaRapDM = ((kq && kq.data) || []).map(r => ({ ma: String(r.MaRap || ''), nhan: String(r.MaRap || '') + (r.TenNhom ? ' — ' + r.TenNhom : '') + (r.TenTheKho ? ' · ' + r.TenTheKho : '') }));
+      } catch (e) { dsMaRapDM = null; }
+      daNapMaRap = true;
+      return dsMaRapDM;
+    }
+    function sdMaRapOHtml(cls, giaTri) {
+      const gt = String(giaTri || '');
+      if (!dsMaRapDM) return `<input class="${cls}" value="${escapeHtml(gt)}" placeholder="gõ mã rập">`;   // lùi về ô gõ tay
+      const co = dsMaRapDM.some(x => x.ma === gt);
+      return `<select class="${cls}"><option value="">— chọn mã rập —</option>`
+        + (gt && !co ? `<option value="${escapeHtml(gt)}" selected>${escapeHtml(gt)} (không có trong danh mục)</option>` : '')
+        + dsMaRapDM.map(x => `<option value="${escapeHtml(x.ma)}"${x.ma === gt ? ' selected' : ''}>${escapeHtml(x.nhan)}</option>`).join('')
+        + '</select>';
+    }
     function sdKieuSelectHtml(cls, giaTri) {
       return `<select class="${cls}">${KIEU_SO_DO.map(([v, n]) => `<option value="${v}"${String(giaTri || '') === v ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     }
@@ -5981,7 +6789,7 @@ window.ModuleQLSX = (function () {
         <div><label>Kiểu</label>${sdKieuSelectHtml('sd-kieu', '')}</div>
         <div><label>Mét sơ đồ</label><input type="number" step="0.01" min="0" class="sd-met"></div>
         <div><label>Khổ vải sơ đồ</label><input type="number" step="0.01" min="0" class="sd-kho"></div>
-        <div><label>Mã rập</label><input class="sd-marap"></div>
+        <div><label>Mã rập</label>${sdMaRapOHtml('sd-marap', '')}</div>
         <div><label>Ghi chú</label><input class="sd-ghichu"></div>
         <div><button type="button" class="btn small danger sd-remove">X</button></div>
       </div>`;
@@ -6001,8 +6809,128 @@ window.ModuleQLSX = (function () {
           <div id="sdAddRows">${sdAddRowHtml()}</div>
           <button type="button" class="btn small secondary" id="btnAddSdRow">+ Thêm dòng</button>
           <div style="margin-top:8px;"><button type="button" class="btn small" id="btnSaveSoDo">💾 Lưu sơ đồ</button></div>
-        </div>`;
+        </div>
+        ${/* v10.92: khối MÃ RẬP CŨ — dựng rỗng, chỉ hiện khi máy chủ thật sự trả về dòng nào. */''}
+        <div id="sdMaRapCu"></div>
+        ${/* v10.93: LỊCH SỬ sửa sơ đồ — "đổi từ mã rập nào sang mã rập nào, hoặc sửa cái gì". */''}
+        <div id="sdLichSu"></div>`;
       wireSoDoBox(box);
+      napMaRapCu(box);
+      napLichSuSoDo(box);
+    }
+
+    /* ==============================================================================================
+       🔴 v10.93 — LỊCH SỬ SỬA SƠ ĐỒ (Nguyen 16/12/2026: *"lịch sử ghi từ mã rập nào sang mã rập nào
+       hoặc sửa cái gì"*). Mỗi lần Kỹ thuật thêm / sửa / xoá sơ đồ, máy chủ ghi một dòng vết gồm:
+       ai, lúc nào, trường nào, từ giá trị nào sang giá trị nào, và kéo theo bao nhiêu bản ghi sau.
+       Chưa chạy migration_v931 ⇒ nói rõ "chưa chạy migration", KHÔNG im lặng như thể chưa ai sửa gì.
+       ============================================================================================== */
+    async function napLichSuSoDo(box) {
+      const o = box.querySelector('#sdLichSu');
+      if (!o) return;
+      let d;
+      try { d = (await apiGet(`/api/qlsx/orders/${encodeURIComponent(maDH)}/sodo-lichsu`)).data; }
+      catch (err) { o.innerHTML = ''; return; }     // máy chủ chưa copy bản mới ⇒ im lặng, form vẫn chạy
+      if (d && d.coBang === false) {
+        o.innerHTML = `<div class="form-row"><div class="empty-hint" style="text-align:left;">
+          Lịch sử sửa sơ đồ chưa bật — máy chủ chưa chạy <b>migration_v931.sql</b>.
+          Việc sửa sơ đồ và cập nhật các bản ghi liên quan <b>vẫn chạy bình thường</b>, chỉ là chưa lưu vết lại.</div></div>`;
+        return;
+      }
+      const rows = (d && d.rows) || [];
+      if (!rows.length) { o.innerHTML = ''; return; }
+      const nhan = (d && d.nhanTruong) || {};
+      const tenHanhDong = { them: 'Thêm', sua: 'Sửa', xoa: 'Xoá', dongbo: 'Đồng bộ' };
+      o.innerHTML = `
+        <div class="form-row">
+          <label>Lịch sử sửa sơ đồ (${rows.length} lần gần nhất)</label>
+          <table style="margin:0;"><thead><tr>
+            <th style="width:130px;">Lúc</th><th style="width:130px;">Người sửa</th><th style="width:80px;">Việc</th>
+            <th>Sửa gì</th><th>Từ</th><th>Sang</th><th style="width:210px;">Kéo theo</th>
+          </tr></thead><tbody>${rows.map(r => `<tr>
+            <td>${escapeHtml(String(r.ThoiGian || '').replace('T', ' ').slice(0, 16))}</td>
+            <td>${escapeHtml(r.NguoiSua || '')}</td>
+            <td>${escapeHtml(tenHanhDong[r.HanhDong] || r.HanhDong || '')}</td>
+            <td>${escapeHtml(nhan[r.TruongDuLieu] || r.TruongDuLieu || '')}</td>
+            <td>${r.GiaTriCu ? escapeHtml(r.GiaTriCu) : '<span style="color:#8a8a8a;">(trống)</span>'}</td>
+            <td><b>${r.GiaTriMoi ? escapeHtml(r.GiaTriMoi) : '<span style="color:#8a8a8a;font-weight:400;">(trống)</span>'}</b></td>
+            <td style="font-size:12px;">${r.SoBanGhiLanToa != null
+              ? `${r.SoBanGhiLanToa} bản ghi đổi theo`
+                + (r.SoBanGhiGiuNguyen ? `<div style="color:#b06000;" title="Dòng cũ, ghi theo luật v10.93 đã bỏ">${r.SoBanGhiGiuNguyen} giữ mã riêng (luật cũ)</div>` : '')
+              : '<span style="color:#8a8a8a;">—</span>'}</td></tr>`).join('')}</tbody></table>
+          <div class="empty-hint" style="text-align:left;margin-top:4px;">
+            "Kéo theo" = số bản ghi <b>Tài liệu kỹ thuật, Thông số kỹ thuật, Thống kê chi tiết, Mô tả SP, Bảng kê BTP</b>
+            của lệnh này đã được ghi lại mã rập. Từ <b>16/12/2026</b>, bấm <b>Lưu sơ đồ</b> là <b>ghi hết</b> các bảng
+            trên, không so với mã đang lưu nữa — kể cả khi mã rập không đổi, vì hồ sơ cũ có thể đang giữ mã cũ hơn.
+            Dòng ghi "giữ mã riêng (luật cũ)" là dòng lịch sử sinh ra <i>trước</i> ngày đó.
+            <b>Thẻ kho hàng hoá vẫn cố ý KHÔNG đổi</b>: mã hàng ở đó đã in mã vạch và đã đi vào phiếu nhập/xuất/bán,
+            đổi là đổi danh tính một mặt hàng đang lưu thông. Cần đổi thì làm tay ở Thẻ kho.
+          </div>
+        </div>`;
+    }
+
+    /* ==============================================================================================
+       🔴 v10.92 — MÃ RẬP CŨ CÒN SÓT Ở "GHI TIẾN ĐỘ" (Nguyen 16/12/2026)
+
+       Mã rập nằm ở HAI bảng. Từ v5.13 ô "Mã rập" đã chuyển hẳn xuống bảng Sơ đồ ngay trên, form này
+       KHÔNG còn gửi `maRap` nữa — nên `TienDoSanXuat.MaRap` chỉ còn giá trị gõ TRƯỚC v5.13. Nhưng
+       trước v10.92 không có đường nào sửa cột đó: gõ sai một lần là nằm vĩnh viễn.
+
+       Vì sao phải dọn: bản in và bảng lương lấy mã rập bằng `maRapCuaDon` = GỘP hai bảng, nên lệnh
+       hiện cả mã sai lẫn mã đúng. Lương CTV thiết kế rập tính theo TỪNG mã rập ⇒ một cái rập được
+       trả tiền HAI LẦN.
+
+       Khối này chỉ hiện khi CÓ dòng cũ. Lệnh sạch (phần lớn lệnh mới) không thấy gì — không làm rối
+       màn hình của người không liên quan.
+       ============================================================================================== */
+    async function napMaRapCu(box) {
+      const o = box.querySelector('#sdMaRapCu');
+      if (!o) return;
+      let d;
+      try { d = (await apiGet(`/api/qlsx/orders/${encodeURIComponent(maDH)}/marap-tiendo`)).data; }
+      catch (err) { o.innerHTML = ''; return; }    // máy chủ chưa copy bản mới ⇒ im lặng, form vẫn chạy
+      const rows = (d && d.rows) || [];
+      if (!rows.length) { o.innerHTML = ''; return; }
+      const cuaSoDo = (d.maRapSoDo || []).map(x => String(x).trim().toLowerCase());
+      o.innerHTML = `
+        <div class="form-row" style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;padding:8px 10px;">
+          <label style="color:#b06000;">⚠️ Mã rập cũ còn sót ở Ghi tiến độ</label>
+          <div class="empty-hint" style="text-align:left;margin-bottom:6px;">
+            ${rows.length} dòng tiến độ cũ còn mang mã rập (gõ trước khi ô Mã rập chuyển xuống bảng Sơ đồ).
+            <b>Bản in và bảng lương gộp cả hai nơi</b>, nên mã sai ở đây vẫn hiện cạnh mã đúng — và
+            <b>lương CTV thiết kế rập tính theo từng mã rập</b>. Sửa cho khớp, hoặc <b>xoá</b> nếu mã này sai.
+          </div>
+          <table style="margin:0;"><thead><tr>
+            <th style="width:92px;">Ngày</th><th>Công đoạn</th><th>Người ghi</th><th style="width:190px;">Mã rập</th><th style="width:150px;"></th>
+          </tr></thead><tbody>${rows.map(r => {
+            const khop = cuaSoDo.includes(String(r.MaRap || '').trim().toLowerCase());
+            return `<tr data-tid="${r.TienDoID}">
+              <td>${fmtDate(r.NgayGhiNhan)}</td>
+              <td>${escapeHtml(r.TenCongDoan || '')}</td>
+              <td>${escapeHtml(r.NguoiGhi || '')}</td>
+              <td><input class="mrc-val" value="${escapeHtml(r.MaRap || '')}" style="width:100%;">
+                  <div style="font-size:11px;color:${khop ? '#1e8e3e' : '#b06000'};">${khop ? 'khớp bảng Sơ đồ' : 'KHÔNG có trong bảng Sơ đồ'}</div></td>
+              <td><button type="button" class="btn small secondary mrc-save" data-tid="${r.TienDoID}">Lưu</button>
+                  <button type="button" class="btn small danger mrc-del" data-tid="${r.TienDoID}">Xoá</button></td></tr>`;
+          }).join('')}</tbody></table>
+        </div>`;
+      const gui = async (tid, giaTri) => {
+        try {
+          await apiPut(`/api/qlsx/orders/${encodeURIComponent(maDH)}/marap-tiendo/${tid}`, { maRap: giaTri });
+          toast(giaTri ? 'Đã sửa mã rập cũ.' : 'Đã xoá mã rập cũ.', 'success');
+          napMaRapCu(box);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+      o.querySelectorAll('.mrc-save').forEach(b => b.addEventListener('click', () => {
+        const tr = b.closest('tr');
+        gui(b.dataset.tid, tr.querySelector('.mrc-val').value.trim());
+      }));
+      o.querySelectorAll('.mrc-del').forEach(b => b.addEventListener('click', () => {
+        const tr = b.closest('tr');
+        const cu = tr.querySelector('.mrc-val').value.trim();
+        if (!confirm(`Xoá mã rập "${cu}" khỏi dòng tiến độ này?\n\nDòng tiến độ KHÔNG bị xoá — chỉ bỏ trống ô Mã rập.\nBảng lương CTV thiết kế rập sẽ không còn tính mã này nữa.`)) return;
+        gui(b.dataset.tid, '');
+      }));
     }
     function wireSoDoBox(box) {
       function wireSdRemove(rowEl) {
@@ -6026,7 +6954,7 @@ window.ModuleQLSX = (function () {
           <td>${sdKieuSelectHtml('sd-e-kieu', row.Kieu)}</td>
           <td><input class="sd-e-met" type="number" step="0.01" min="0" value="${so(row.MetSoDoDai)}" style="width:90px;"></td>
           <td><input class="sd-e-kho" type="number" step="0.01" min="0" value="${so(row.KhoVaiSoDo)}" style="width:90px;"></td>
-          <td><input class="sd-e-marap" value="${escapeHtml(row.MaRap || '')}"></td>
+          <td>${sdMaRapOHtml('sd-e-marap', row.MaRap)}</td>
           <td><input class="sd-e-ghichu" value="${escapeHtml(row.GhiChu || '')}"></td>
           <td><button type="button" class="btn small sd-e-save">Lưu</button>
               <button type="button" class="btn small secondary sd-e-cancel">Hủy</button></td>`;
@@ -6050,18 +6978,18 @@ window.ModuleQLSX = (function () {
                 + 'Mét sơ đồ / Khổ vải sơ đồ CÓ vào phép tính (sổ cắt, lương trải vải cắt) nên sửa là '
                 + 'diễn giải lại các số đã ghi.\n\nVẫn sửa?')) return;
             }
-            await apiPut(`/api/qlsx/orders/${maDH}/sodo/${row.ID}`, body);
+            const kq = await apiPut(`/api/qlsx/orders/${maDH}/sodo/${row.ID}`, body);
             const fresh = await apiGet(`/api/qlsx/orders/${maDH}/sodo`);
             soDoList = fresh.data || [];
-            toast('Đã cập nhật sơ đồ.', 'success'); renderSoDoBox(box);
+            toast('Đã cập nhật sơ đồ.' + nhanLanToa(kq), 'success'); renderSoDoBox(box);
           } catch (err) { toast(err.message, 'error'); }
         });
       }));
       box.querySelectorAll('.sd-del').forEach(btn => btn.addEventListener('click', async () => {
         try {
-          await apiDelete(`/api/qlsx/orders/${maDH}/sodo/${btn.dataset.id}`);
+          const kq = await apiDelete(`/api/qlsx/orders/${maDH}/sodo/${btn.dataset.id}`);
           soDoList = soDoList.filter(s => String(s.ID) !== String(btn.dataset.id));
-          toast('Đã xóa.', 'success'); renderSoDoBox(box);
+          toast('Đã xóa.' + nhanLanToa(kq), 'success'); renderSoDoBox(box);
         } catch (err) { toast(err.message, 'error'); }
       }));
       box.querySelector('#btnSaveSoDo').addEventListener('click', async () => {
@@ -6074,12 +7002,31 @@ window.ModuleQLSX = (function () {
         })).filter(r => r.metSoDoDai || r.khoVaiSoDo || r.maRap || r.ghiChu);
         if (!rows.length) { toast('Vui lòng nhập ít nhất 1 sơ đồ.', 'error'); return; }
         try {
-          await apiPost(`/api/qlsx/orders/${maDH}/sodo`, { rows });
+          const kq = await apiPost(`/api/qlsx/orders/${maDH}/sodo`, { rows });
           const fresh = await apiGet(`/api/qlsx/orders/${maDH}/sodo`);
           soDoList = fresh.data || [];
-          toast('Đã lưu sơ đồ.', 'success'); renderSoDoBox(box);
+          toast('Đã lưu sơ đồ.' + nhanLanToa(kq), 'success'); renderSoDoBox(box);
         } catch (err) { toast(err.message, 'error'); }
       });
+    }
+
+    /* ==============================================================================================
+       🔴 v10.93 (Nguyen 16/12/2026) — SỬA SƠ ĐỒ THÌ BẢN GHI SAU ĐỔI THEO, VÀ PHẢI NÓI RA.
+
+       Máy chủ trả `data.lanToa = { capNhat, giuNguyen, chiTiet[] }`. `capNhat` = số bản ghi phía sau
+       (Tài liệu KT, Thông số kỹ thuật, Thống kê chi tiết, Mô tả SP, Bảng kê BTP) đã đổi mã rập theo.
+       `giuNguyen` = số bản ghi KHÔNG đổi vì người dùng từng gõ tay một mã khác — phải nói ra, im lặng
+       là người ta tưởng đã đổi hết rồi đem bản in cũ xuống chuyền.
+       ============================================================================================== */
+    function nhanLanToa(kq) {
+      const lt = kq && kq.data && kq.data.lanToa;
+      if (!lt) return '';
+      /* v10.94: bấm Lưu là ghi hết. Vẫn nói rõ bao nhiêu bản ghi TRƯỚC ĐÓ mang mã khác vừa bị
+         ghi đè — đó là phần không lấy lại được, không được im lặng. */
+      let s = lt.capNhat ? ` Đã ghi ${lt.capNhat} bản ghi liên quan theo mã rập mới.` : '';
+      if (lt.ghiDe) s += ` Trong đó ${lt.ghiDe} bản ghi trước đó mang mã khác, đã bị ghi đè.`;
+      if (lt.boQua === 'ma rap moi rong') s += ' Lệnh chưa có mã rập nên hồ sơ phía sau giữ nguyên.';
+      return s;
     }
 
     // v5.13 (muc 1.2.1.2, yeu cau "Giao nhà gia công có thể chọn nhiều nhà gia công và thêm cột ghi
@@ -6505,8 +7452,41 @@ window.ModuleQLSX = (function () {
         // v5.34c (Giai doan C, muc 5): khoi "Chọn công đoạn may + đơn giá" da CHUYEN sang "Tài liệu may/Đóng
         // gói" > "Đơn giá công đoạn may" (model moi: Giây giờ x Hệ số CĐ x Hệ số CN). Ky thuat tu nay CHI con
         // "Sơ đồ". Cong doan May lay cong doan tu bang moi (xem congDoanMayReadonlyHtml + GET /dongiacongdoanmay).
-        box.innerHTML = `<div class="form-row"><label>Sơ đồ</label><div id="ktSoDoArea"></div></div>`;
-        renderSoDoBox(box.querySelector('#ktSoDoArea'));
+        /* ==========================================================================================
+           🔴 v10.86 (Nguyen 11/12/2026): *"công đoạn kỹ thuật: 2 ô tích cắt ở nhà hay giao gia công.
+           nếu cắt ở nhà thì theo luồng hiện tại chuyển sang cắt. nếu giao gia công thì chọn nhà gia
+           công và sang đoạn kho nhập luôn, khi đó kho nhập lấy số lượng màu khai tay ở tem nhãn."*
+
+           Đây là chỗ RẼ LUỒNG, nên đặt TRÊN ô "Sơ đồ": chọn xong mới biết lệnh có cần sơ đồ không.
+
+           🔴 v10.87 — Ô CHỌN NHÀ GIA CÔNG HIỆN LUÔN Ở ĐÂY khi chọn "Giao gia công".
+           Nguyen 12/12/2026: *"không hiện ra nhà gia công để chọn."* Bản v10.86 gỡ ô này ra (vì anh
+           dặn "chọn nhà gia công NHƯ CŨ" = ở công đoạn GC) nhưng QUÊN sửa dòng hướng dẫn ngay cạnh —
+           nó vẫn hứa *"Chọn nhà gia công ngay dưới đây"*. Chữ nói một đằng, màn hình làm một nẻo.
+
+           Nay trả ô về, và ĐÂY KHÔNG PHẢI chỗ khai thứ hai: nó là **đúng cùng một component**
+           `renderNhaGiaCongChiTietBox` ghi vào **đúng cùng một bảng** `DonHangChiTietNhaGiaCong` mà
+           công đoạn 'GC' dùng. Khai ở Kỹ thuật hay ở Giao gia công đều ra một chỗ, mở bên kia là
+           thấy y nguyên — một nguồn, hai màn nhìn vào (CLAUDE.md §0.2). Công đoạn 'GC' vẫn đi qua
+           như cũ, không bỏ. */
+        box.innerHTML = `<div id="ktCatONhaArea"></div>
+          <div id="ktNhaGiaCongTronGoiArea"></div>
+          <div class="form-row"><label>Sơ đồ</label><div id="ktSoDoArea"></div></div>`;
+        function renderKtNhaGiaCongTronGoi() {
+          const area = box.querySelector('#ktNhaGiaCongTronGoiArea');
+          if (docCatONha(box, 'inpCatONhaKT') !== 0) { area.innerHTML = ''; return; }
+          area.innerHTML = `<div class="form-row"><label>Nhà gia công — chọn nhà + số lượng giao</label>
+              <div class="empty-hint" style="text-align:left;margin:0 0 6px;">Đây <b>chính là</b> ô của công đoạn <b>Giao gia công</b> — khai ở đây hay ở đó cũng là một chỗ. Bấm <b>💾 Lưu nhà gia công</b> để lưu ngay (không chờ nút Gửi).</div>
+              <div id="ktNhaGiaCongChiTietArea"></div></div>`;
+          renderNhaGiaCongChiTietBox(box.querySelector('#ktNhaGiaCongChiTietArea'));
+        }
+        box.querySelector('#ktCatONhaArea').innerHTML = oCatONhaHtml('inpCatONhaKT', detail.CatONha, detail.coCotCatONha);
+        box.querySelectorAll('input[name="inpCatONhaKT"]').forEach(r => r.addEventListener('change', renderKtNhaGiaCongTronGoi));
+        renderKtNhaGiaCongTronGoi();
+        /* v11.36: nạp Danh mục mã rập xong mới vẽ khối sơ đồ (vẽ MỘT lần — không vẽ lại đè lên ô đang gõ). */
+        const oSoDo = box.querySelector('#ktSoDoArea');
+        if (daNapMaRap) renderSoDoBox(oSoDo);
+        else { oSoDo.innerHTML = '<div class="empty-hint">Đang nạp danh mục mã rập...</div>'; napDsMaRap().then(() => renderSoDoBox(oSoDo)); }
 
         // v5.34 (mục 5): khối "Đơn giá Giao gia công (đơn hàng này)" đã CHUYỂN sang "Tài liệu may/Đóng gói"
         // → "Đơn giá giao gia công" (module.tailieukythuat.js, child 'dongiagiacong') — không còn ở Kỹ thuật.
@@ -6606,12 +7586,26 @@ window.ModuleQLSX = (function () {
         // BANG THAM KHAO cong doan may da nhap o Ky thuat (dung LAI congDoanMayDaChonTableHtml(), CHI
         // DOC) - viec chon NHAN VIEN + SL van CHI lam o cong doan May nhu truoc (xac nhan qua cau hoi lam
         // ro voi nguoi dung, KHONG lap lai o day).
-        box.innerHTML = `<div class="form-row"><label>Kênh sản xuất (có thể chọn cả 2 nếu đơn hàng chia một phần làm nội bộ, một phần thuê ngoài)</label>
-            <div style="display:flex;gap:20px;">
+        /* 🔴 v10.68 (Nguyen 7/12/2026 — chốt lại: *"Đó là 1 KÊNH THỨ 3, GC + đóng gói, còn 2 kênh kia
+           KHÔNG ĐỘNG CHẠM GÌ"*): ô tick thứ ba "Giao gia công đóng gói" đứng NGANG HÀNG hai ô kia, cùng
+           một dòng. KHÔNG ràng buộc nhau, KHÔNG tự tích theo, tích được cả ba.
+           Máy chủ chưa chạy migration_v926 (detail.coCotGiaCongDongGoi = false): KHÔNG hiện ô, hiện một
+           dòng nói rõ phải chạy file nào — không để người dùng tích xong rồi mất (CLAUDE.md §0.1-3). */
+        const coODongGoi = !!detail.coCotGiaCongDongGoi;
+        box.innerHTML = `<div class="form-row"><label>Kênh sản xuất (chọn được nhiều kênh nếu đơn hàng chia nhiều phần)</label>
+            <div style="display:flex;gap:20px;flex-wrap:wrap;">
               <label style="font-weight:normal;"><input type="checkbox" name="gcNhaLam" ${detail.DaGiaoNhaLam ? 'checked' : ''}> Giao nhà làm</label>
               <label style="font-weight:normal;"><input type="checkbox" name="gcGiaCong" ${detail.DaGiaoGiaCong ? 'checked' : ''}> Giao gia công</label>
+              ${coODongGoi
+                ? `<label style="font-weight:normal;"><input type="checkbox" name="gcDongGoi" ${detail.DaGiaoGiaCongDongGoi ? 'checked' : ''}> <b>Giao gia công đóng gói</b></label>`
+                : ''}
             </div>
+            ${coODongGoi
+              ? `<div class="empty-hint" style="text-align:left;margin-top:6px;"><b>Giao gia công đóng gói</b>: vẫn là <b>giao gia công</b> — chỉ khác là nhà gia công làm luôn <b>QC + đóng gói</b>, nên hàng nhận về vào <b>thẳng Kho nhập</b>, không qua 2 công đoạn QC / Đóng gói ở nhà. Mọi thứ còn lại (nhà gia công, đơn giá, công nợ) y như giao gia công. Tích kèm kênh khác thì phần hàng của kênh đó vẫn đi đường cũ.</div>`
+              : `<div class="empty-hint" style="text-align:left;margin-top:8px;">Ô <b>"Giao gia công đóng gói"</b> chưa dùng được: máy chủ chưa chạy <b>migration_v926.sql</b>.</div>`}
           </div>
+          ${/* v10.86: lựa chọn "Cắt ở nhà / Giao gia công" nằm ở công đoạn **Kỹ thuật** (Nguyen chốt
+               11/12/2026). Lệnh chọn "Giao gia công" không đi qua công đoạn này nữa. */''}
           <div id="gcNhaLamArea"></div>
           <div id="gcGiaCongArea"></div>`;
 
@@ -6621,19 +7615,34 @@ window.ModuleQLSX = (function () {
             ? `<div class="form-row"><label>Công đoạn may đã chọn cho đơn hàng này (ở "Kỹ thuật", tham khảo — nhân viên &amp; SL vẫn chọn ở công đoạn "May")</label>${congDoanMayDaChonTableHtml()}</div>`
             : '';
         }
+        /* v10.68: bảng "Nhà gia công chi tiết" hiện khi tích kênh 2 HOẶC kênh 3 — công đoạn "Nhận gia
+           công" đọc đúng các dòng này (nhaGiaCongChiTietList) để nhập SL nhận, nên kênh 3 không có chỗ
+           khai nhà gia công thì tới NGC là bảng trống, không nhận được hàng về.
+           Đây là DÙNG CHUNG hạ tầng (CLAUDE.md §0.2), KHÔNG phải ghi vào cờ của kênh 2 — nút "Lưu nhà
+           gia công" là route riêng, không đụng DaGiaoNhaLam/DaGiaoGiaCong. */
         function renderGcGiaCongArea() {
           const area = box.querySelector('#gcGiaCongArea');
-          if (box.querySelector('input[name="gcGiaCong"]').checked) {
+          const oDG_ = box.querySelector('input[name="gcDongGoi"]');
+          if (box.querySelector('input[name="gcGiaCong"]').checked || (oDG_ && oDG_.checked)) {
             area.innerHTML = `<div class="form-row"><label>Giao gia công theo hạng mục (chọn hạng mục + đơn giá ở "Kỹ thuật" → thêm nhiều nhà gia công + số lượng cho từng hạng mục; đơn giá dùng chung của hạng mục, chỉ xem)</label><div id="ktNhaGiaCongChiTietArea"></div></div>`;
             renderNhaGiaCongChiTietBox(box.querySelector('#ktNhaGiaCongChiTietArea'));
           } else {
             area.innerHTML = '';
           }
         }
+        /* 🔴 v10.85a — Ô "CẮT Ở NHÀ", chỉ hiện khi tích "Giao gia công đóng gói".
+           Bỏ tích đóng gói thì ô biến mất NHƯNG giá trị đang lưu KHÔNG bị xoá: lúc Gửi, hàm đọc ô
+           trả `undefined` ⇒ máy chủ không đụng cột (xem docCatONha + ghiCatONha). Tích lại là thấy
+           đúng giá trị cũ. Tự ghi 1 khi ô biến mất là lặng lẽ đổi nguồn màu của lệnh đang chạy. */
         renderGcNhaLamArea();
         renderGcGiaCongArea();
         box.querySelector('input[name="gcNhaLam"]').addEventListener('change', renderGcNhaLamArea);
-        box.querySelector('input[name="gcGiaCong"]').addEventListener('change', renderGcGiaCongArea);
+        /* 🔴 v10.68: BA Ô ĐỘC LẬP — tích/bỏ ô nào chỉ đổi ô đó. KHÔNG tự tích chéo, KHÔNG tự bỏ chéo
+           (Nguyen: *"2 kênh kia không động chạm gì"*). Cả hai ô chỉ cùng vẽ lại bảng nhà gia công. */
+        const oGiaCong = box.querySelector('input[name="gcGiaCong"]');
+        const oDongGoi = box.querySelector('input[name="gcDongGoi"]');
+        oGiaCong.addEventListener('change', renderGcGiaCongArea);
+        if (oDongGoi) oDongGoi.addEventListener('change', renderGcGiaCongArea);
       } else if (stageCode === 'MAY') {
         // v5.5: chua chon nha gia cong nao cung coi nhu "Nha Lam" - dong nhat voi quy uoc da co san o
         // backend tinhNextStage() ("chua giao cho ai -> gia dinh se lam noi bo, khong nhay qua May").
@@ -6645,8 +7654,10 @@ window.ModuleQLSX = (function () {
         // v5.24: doi tu detail.KenhSanXuat (don gia tri, mo coi tu v5.24) sang 2 co doc lap
         // DaGiaoNhaLam/DaGiaoGiaCong - May hien "Cong doan may" (showGiaoViec=true) tru khi don CHI gia
         // cong ngoai (giong dieu kien giaCongNgoaiFE o tren/chiGiaCongNgoai o backend).
-        const showGiaoViec = (detail.DaGiaoNhaLam || detail.DaGiaoGiaCong)
-          ? !(!!detail.DaGiaoGiaCong && !detail.DaGiaoNhaLam)
+        // v10.68: "Giao gia công đóng gói" cũng là gia công ngoài — gộp bằng OR, đúng như backend.
+        const coGCNgoai = !!detail.DaGiaoGiaCong || !!detail.DaGiaoGiaCongDongGoi;
+        const showGiaoViec = (detail.DaGiaoNhaLam || coGCNgoai)
+          ? !(coGCNgoai && !detail.DaGiaoNhaLam)
           : (!detail.NhaGiaCongID || !!detail.LaNoiBoNhaGiaCong);
         box.innerHTML = `
           ${/* v6.12: hiện "số bàn cắt đang tính / TỔNG số bàn cắt của đơn" (vd 6/7) — đơn cắt nhiều đợt
@@ -6780,6 +7791,9 @@ window.ModuleQLSX = (function () {
            ========================================================================================== */
         box.innerHTML = `<div class="form-row"><label>Số lượng thực tế nhập kho theo màu — nhập số Ri + số lẻ; cột "Tổng (cái)" là số sẽ được lưu</label>
           <div class="empty-hint" style="text-align:left;">Nhập được <b>nhiều đợt</b>: mỗi lần Gửi là một đợt, các đợt <b>cộng dồn</b>. Ô nhập chỉ điền phần <b>nhập thêm lần này</b>, không điền lại số đã nhập.</div>
+          ${!mauTuKhaiTay ? '' : ('<div style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;padding:6px 8px;margin:4px 0 8px;font-size:13px;color:#7a5600;">⚠️ ' + (khongCatViDongGoi
+            ? 'Lệnh này <b>giao gia công đóng gói</b> — cả lô vải đi ra ngoài nên ở nhà không có sổ cắt. Danh sách màu lấy từ <b>Tem nhãn › Thông tin sản phẩm</b>, và <b>Kho nhập không đối chiếu số lượng với sổ cắt</b> (các ô “SL từ Cắt” / “Còn lại” để “—”). Muốn có đối chiếu thì bỏ tích <b>Giao gia công đóng gói</b> ở Ghi tiến độ › <b>Giao gia công</b>.'
+            : 'Lệnh này khai là <b>không cắt ở nhà</b> nên không có sổ cắt. Danh sách màu lấy từ <b>Tem nhãn › Thông tin sản phẩm</b>, và <b>không có mốc đối chiếu</b> (các ô “SL từ Cắt” / “Còn lại” để “—”). Nếu lệnh này thật ra <b>có cắt ở nhà</b>, mở Ghi tiến độ › <b>Kỹ thuật</b> chọn lại <b>“Cắt ở nhà”</b>.') + '</div>')}
           ${/* v9.33: lệnh đã tách thì mỗi dải/mẫu là một khối riêng (xem khoiTheoDai). */''}
           <div class="row-repeater">${khoiTheoDai(({ ct, dai }) => {
             /* v8.52: hệ số Ri → cái là HeSoQuyDoi CỦA LỆNH (xem soLuongRiLe). TongSoLop là SỐ RI
@@ -6814,7 +7828,7 @@ window.ModuleQLSX = (function () {
                    Đóng gói. Bản v8.59 sửa hệ số theo dải ở mọi nơi NHƯNG BỎ SÓT ô này, nên nó vẫn
                    hiện TỔNG CẢ MÀU cho mọi dải (Nguyen phát hiện 2026-10-01).
                    Phải dùng slCatCuaDong(ct, dai) = số lớp × hệ số DẢI, đúng như Đóng gói. */''}
-              <div class="form-row"><label>SL tổng từ Cắt${nhanChungMau}</label><div class="readonly-fact">${fmtNumber(slCatCuaDong(ct, dai))}</div></div>
+              <div class="form-row"><label>SL tổng từ Cắt${nhanChungMau}</label><div class="readonly-fact">${oMocHtml(slCatCuaDong(ct, dai))}</div></div>
               ${/* v8.53 (Nguyen chốt cách viết): "43 Ri (215 cái) + 3 cái lẻ" — GỌN TRONG MỘT Ô.
                    Ri và lẻ tách ngược từ tổng cái đang lưu (xem daNhapRiLe ở trên), KHÔNG nhân thêm
                    hệ số lần nào nữa. Hệ số đã nằm ở dòng ghi chú ngay dưới của đúng màu đó. */''}
@@ -6826,10 +7840,12 @@ window.ModuleQLSX = (function () {
                   return x.le > 0 ? `${phanRi} + ${fmtNumber(x.le)} cái lẻ` : phanRi;
                 })()
               }</div></div>
-              <div class="form-row"><label>Còn lại${nhanChungMau}</label><div class="readonly-fact" style="color:${conLaiCua(ct, dai) > 0 ? '#c0392b' : '#137333'};font-weight:600;">${fmtNumber(conLaiCua(ct, dai))}</div></div>
+              <div class="form-row"><label>Còn lại${nhanChungMau}</label><div class="readonly-fact" style="color:${mauTuKhaiTay ? '#8a8a8a' : (conLaiCua(ct, dai) > 0 ? '#c0392b' : '#137333')};font-weight:600;">${oMocHtml(conLaiCua(ct, dai))}</div></div>
             </div>
             <div class="empty-hint" style="text-align:left;margin:-6px 0 8px 0;">${escapeHtml(ct.TenMau)}: ${ghiChu}${bangBanCat(ct, dai)}</div>`;
-          }, '<div class="empty-hint">Chưa ghi nhận Cắt — chưa có màu để nhập kho.</div>')}</div>
+          }, mauTuKhaiTay
+               ? '<div class="empty-hint" style="text-align:left;">Lệnh <b>không cắt ở nhà</b> nên màu lấy từ <b>Tem nhãn › Thông tin sản phẩm</b> — mà ở đó <b>chưa khai màu nào</b>. Mở màn Tem nhãn của lệnh này, khai danh sách màu (có nút <b>⤓ Chép màu từ vải</b>) rồi quay lại.</div>'
+               : '<div class="empty-hint">Chưa ghi nhận Cắt — chưa có màu để nhập kho.</div>')}</div>
           </div>
           ${/* v7.57: LUA CHON KET THUC. Chua nhap du so cat thi mac dinh don O LAI cong doan Kho nhap
                 de nhap tiep dot sau; tich o nay la ket thuc lenh (chuyen "Hoàn thành") DU CHUA DU —
@@ -7062,6 +8078,9 @@ window.ModuleQLSX = (function () {
         // v5.24 (muc 1.1.1): re-luu "Đơn giá Giao gia công" tren lan Gui chinh (an toan du phong, cung
         // pattern voi cdmItems o tren - nut "💾 Lưu đơn giá gia công" da luu ngay khi bam, day chi la
         // luoi du phong neu nguoi dung quen bam ma bam thang "Gửi").
+        /* 🔴 v10.86: cờ "Cắt ở nhà / Giao gia công" khai ở ĐÂY. Gửi lên TRƯỚC khi máy chủ tính công
+           đoạn kế tiếp — chọn "Giao gia công" là lệnh nhảy thẳng sang Kho nhập ngay lần Gửi này. */
+        payload.catONha = docCatONha(modal, 'inpCatONhaKT');
         const hmgcBoxEl = modal.querySelector('#hmgcBox');
         if (hmgcBoxEl) {
           const hmgcItems = Array.from(hmgcBoxEl.querySelectorAll('[data-hmgcrow]')).map(row => ({
@@ -7078,6 +8097,14 @@ window.ModuleQLSX = (function () {
         // KenhSanXuat/DonGiaGiaCongNgoai nua (xem POST /orders/:maDH/tiendo trong qlsx.js).
         payload.daGiaoNhaLam = !!modal.querySelector('input[name="gcNhaLam"]:checked');
         payload.daGiaoGiaCong = !!modal.querySelector('input[name="gcGiaCong"]:checked');
+        /* v10.68: kênh thứ ba "Giao gia công đóng gói" — gửi ĐÚNG trạng thái ô tick, KHÔNG suy diễn
+           sang hai ô kia (Nguyen: *"2 kênh kia không động chạm gì"*). Máy chủ chưa chạy migration_v926
+           thì ô KHÔNG tồn tại ⇒ gửi false (backend cũng chặn bằng 503 nếu nhận được true). */
+        const oDG = modal.querySelector('input[name="gcDongGoi"]');
+        payload.daGiaoGiaCongDongGoi = !!(oDG && oDG.checked);
+        /* v10.86: cờ "Cắt ở nhà / Giao gia công" đã chuyển hẳn sang công đoạn **Kỹ thuật** — form
+           này KHÔNG gửi nữa. Lệnh chọn "Giao gia công" ở Kỹ thuật còn không đi qua đây (bỏ qua 'GC',
+           xem CONG_DOAN_LAM_TAI_XUONG ở backend). */
         // "Nhà gia công chi tiết" (chon nha + gia + SL) chi hien/thu thap khi tick "Giao gia công" - luu
         // NGAY qua nut instant-save rieng "💾 Lưu nhà gia công" (renderNhaGiaCongChiTietBox, khong doi tu
         // truoc), KHONG gui kem trong payload cua lan "Gửi" chinh nay (khac cdmItems/hmgcItems o tren -
@@ -7183,6 +8210,25 @@ window.ModuleQLSX = (function () {
         // v8.74: QC nay ghi nhiều đợt, cộng dồn — ô nhập là SỐ CỦA ĐỢT NÀY.
         payload.chiTietMau = Array.from(modal.querySelectorAll('.mau-qty')).filter(i => i.value !== '')
           .map(i => ({ mauSacId: i.dataset.mausac, soLuong: i.value, daiSizeId: i.dataset.dai || null }));
+        /* 🔴 v10.74: lệnh ĐVT = Bộ ⇒ gắn các cấu phần (Áo / Quần) vào đúng dòng màu, lưu xuống
+           `TienDoChiTietMauPhu` qua `chiTietMau[].phu` — đường backend ĐÃ CÓ SẴN (vốn dùng cho Cắt),
+           KHÔNG cần sửa route, KHÔNG cần migration.
+           `soLuong` của dòng chính vẫn là ô CHUẨN (cấu phần đầu = Áo) — Nguyen chốt: lấy dòng Áo làm
+           số bộ. Nhờ vậy mẫu số giá thành, trần SL sau Cắt và "Đã ghi / Còn lại" không đổi ý nghĩa. */
+        if (laLenhBo()) {
+          const khoa = (i) => String(i.dataset.mausac) + '|' + String(i.dataset.dai || '');
+          const theoDong = new Map();
+          Array.from(modal.querySelectorAll('.mau-qty, .mau-qty-phu')).forEach(i => {
+            if (i.value === '') return;
+            const k = khoa(i);
+            if (!theoDong.has(k)) theoDong.set(k, []);
+            theoDong.get(k).push({ tenMauPhu: i.dataset.cauphan || null, soLuong: i.value });
+          });
+          payload.chiTietMau.forEach(m => {
+            const ds = theoDong.get(String(m.mauSacId) + '|' + String(m.daiSizeId || ''));
+            if (ds && ds.length) m.phu = ds;
+          });
+        }
         payload.ketThucKhoNhap = !!(modal.querySelector('#knKetThuc') || {}).checked;
       } else {
         // v8.29: 'LA' không còn nhánh riêng (xem comment trong renderStageFields) — gửi chiTietMau
@@ -7229,7 +8275,7 @@ window.ModuleQLSX = (function () {
         if (gtq) {
           ms = 9000;
           if (gtq.daChot) {
-            msg += ` 💰 Giá thành lệnh ${maDH}: ${fmtNumber(gtq.giaThanh1SP)} đ/cái (SL QC ${fmtNumber(gtq.slDungTinh)}).` + (gtq.loiNhanGiaVon || '');
+            msg += ` 💰 Giá vốn lệnh ${maDH}: ${fmtNumber(gtq.giaThanh1SP)} đ/cái (SL QC ${fmtNumber(gtq.slDungTinh)}).` + (gtq.loiNhanGiaVon || '');
           } else {
             loai = 'error';
             msg += ` ⚠️ Giá thành lệnh ${maDH} CHƯA chốt: ${gtq.lyDo || 'không rõ'}.` + (gtq.loiNhanGiaVon || '') + ' Xem lại ở tab Giá thành sản phẩm.';

@@ -24,6 +24,31 @@ async function coBang(pool) {
   }
   return _coBang;
 }
+/* ------------------------------------------------------------------------------------------------
+   🔴 v10.55 — DÒ XEM `LinkAnh` ĐÃ CHO PHÉP NULL CHƯA (migration_v924).
+
+   Nguyen 4/12 gặp thật trên máy chạy: *"Cannot insert the value NULL into column 'LinkAnh' …"*.
+   Nguyên nhân: mã v10.52 đã copy lên nhưng CSDL chưa chạy v924, mà hai hàm ghi lại chèn NULL thẳng.
+
+   Luật của dự án là CHƯA CHẠY MIGRATION thì KHOÁ chức năng và nói rõ phải chạy file nào — không để
+   SQL Server ném một câu tiếng Anh cho người dùng cuối đọc. Dò ở đây một lần, hai hàm ghi và màn
+   hình đều hỏi qua nó.
+   Chỉ nhớ khi ĐÃ cho NULL (giống `coBang`): chạy migration xong không phải restart pm2.
+   ---------------------------------------------------------------------------------------------- */
+let _choNull = false;
+async function coChoNullLinkAnh(pool) {
+  if (_choNull) return true;
+  try {
+    const r = (await pool.request().query(
+      `SELECT is_nullable FROM sys.columns
+        WHERE object_id = OBJECT_ID('dbo.DonHangAnhMau') AND name = 'LinkAnh'`)).recordset[0];
+    _choNull = !!(r && r.is_nullable);
+  } catch (e) { _choNull = false; }
+  return _choNull;
+}
+const LOI_V924 = 'Chưa chạy database\\migration_v924.sql trên máy chủ — chưa khai được màu khi chưa có ảnh. '
+  + 'Chạy: sqlcmd -S . -E -d QLNoiBo -i database\\migration_v924.sql rồi thử lại.';
+
 /* v10.44b: cột DonHangSanXuat.TenHoaDonSP (tên viết hóa đơn của sản phẩm — ô thứ ba, đồng bộ với Danh mục › Hàng hóa).
    Cùng migration_v918 nhưng dò RIÊNG: ai đó chạy nửa file vẫn chạy đúng phần còn lại. Chỉ nhớ khi ĐÃ có. */
 let _coTenHDSP = false;
@@ -35,67 +60,197 @@ async function coCotTenHoaDonSP(pool) {
   return _coTenHDSP;
 }
 
-/* Màu + ảnh của một lệnh: [{ MauSacID, TenMau, LinkAnh, Nguon: 'lenh' | 'vai' | null, ThuTu }]
-   — thứ tự: màu có ảnh ở DonHangAnhMau theo ThuTu, rồi màu vải chưa có ảnh. */
+/* Màu + ảnh của một lệnh: [{ MauSacID, TenMau, LinkAnh, Nguon: 'lenh' | 'vai' | null, ThuTu, KhaiOLenh, CoDongVai }]
+   — thứ tự (v10.52): MÀU ĐÃ KHAI Ở LỆNH (có dòng DonHangAnhMau) đứng trước theo ThuTu, rồi màu
+   chỉ có ở dòng vải, sắp theo tên.
+
+   🔴 v10.52 ĐỔI ĐIỀU KIỆN SẮP XẾP: trước đây là `CASE WHEN a.LinkAnh IS NOT NULL` — tức màu đã
+   khai nhưng CHƯA CÓ ẢNH bị đẩy xuống cuối cùng với màu vải. Từ khi màu khai được trước ảnh
+   (migration_v924), thứ tự phải theo VIỆC ĐÃ KHAI (`a.MauSacID IS NOT NULL`), không theo việc đã
+   có ảnh — nếu không thì cứ tải thêm một ảnh là cả danh sách đảo chỗ, mà danh sách này chính là
+   SỐ THỨ TỰ MÀU in lên tem (…/1, …/2 — xem §57.1).
+   ⚠️ ORDER BY KHÔNG được có hằng số (0 = vị trí cột ⇒ Msg 108; CASE toàn hằng ⇒ Msg 408) — nhánh
+   chưa có bảng chỉ sắp theo tên màu (rà chéo 1/12). */
+/* 🔴 v10.75 (Nguyen 7/12/2026): *"Tên màu BẮT BUỘC đặt tay, không lấy từ vải. Đặt từ Thông tin sản
+   phẩm trong Tem nhãn."*
+
+   ⇒ MỘT NGUỒN DUY NHẤT: `DonHangAnhMau` (khai tay ở Tem nhãn › Thông tin sản phẩm).
+   Nhánh suy màu từ `DonHangChiTietVai` (Kiểu "Chính") **đã bỏ hẳn** — trước đây nó hợp hai nguồn, nên
+   gỡ một màu ở Thông tin sản phẩm xong nó vẫn tự hiện lại, và tên màu vải (tên của *cây vải*) lẫn vào
+   danh sách màu *thành phẩm*. Hai thứ đó không phải một.
+
+   Hệ quả PHẢI biết (CLAUDE.md §0.1-1 — đây là hàm dùng chung):
+     · Tem nhãn · Thẻ kho · Ghi sản lượng · Phiếu nhập kho đều chỉ còn màu đã khai tay.
+     · Lệnh CŨ chưa khai ⇒ danh sách TRỐNG. Có nút "Chép màu từ vải xuống" ở Thông tin sản phẩm để
+       điền một lượt rồi sửa tay — cố ý bấm, không tự động.
+   `AnhVai` / `CoDongVai` GIỮ LẠI: ảnh của cây vải vẫn dùng làm ảnh gợi ý khi màu chưa có ảnh riêng,
+   và `CoDongVai` nay chỉ còn ý nghĩa "màu này trùng tên một dòng vải" — KHÔNG còn nghĩa "gỡ xong sẽ
+   tự hiện lại" (xem boMauKhoiLenh). */
 async function anhMauCuaLenh(pool, donHangId) {
   const id = parseInt(donHangId, 10);
   if (!(id > 0)) return [];
   const co = await coBang(pool);
+  /* Chưa chạy migration_v918 (chưa có bảng DonHangAnhMau) ⇒ không có nguồn nào ⇒ rỗng.
+     KHÔNG lặng lẽ rơi về màu vải — đó chính là thứ anh yêu cầu bỏ. Màn hình đã có sẵn dòng đỏ
+     "chưa chạy migration_v918" (temnhan.js) nên người dùng biết vì sao trống. */
+  if (!co) return [];
   const r = await pool.request().input('id', sql.Int, id).query(`
     SELECT ms.MauSacID, ms.TenMau,
-           ${co ? 'a.LinkAnh AS AnhLenh, a.ThuTu AS ThuTuLenh,' : 'CAST(NULL AS NVARCHAR(500)) AS AnhLenh, CAST(NULL AS INT) AS ThuTuLenh,'}
-           v.AnhVai
+           a.LinkAnh AS AnhLenh, a.ThuTu AS ThuTuLenh, a.ID AS IDAnhMau,
+           v.AnhVai, CASE WHEN v2.MauSacID IS NULL THEN 0 ELSE 1 END AS CoDongVai
     FROM (
-      ${co ? 'SELECT MauSacID FROM DonHangAnhMau WHERE DonHangID = @id UNION' : ''}
-      SELECT DISTINCT ct.MauSacID FROM DonHangChiTietVai ct WHERE ct.DonHangID = @id AND ct.Kieu = N'Chính' AND ct.MauSacID IS NOT NULL
+      SELECT MauSacID FROM DonHangAnhMau WHERE DonHangID = @id
     ) m
     JOIN MauSac ms ON ms.MauSacID = m.MauSacID
-    ${co ? 'LEFT JOIN DonHangAnhMau a ON a.DonHangID = @id AND a.MauSacID = m.MauSacID' : ''}
+    LEFT JOIN DonHangAnhMau a ON a.DonHangID = @id AND a.MauSacID = m.MauSacID
     OUTER APPLY (SELECT TOP 1 ct2.AnhMau AS AnhVai FROM DonHangChiTietVai ct2
                  WHERE ct2.DonHangID = @id AND ct2.MauSacID = m.MauSacID AND ct2.Kieu = N'Chính'
                    AND ct2.AnhMau IS NOT NULL AND LTRIM(RTRIM(ct2.AnhMau)) <> '' ORDER BY ct2.ID) v
-    ORDER BY ${co ? 'CASE WHEN a.LinkAnh IS NOT NULL THEN 0 ELSE 1 END, a.ThuTu, ' : ''}ms.TenMau`);
-  /* ⚠️ ORDER BY KHÔNG được có hằng số (0 = vị trí cột ⇒ Msg 108; CASE toàn hằng ⇒ Msg 408) — nhánh chưa có bảng chỉ sắp theo tên màu (rà chéo 1/12). */
+    OUTER APPLY (SELECT TOP 1 ct3.MauSacID FROM DonHangChiTietVai ct3
+                 WHERE ct3.DonHangID = @id AND ct3.MauSacID = m.MauSacID AND ct3.Kieu = N'Chính') v2
+    ORDER BY a.ThuTu, ms.TenMau`);
   return r.recordset.map((x, i) => ({
     MauSacID: Number(x.MauSacID), TenMau: x.TenMau,
     LinkAnh: x.AnhLenh || x.AnhVai || null,
     Nguon: x.AnhLenh ? 'lenh' : (x.AnhVai ? 'vai' : null),
-    ThuTu: x.ThuTuLenh != null ? Number(x.ThuTuLenh) : i
+    ThuTu: x.ThuTuLenh != null ? Number(x.ThuTuLenh) : i,
+    /* KhaiOLenh = có dòng trong DonHangAnhMau. Từ v10.75 MỌI dòng trả về đều khai tay ⇒ luôn true;
+       giữ trường này để màn hình cũ không vỡ.
+       CoDongVai = màu này TRÙNG TÊN một dòng vải của lệnh. Từ v10.75 nó KHÔNG còn nghĩa "gỡ xong sẽ
+       tự hiện lại" (đã bỏ nhánh suy màu từ vải) — chỉ còn là thông tin tham khảo. */
+    KhaiOLenh: x.IDAnhMau != null,
+    CoDongVai: !!Number(x.CoDongVai)
   }));
 }
 
-/* Ghi lại TOÀN BỘ ảnh theo màu của một lệnh từ màn sản lượng: rows = [{ mauSacId | tenMau, linkAnh }].
-   Dòng có ảnh → upsert; màu đang có ở DonHangAnhMau mà không còn trong rows → xoá (chỉ bảng này, KHÔNG đụng
-   dòng vải). tenMau chưa có trong danh mục → tạo màu (MaMau = chính tên, cắt 30 — y hệt nhapkho.timHoacTaoMau). */
+/* ------------------------------------------------------------------------------------------------
+   v10.52 — THÊM / GỠ MỘT MÀU CỦA LỆNH (màn Tem nhãn › Thông tin sản phẩm).
+   Khai màu ở đây thì màn Ghi sản lượng và Phiếu nhập kho hiện ra sẵn danh sách đó.
+   ---------------------------------------------------------------------------------------------- */
+async function themMauChoLenh(pool, donHangId, tenMau, userId) {
+  const id = parseInt(donHangId, 10);
+  if (!(id > 0)) throw new Error('Thiếu lệnh sản xuất.');
+  if (!(await coBang(pool))) throw new Error('Chưa chạy database\\migration_v918.sql (bảng DonHangAnhMau).');
+  const ten = String(tenMau || '').trim();
+  if (!ten) throw new Error('Chưa nhập tên màu.');
+  if (ten.length > 100) throw new Error('Tên màu quá dài (tối đa 100 ký tự).');
+  /* 🔴 GÁC TRƯỚC KHI ĐỘNG VÀO DỮ LIỆU: chưa chạy v924 thì câu INSERT dưới sẽ ném lỗi tiếng Anh,
+     mà lúc đó `timHoacTaoMau` ĐÃ tạo một màu mới trong danh mục ⇒ để lại màu rác. */
+  if (!(await coChoNullLinkAnh(pool))) throw new Error(LOI_V924);
+  const msId = await timHoacTaoMau(pool, ten);
+  /* Đã có rồi thì KHÔNG báo lỗi — bấm hai lần là chuyện thường, chỉ cần kết quả đúng.
+     Dò trước bằng một câu riêng thay vì đọc `rowsAffected` của một lô IF…INSERT: lô nhiều câu trả
+     về mảng rowsAffected nhiều phần tử, đọc phần tử [0] là đoán mò. */
+  const daCo = !!(await pool.request().input('d', sql.Int, id).input('m', sql.Int, msId)
+    .query('SELECT TOP 1 1 AS x FROM DonHangAnhMau WHERE DonHangID = @d AND MauSacID = @m')).recordset[0];
+  if (!daCo) {
+    await pool.request().input('d', sql.Int, id).input('m', sql.Int, msId).input('u', sql.Int, userId || null)
+      .query(`INSERT INTO DonHangAnhMau (DonHangID, MauSacID, LinkAnh, ThuTu, NguoiTaoID)
+              SELECT @d, @m, NULL, ISNULL(MAX(ThuTu), -1) + 1, @u FROM DonHangAnhMau WHERE DonHangID = @d`);
+  }
+  return { mauSacId: msId, tenMau: ten, daCo };
+}
+
+/* 🔴 v10.75 — CHÉP MÀU TỪ VẢI CỦA LỆNH XUỐNG DANH SÁCH KHAI TAY (một lượt, do người dùng CỐ Ý bấm).
+   Từ v10.75 màu không còn tự suy từ vải nữa, nên mọi lệnh CŨ mở ra là danh sách trống. Bắt gõ lại
+   tay từng màu cho hàng trăm lệnh cũ là không làm nổi — nút này điền sẵn một lượt rồi sửa/gỡ tay.
+   KHÔNG tự chạy, KHÔNG migration backfill: "bắt buộc đặt tay" nghĩa là người dùng quyết định.
+   Dùng LẠI themMauChoLenh() cho từng màu — không viết INSERT thứ hai (CLAUDE.md §0.2), nên mọi phép
+   gác (migration_v918 / v924, trùng màu, tên quá dài) chạy y hệt đường gõ tay. */
+async function chepMauTuVai(pool, donHangId, userId) {
+  const id = parseInt(donHangId, 10);
+  if (!(id > 0)) throw new Error('Thiếu lệnh sản xuất.');
+  if (!(await coBang(pool))) throw new Error('Chưa chạy database\\migration_v918.sql (bảng DonHangAnhMau).');
+  if (!(await coChoNullLinkAnh(pool))) throw new Error(LOI_V924);
+  const dsVai = (await pool.request().input('id', sql.Int, id).query(`
+    SELECT DISTINCT ms.TenMau
+    FROM DonHangChiTietVai ct JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
+    WHERE ct.DonHangID = @id AND ct.Kieu = N'Chính' AND ct.MauSacID IS NOT NULL
+    ORDER BY ms.TenMau`)).recordset.map(x => String(x.TenMau || '').trim()).filter(Boolean);
+  let them = 0, daCo = 0;
+  for (const ten of dsVai) {
+    const kq = await themMauChoLenh(pool, id, ten, userId);
+    if (kq.daCo) daCo++; else them++;
+  }
+  return { soVai: dsVai.length, them, daCo };
+}
+
+async function boMauKhoiLenh(pool, donHangId, mauSacId) {
+  const id = parseInt(donHangId, 10), ms = parseInt(mauSacId, 10);
+  if (!(id > 0) || !(ms > 0)) throw new Error('Thiếu lệnh hoặc màu.');
+  if (!(await coBang(pool))) throw new Error('Chưa chạy database\\migration_v918.sql (bảng DonHangAnhMau).');
+  const r = await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms)
+    .query('DELETE FROM DonHangAnhMau WHERE DonHangID = @d AND MauSacID = @m');
+  const soXoa = (r.rowsAffected && r.rowsAffected[0]) || 0;
+  /* 🔴 v10.75: từ bản này danh sách màu CHỈ lấy từ DonHangAnhMau, nên gỡ xong là MẤT HẲN — kể cả khi
+     màu đó còn ở dòng vải. Câu báo cũ ("vẫn hiện trong danh sách") nay SAI, phải đổi, không thì người
+     dùng tưởng chưa gỡ được rồi bấm mãi. Vẫn KHÔNG đụng vào dòng vải: đó là dữ liệu của form Ra lệnh
+     SX, xoá nhầm là hỏng giá thành / tỷ lệ vải. */
+  const conVai = (await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms)
+    .query(`SELECT TOP 1 1 AS x FROM DonHangChiTietVai WHERE DonHangID = @d AND MauSacID = @m AND Kieu = N'Chính'`)).recordset[0];
+  return {
+    soXoa,
+    conODongVai: !!conVai,
+    nhan: !soXoa ? 'Màu này vốn không khai ở lệnh.'
+      : (conVai
+        ? 'Đã gỡ màu khỏi lệnh. (Dòng vải cùng màu vẫn còn ở form Ra lệnh SX — không đụng tới, và nó KHÔNG làm màu hiện lại.)'
+        : 'Đã gỡ màu khỏi lệnh.')
+  };
+}
+
+/* Ghi lại TOÀN BỘ danh sách màu + ảnh của một lệnh từ màn sản lượng:
+   rows = [{ mauSacId | tenMau, linkAnh }] — `linkAnh` có thể RỖNG.
+
+   🔴 v10.52 ĐỔI NGHĨA (Nguyen chốt 3/12): dòng CÓ MÀU mà CHƯA CÓ ẢNH nay vẫn được ghi (LinkAnh
+   NULL, cần migration_v924), nên **nút "bỏ ảnh" chỉ bỏ ảnh — màu vẫn là màu của lệnh**. Trước đây
+   hàm này bỏ qua dòng không ảnh rồi `DELETE … NOT IN`, tức bỏ ảnh là màu biến mất khỏi lệnh luôn.
+   Muốn gỡ hẳn một màu thì màn hình phải BỎ CẢ DÒNG ra khỏi `rows` (nút ✕ bỏ màu).
+
+   Màu đang có ở DonHangAnhMau mà không còn trong rows → xoá (chỉ bảng này, KHÔNG đụng dòng vải).
+   tenMau chưa có trong danh mục → tạo màu (MaMau = chính tên, cắt 30 — y hệt nhapkho.timHoacTaoMau). */
 async function luuAnhMauLenh(pool, donHangId, rows, userId) {
   const id = parseInt(donHangId, 10);
   if (!(id > 0)) throw new Error('Thiếu lệnh sản xuất.');
   if (!(await coBang(pool))) throw new Error('Chưa chạy database\\migration_v918.sql (bảng DonHangAnhMau) — chưa lưu ảnh theo màu được.');
   const ds = Array.isArray(rows) ? rows : [];
   const giu = new Set();
-  let thuTu = 0, soGhi = 0;
+  let thuTu = 0, soAnh = 0;
+  const canhBao = [];
+  /* 🔴 v10.55 — CHƯA CHẠY v924 thì cột LinkAnh còn NOT NULL: ghi màu chưa có ảnh sẽ ném
+     "Cannot insert the value NULL into column 'LinkAnh'" (Nguyen gặp thật 4/12).
+     Khi đó LÙI VỀ HÀNH VI CŨ — chỉ ghi dòng CÓ ảnh — và báo một dòng, chứ KHÔNG làm hỏng cả việc
+     lưu ảnh: người dùng vừa tải ảnh lên xong, mất nó mới là thiệt hại thật. */
+  const choNull = await coChoNullLinkAnh(pool);
+  if (!choNull) canhBao.push(LOI_V924 + ' (Tạm thời: màu không có ảnh chưa giữ lại được — bỏ ảnh vẫn là bỏ màu như bản cũ.)');
   for (const r of ds) {
     const link = String((r && r.linkAnh) || '').trim();
-    if (!link) continue;
-    if (!/^\/uploads\/[^\s/]+$/.test(link)) throw new Error('Đường dẫn ảnh không hợp lệ: ' + link.slice(0, 60));
-    let msId = parseInt(r.mauSacId, 10) || 0;
+    if (link && !/^\/uploads\/[^\s/]+$/.test(link)) throw new Error('Đường dẫn ảnh không hợp lệ: ' + link.slice(0, 60));
+    if (!link && !choNull) continue;            // chưa chạy v924 ⇒ không ghi được màu chưa có ảnh
+    let msId = parseInt(r && r.mauSacId, 10) || 0;
     if (!msId) {
-      const ten = String(r.tenMau || '').trim();
-      if (!ten) throw new Error('Dòng ảnh chưa chọn màu.');
+      const ten = String((r && r.tenMau) || '').trim();
+      /* Dòng TRỐNG HẲN (chưa gõ tên, chưa chọn ảnh) = người dùng bấm "+ Thêm màu" rồi bỏ đó — bỏ
+         qua im lặng. Có ảnh mà chưa có màu thì vẫn phải báo: ảnh đó không biết gắn vào đâu. */
+      if (!ten) { if (!link) continue; throw new Error('Dòng ảnh chưa chọn màu.'); }
       msId = await timHoacTaoMau(pool, ten);
     }
-    if (giu.has(msId)) throw new Error('Màu bị lặp — mỗi màu chỉ một ảnh.');
+    if (giu.has(msId)) throw new Error('Màu bị lặp — mỗi màu chỉ một dòng.');
     giu.add(msId);
-    await pool.request().input('d', sql.Int, id).input('m', sql.Int, msId).input('a', sql.NVarChar(500), link).input('t', sql.Int, thuTu++).input('u', sql.Int, userId || null)
+    await pool.request().input('d', sql.Int, id).input('m', sql.Int, msId)
+      .input('a', sql.NVarChar(500), link || null).input('t', sql.Int, thuTu++).input('u', sql.Int, userId || null)
       .query(`UPDATE DonHangAnhMau SET LinkAnh = @a, ThuTu = @t, UpdatedAt = SYSDATETIME() WHERE DonHangID = @d AND MauSacID = @m;
               IF @@ROWCOUNT = 0 INSERT INTO DonHangAnhMau (DonHangID, MauSacID, LinkAnh, ThuTu, NguoiTaoID) VALUES (@d, @m, @a, @t, @u);`);
-    soGhi++;
+    if (link) soAnh++;
   }
   const rq = pool.request().input('d', sql.Int, id);
   const ids = [...giu];
   ids.forEach((m, i) => rq.input('g' + i, sql.Int, m));
   const xoa = await rq.query(`DELETE FROM DonHangAnhMau WHERE DonHangID = @d${ids.length ? ' AND MauSacID NOT IN (' + ids.map((x, i) => '@g' + i).join(',') + ')' : ''}`);
-  return { soMau: soGhi, soXoa: xoa.rowsAffected && xoa.rowsAffected[0] ? xoa.rowsAffected[0] : 0 };
+  /* `soMau` = số MÀU đã ghi (v10.51 trở về trước là số màu CÓ ẢNH) — `soAnh` tách riêng. */
+  return {
+    soMau: giu.size, soAnh, soXoa: xoa.rowsAffected && xoa.rowsAffected[0] ? xoa.rowsAffected[0] : 0,
+    choNull, canhBao
+  };
 }
 
 async function timHoacTaoMau(pool, ten) {
@@ -148,4 +303,9 @@ async function goiYTheKhoTuLenh(pool, donHangId) {
   };
 }
 
-module.exports = { coBang, coCotTenHoaDonSP, anhMauCuaLenh, luuAnhMauLenh, goiYTheKhoTuLenh, timHoacTaoMau };
+module.exports = {
+  coBang, coCotTenHoaDonSP, anhMauCuaLenh, luuAnhMauLenh, goiYTheKhoTuLenh, timHoacTaoMau,
+  themMauChoLenh, boMauKhoiLenh,  // v10.52
+  chepMauTuVai,                   // v10.75
+  coChoNullLinkAnh, LOI_V924      // v10.55 — gác migration_v924
+};

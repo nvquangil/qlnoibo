@@ -796,7 +796,8 @@ window.ModuleHRM = (function () {
           : money(h.PhuCapXangXe) + ' đ/ngày × ngày công đi làm thực tế'],
         ['Phụ cấp điện thoại', money(h.PhuCapDienThoai) + ' đ'],
         // v9.48: màn xem phải nói hợp đồng này lương kiểu gì, thưởng kiểu gì — đúng cái sẽ in ở e)/3.4.
-        ['Kiểu lương', h.KieuLuong === 'Ngay' ? 'Ngày — ' + money(h.DonGiaNgay) + ' đ/ngày' : (h.KieuLuong ? 'Tháng' : '')],
+        ['Kiểu lương', h.KieuLuong === 'Ngay' ? 'Ngày — ' + money(h.DonGiaNgay) + ' đ/ngày'
+          : (h.KieuLuong === 'Khoan' ? 'Khoán theo sản phẩm — không lương theo công' : (h.KieuLuong ? 'Tháng' : ''))],
         ['Thưởng (điều khoản e / 3.4)', nhanKieuThuong(h)],
         // v9.35: hiện ở màn xem, không thì phải mở form sửa mới biết hợp đồng này khai nội dung gì.
         ['Nội dung công việc (mục 1.5)', h.NoiDungCongViec],
@@ -884,7 +885,8 @@ window.ModuleHRM = (function () {
         <td>${escapeHtml(h.HoTen || '')} <span style="color:#5f6368;">(${escapeHtml(h.MaNhanVien || '')})</span></td>
         <td>${escapeHtml(h.LoaiHopDong || '')}</td><td>${fmtDate(h.TuNgay)}</td><td>${h.DenNgay ? fmtDate(h.DenNgay) : '—'}</td>
         ${/* v9.45: kiểu Ngày thì hiện đơn giá ngày — nhìn danh sách biết ngay ai tính theo gì */''}
-        <td style="text-align:right;">${h.KieuLuong === 'Ngay' ? `${money(h.DonGiaNgay)} <span style="color:#5f6368;font-size:11px;">/ngày</span>` : money(h.LuongCoBan)}${tachKieu(h.KieuThuong).length ? ` <span style="color:#5f6368;font-size:11px;">(${tachKieu(h.KieuThuong).map(k => k === 'KPI' ? 'KPI' : k === 'SanPham' ? 'SP' : 'CC').join('+')})</span>` : ''}</td><td>${escapeHtml(h.TrangThai || '')}</td>
+        <td style="text-align:right;">${h.KieuLuong === 'Ngay' ? `${money(h.DonGiaNgay)} <span style="color:#5f6368;font-size:11px;">/ngày</span>`
+          : (h.KieuLuong === 'Khoan' ? '<span style="color:#5f6368;font-size:11px;">khoán SP</span>' : money(h.LuongCoBan))}${tachKieu(h.KieuThuong).length ? ` <span style="color:#5f6368;font-size:11px;">(${tachKieu(h.KieuThuong).map(k => k === 'KPI' ? 'KPI' : k === 'SanPham' ? 'SP' : 'CC').join('+')})</span>` : ''}</td><td>${escapeHtml(h.TrangThai || '')}</td>
         <td>
           <button class="btn small secondary act-print" data-id="${h.HopDongID}">🖨 In</button>
           ${perm.canEdit ? `<button class="btn small secondary act-edit" data-id="${h.HopDongID}">Sửa</button>` : ''}
@@ -945,7 +947,12 @@ window.ModuleHRM = (function () {
            thêm mới cũng undefined) nhưng máy chủ sẽ bỏ qua các trường này; ghi rõ ở dòng gợi ý. */''}
       <fieldset style="border:1px solid #c5d8f5;border-radius:8px;padding:10px 14px;margin-top:10px;"><legend style="font-weight:600;color:#1a73e8;">Thông số tính lương công nhật (v9.45)</legend>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;">
-          ${f('Kiểu lương *', `<select id="f_kieuluong"><option value="Thang" ${h.KieuLuong !== 'Ngay' ? 'selected' : ''}>Tháng — lương CB ÷ công chuẩn × công</option><option value="Ngay" ${h.KieuLuong === 'Ngay' ? 'selected' : ''}>Ngày — đơn giá ngày × công</option></select>`)}
+          ${/* v10.46 (migration_v920) — KIỂU THỨ BA "Khoán". Nguyen 2/12: *"Thợ may họ chỉ có chuyên
+               cần, lương khoán may, không có lương ngày công hay cơ bản. Ký hợp đồng đang bắt buộc
+               phải chọn kiểu lương"* + *"Họ vẫn chấm công để tính chuyên cần"*.
+               Khoán ⇒ bảng lương công nhật KHÔNG tính lương theo công, nhưng VẪN tính chuyên cần /
+               phụ cấp / thưởng / BẢO HIỂM / thuế / tạm ứng. Tiền may ở màn Lương khoán may. */''}
+          ${f('Kiểu lương *', `<select id="f_kieuluong"><option value="Thang" ${h.KieuLuong !== 'Ngay' && h.KieuLuong !== 'Khoan' ? 'selected' : ''}>Tháng — lương CB ÷ công chuẩn × công</option><option value="Ngay" ${h.KieuLuong === 'Ngay' ? 'selected' : ''}>Ngày — đơn giá ngày × công</option><option value="Khoan" ${h.KieuLuong === 'Khoan' ? 'selected' : ''}>Khoán — ăn theo sản phẩm, KHÔNG lương theo công</option></select>`)}
           ${f('Đơn giá ngày (đ) — kiểu Ngày', `<input type="number" id="f_dongiangay" step="1000" value="${h.DonGiaNgay != null ? h.DonGiaNgay : ''}" placeholder="VD: 300000">`)}
           ${f('Mức đóng BHXH (đ/tháng, trống = không đóng)', `<input type="number" id="f_mucdongbh" step="1000" value="${h.MucDongBH != null ? h.MucDongBH : ''}" placeholder="VD: 5000000">`)}
           ${f('Lương cố định / tháng (đ) — không theo công', `<input type="number" id="f_luongcodinh" step="1000" value="${h.LuongCoDinhThang != null ? h.LuongCoDinhThang : ''}" placeholder="Trống = tính theo công">`)}
@@ -988,6 +995,9 @@ window.ModuleHRM = (function () {
         <div id="ktCanhBao" style="display:none;margin-top:6px;color:#c0392b;font-size:12px;"></div>
         <div class="empty-hint" style="text-align:left;margin-top:6px;">Điều khoản thưởng (e / 3.4) trên hợp đồng in ra <b>theo đúng Kiểu thưởng</b> chọn ở đây: KPI → câu quỹ KPI 100 điểm; Sản phẩm → liệt kê sản phẩm + đơn giá; Không → ghi không áp dụng.
         Bảng lương công nhật lấy <b>toàn bộ</b> thông số ở đây (kể cả chuyên cần, chức vụ, xăng xe, quỹ KPI phía trên) — người <b>không có hợp đồng hiệu lực thì không có trong bảng lương</b>. Thử việc: các ngày trước <i>Ngày hết thử việc</i> nhân tỷ lệ thử việc. BH = 10,5% × mức đóng BHXH.${h.HopDongID && h.KieuLuong === undefined ? ' <b style="color:#c0392b;">Máy chủ chưa chạy migration_v890 — khối này chưa lưu được.</b>' : ''}</div>
+        ${/* v10.46 — dòng giải thích ĐỔI THEO kiểu lương đang chọn. Thợ may khoán là nhóm đông nhất
+             mà lại là nhóm dễ khai sai nhất (khai lương cơ bản ⇒ trả thừa mỗi tháng). */''}
+        <div id="klGiaiThich" class="empty-hint" style="text-align:left;margin-top:6px;"></div>
         ${/* Hợp đồng MỚI thì không biết máy chủ đã có cột chưa (h = {}); máy chủ sẽ trả canhBao sau khi lưu
              nếu thiếu migration — toast đỏ, không nuốt im lặng. KHÔNG đặt dấu backtick trong comment này. */''}
       </fieldset>
@@ -1004,6 +1014,31 @@ window.ModuleHRM = (function () {
     const modal = openModal(html);
     modal.querySelector('#btnCancel').addEventListener('click', closeModal);
     wireOFileVanBan(modal);   // v8.80
+    /* ---------- v10.46: kiểu lương KHOÁN — làm mờ những ô KHÔNG được tính ----------
+       Làm MỜ + nói lý do, KHÔNG disable: ô disable thì giá trị cũ vẫn nằm trong CSDL mà người dùng
+       không xoá được, và không ai biết vì sao ô "chết" (bài học "ẩn nút vì nghiệp vụ chặn = tệ hơn
+       nút câm"). Ô vẫn sửa / xoá được, chỉ nói rõ là khoán thì không tính. */
+    const oKieuLuong = modal.querySelector('#f_kieuluong');
+    const oGiaiThich = modal.querySelector('#klGiaiThich');
+    const capNhatKieuLuong = () => {
+      const k = oKieuLuong ? oKieuLuong.value : 'Thang';
+      const moO = (id, mo) => {
+        const o = modal.querySelector('#' + id);
+        if (!o) return;
+        o.style.opacity = mo ? '0.45' : '';
+        o.style.background = mo ? '#f1f3f4' : '';
+        o.title = mo ? 'Kiểu lương Khoán: ô này KHÔNG được tính vào bảng lương' : '';
+      };
+      ['f_luong', 'f_dongiangay', 'f_luongcodinh'].forEach(id => moO(id, k === 'Khoan'));
+      if (!oGiaiThich) return;
+      oGiaiThich.innerHTML = k === 'Khoan'
+        ? '🧵 <b>Khoán</b>: bảng lương công nhật <b>KHÔNG</b> tính lương cơ bản / đơn giá ngày / lương cố định (ba ô đã làm mờ — nên để trống). <b>Vẫn chấm công</b> và vẫn tính: <b>chuyên cần</b> (bậc thang theo số ngày nghỉ), phụ cấp, thưởng, <b>bảo hiểm</b> (mức đóng × tỷ lệ), thuế, tạm ứng. Tiền may nằm ở màn <b>Lương khoán may</b> và cộng vào cột TỔNG PHẢI TRẢ của <b>Lương tổng hợp</b>. ⚠️ Muốn trừ BHXH thì <b>phải khai Mức đóng BHXH</b> ở ô bên.'
+        : (k === 'Ngay'
+          ? 'Kiểu <b>Ngày</b>: lương = đơn giá ngày × công (thử việc nhân tỷ lệ). Phải khai <b>Đơn giá ngày</b>.'
+          : 'Kiểu <b>Tháng</b>: lương = lương cơ bản ÷ công chuẩn × công. Phải khai <b>Lương cơ bản</b> (hoặc Lương cố định / tháng).');
+    };
+    if (oKieuLuong) oKieuLuong.addEventListener('change', capNhatKieuLuong);
+    capNhatKieuLuong();
     // v9.45: khung danh mục SP chỉ hiện khi kiểu thưởng = Sản phẩm; thêm/bỏ dòng.
     const spKhung = modal.querySelector('#spKhung'), spBody = modal.querySelector('#spBody');
     const wireSpRow = (tr) => tr.querySelector('.hd-sp-xoa').addEventListener('click', () => tr.remove());

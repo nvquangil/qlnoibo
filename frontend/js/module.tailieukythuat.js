@@ -35,7 +35,7 @@ window.ModuleTaiLieuKyThuat = (function () {
     // CÒN NGUYÊN trong bảng TaiLieuMoTaSanPham (Loai='quycach') và mọi route backend giữ nguyên — chỉ
     // ẩn lối vào. Muốn dùng lại chỉ cần thêm dòng { key: 'quycach', label: 'Quy cách đóng gói' } vào đây.
     // v7.65: + "Thống kê chi tiết" (bảng kê các chi tiết/piece, nhập từ file Excel của khách).
-    tlmay: [{ key: 'thongsodo', label: 'Thông số kỹ thuật' }, { key: 'thongkechitiet', label: 'Thống kê chi tiết' }, { key: 'motasp', label: 'Mô tả đường may' }, { key: 'dongiamay', label: 'Đơn giá công đoạn may' }, { key: 'dongiagiacong', label: 'Đơn giá giao gia công' }, { key: 'dongialadonggoi', label: 'Đơn giá là/đóng gói' }],
+    tlmay: [{ key: 'thongsodo', label: 'Thông số kỹ thuật' }, { key: 'thongkechitiet', label: 'Thống kê chi tiết' }, { key: 'motasp', label: 'Mô tả đường may' }, { key: 'dongiamay', label: 'Đơn giá công đoạn may' }, { key: 'dongiagiacong', label: 'Gia Công + Đóng gói' }, { key: 'dongialadonggoi', label: 'Đơn giá là/đóng gói' }],   // v10.68: đổi tên, tab này nay gồm CẢ kênh "Giao gia công đóng gói"
     // v5.34c (mục 7): Tài liệu in thêu.
     tlinthue: [{ key: 'hinhanhinthue', label: 'Hình ảnh mô tả in/thêu' }, { key: 'dongiainthe', label: 'Đơn giá in thêu' }],
     // v5.50: "Chỉ định NPL" TÁCH thành TAB RIÊNG của QLSX (module.qlsx.js dispatch nhóm 'chidinhnpl'); trước là mục con của tlmay.
@@ -98,7 +98,7 @@ window.ModuleTaiLieuKyThuat = (function () {
     const ghiChuLoc = activeChild === 'dongiamay'
       ? 'Chỉ hiện lệnh đã tick <b>Giao nhà làm</b> ở công đoạn <b>Giao gia công</b> (Ghi nhận tiến độ). Lệnh chưa ghi công đoạn đó sẽ không có ở đây.'
       : activeChild === 'dongiagiacong'
-        ? 'Chỉ hiện lệnh đã tick <b>Giao gia công</b> ở công đoạn <b>Giao gia công</b> (Ghi nhận tiến độ). Lệnh chưa ghi công đoạn đó sẽ không có ở đây.'
+        ? 'Chỉ hiện lệnh đã tick <b>Giao gia công</b> <u>hoặc</u> <b>Giao gia công đóng gói</b> ở công đoạn <b>Giao gia công</b> (Ghi nhận tiến độ). Lệnh chưa ghi công đoạn đó sẽ không có ở đây.'   // v10.68: thêm kênh 3
         : '';
     body.innerHTML = `
       <div class="form-row">${searchBoxHtml('tlktSearchBox')}</div>
@@ -135,7 +135,10 @@ window.ModuleTaiLieuKyThuat = (function () {
     const coCua = (co) => co != null && !Number(co);   // mssql trả BIT thành true/false; NULL = không biết
     let nhanChuaGiao = '';
     if (o.DaCo && activeChild === 'dongiamay' && coCua(o.DaGiaoNhaLam)) nhanChuaGiao = 'chưa tick Giao nhà làm';
-    if (o.DaCo && activeChild === 'dongiagiacong' && coCua(o.DaGiaoGiaCong)) nhanChuaGiao = 'chưa tick Giao gia công';
+    /* v10.68: tab này gồm CẢ kênh 3 ⇒ chỉ gắn nhãn khi CẢ HAI ô đều chưa tick. `!o.DaGiaoGiaCongDongGoi`
+       đúng cho cả ba giá trị: true → có tick, không gắn nhãn; false → chưa tick; null (máy chủ chưa chạy
+       migration_v926) → coi như chưa tick, giữ nguyên hành vi v8.99. */
+    if (o.DaCo && activeChild === 'dongiagiacong' && coCua(o.DaGiaoGiaCong) && !o.DaGiaoGiaCongDongGoi) nhanChuaGiao = 'chưa tick Giao gia công / đóng gói';
     return `<tr>
       <td><a href="#" class="tlkt-lenh" data-madh="${escapeHtml(o.MaDH)}" title="Xem phiếu In lệnh SX">${escapeHtml(o.MaDH)}</a></td><td>${escapeHtml(o.MaRap || '')}</td><td>${escapeHtml(o.TenSanPham || '')}</td>
       <td>${escapeHtml(o.TenKhachHang || '')}</td><td>${fmtDate(o.NgayGiaoDuKien)}</td><td>${statusWithStage(o.TrangThai, o.TenCongDoan)}${nhanChuaGiao ? `<div style="font-size:11px;color:#b45309;" title="Đã có đơn giá nhưng ở công đoạn Giao gia công chưa tick ô này — vào Ghi nhận tiến độ sửa lại cho khớp">⚠ ${nhanChuaGiao}</div>` : ''}</td>
@@ -251,7 +254,7 @@ window.ModuleTaiLieuKyThuat = (function () {
     // v5.56: 4 loại đơn giá cũng NHIỀU BẢN có tên → qua chooser.
     if (activeChild === 'dongiainthe') return openDocBanList({ maDH, base: 'dongiainthe', title: 'Đơn giá in thêu', openEditor: openDonGiaInTheEditor });   // v5.34c
     if (activeChild === 'dongiamay') return openDocBanList({ maDH, base: 'dongiamay', title: 'Đơn giá công đoạn may', openEditor: openDonGiaMayEditor });   // v5.34 (B2)
-    if (activeChild === 'dongiagiacong') return openDocBanList({ maDH, base: 'dongiagiacong', title: 'Đơn giá giao gia công', openEditor: openDonGiaGiaCongEditor });   // v5.34 (B2)
+    if (activeChild === 'dongiagiacong') return openDocBanList({ maDH, base: 'dongiagiacong', title: 'Gia Công + Đóng gói', openEditor: openDonGiaGiaCongEditor });   // v5.34 (B2) · v10.68 đổi tên
     if (activeChild === 'dongialadonggoi') return openDocBanList({ maDH, base: 'dongialadonggoi', title: 'Đơn giá là / đóng gói', openEditor: openDonGiaLaDongGoiEditor });   // v5.38
     if (activeChild === 'chidinhnpl') return openNplBanList(maDH);   // v5.54: danh sách BẢN chỉ định NPL (nhiều bản/đơn)
     // v5.27 (1.2): "Chỉ định NPL" da BO khoi giao dien (tab). Bang DonHangChiTietPhuKien + route
@@ -804,6 +807,12 @@ window.ModuleTaiLieuKyThuat = (function () {
   }
   /* Trả [{ ten, tong, soDong }] theo ĐÚNG thứ tự vật liệu xuất hiện lần đầu trong bảng. */
   function tongTheoVatLieu(rows) {
+    /* v10.98 — khoá "chưa khai vật liệu" dùng ký tự NUL vì tên vật liệu thật không bao giờ chứa nó,
+       nên không trùng nhóm nào có thật. Dựng bằng String.fromCharCode chứ KHÔNG gõ thẳng ký tự điều
+       khiển vào mã nguồn (CLAUDE.md §2): ký tự thô biến mất LẶNG LẼ khi file đi qua trình soạn thảo
+       khác — lúc đó khoá thành chuỗi "chuakhai" thường, và một vật liệu tên đúng như thế sẽ bị gộp
+       nhầm vào nhóm chưa khai. */
+    const KHOA_CHUA_KHAI = String.fromCharCode(0) + 'chuakhai';
     const map = new Map();
     (rows || []).forEach(r => {
       const goc = String((r && r.material) || '').trim();
@@ -811,7 +820,7 @@ window.ModuleTaiLieuKyThuat = (function () {
       const sl = soTuChuoi(r && r.tongSoLuong);
       /* Dòng không khai vật liệu mà CÓ số thì vẫn phải hiện — giấu đi là tổng không khớp bảng. */
       if (!khoa && !sl) return;
-      const k = khoa || ' chuakhai';
+      const k = khoa || KHOA_CHUA_KHAI;
       if (!map.has(k)) map.set(k, { ten: goc || '(chưa khai vật liệu)', tong: 0, soDong: 0 });
       const m = map.get(k);
       m.tong += sl;
@@ -1321,6 +1330,19 @@ window.ModuleTaiLieuKyThuat = (function () {
      ================================================================================================ */
   function oMaTenSPHtml(od) {
     const o = od || {};
+    /* 🔴 v10.49 (Nguyen 3/12: *"tách khỏi hộp Đơn giá công đoạn may ... hoặc đưa vào luôn chức năng
+       tem nhãn"*): năm ô thông tin sản phẩm ĐÃ CHUYỂN sang **QLSX › Tem nhãn › 📝 Thông tin sản phẩm**
+       — ở đó list sẵn các lệnh, nhập thẳng trên bảng, và có thêm ô **Giá bán lẻ** (tem in trước khi
+       nhập kho nên mã chưa có thẻ kho thì lấy giá này).
+       GIỮ hàm + trả một dòng chỉ đường thay vì xoá trắng: hai hộp đơn giá vẫn gọi nó, và người quen
+       tay mở ra không thấy ô đâu mà không biết đi đâu là tệ hơn.
+       `docMaTenSP` dưới đây sẽ không tìm thấy ô nào ⇒ trả {} ⇒ máy chủ không đụng tới lệnh. */
+    return `<div class="empty-hint" style="text-align:left;margin-bottom:8px;">
+      📝 <b>Mã hàng · Tên hàng (nội bộ) · Tên viết hóa đơn · Thành phần vải · Giá bán lẻ</b> nay khai ở
+      <b>QLSX › Tem nhãn › 📝 Thông tin sản phẩm</b>${o.MaSanPham ? ` — lệnh này đang là <b>${escapeHtml(o.MaSanPham)}</b>` : ''}.</div>`;
+    /* ⬇️ KHỐI CŨ — không còn chạy tới. Giữ lại một bản phát hành để quay về nhanh nếu Nguyen đổi ý;
+       bản sau dọn hẳn. */
+    // eslint-disable-next-line no-unreachable
     return `<div class="form-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
           <div style="flex:1;min-width:170px;"><label>Mã hàng <span style="font-weight:400;color:#5f6368;">(mã sản phẩm — dùng làm mã thẻ kho)</span></label>
             <input name="maSanPham" data-goc="${escapeHtml(o.MaSanPham || '')}" value="${escapeHtml(o.MaSanPham || '')}" maxlength="50" placeholder="VD: BB1234" style="text-transform:uppercase;" ${perm.canEdit ? '' : 'disabled'}></div>
@@ -1328,6 +1350,11 @@ window.ModuleTaiLieuKyThuat = (function () {
             <input name="tenSanPhamTem" data-goc="${escapeHtml(o.TenSanPhamTem || '')}" value="${escapeHtml(o.TenSanPhamTem || '')}" maxlength="255" placeholder="${escapeHtml(o.TenSanPham ? 'Để trống = dùng tên lệnh: ' + o.TenSanPham : 'Tên in lên nhãn / tem sản phẩm')}" ${perm.canEdit ? '' : 'disabled'}></div>
           <div style="flex:2;min-width:230px;"><label>Tên viết hóa đơn <span style="font-weight:400;color:#5f6368;">(VAT — trống = lấy Tên hàng)</span></label>
             <input name="tenHoaDon" data-goc="${escapeHtml(o.TenHoaDonSP || '')}" value="${escapeHtml(o.TenHoaDonSP || '')}" maxlength="255" placeholder="${o.CoTenHoaDonSP === false ? 'Cần chạy migration_v918 mới lưu được ô này' : 'Tên ghi trên hóa đơn GTGT'}" ${(perm.canEdit && o.CoTenHoaDonSP !== false) ? '' : 'disabled'}></div>
+          ${/* v10.47 — ô thứ TƯ: Thành phần vải. In thẳng lên TEM NHÃN ("Thành phần: 95% cotton, 5% spandex").
+               Để cùng khối này vì cùng một nghiệp vụ "khai thông tin sản phẩm của lệnh", và cùng được ghi
+               bằng MỘT hàm ghiMaTenSPVaoLenh ở máy chủ — không đẻ thêm đường lưu thứ hai. */''}
+          <div style="flex:2;min-width:230px;"><label>Thành phần vải <span style="font-weight:400;color:#5f6368;">(in lên tem nhãn)</span></label>
+            <input name="thanhPhan" data-goc="${escapeHtml(o.ThanhPhanVai || '')}" value="${escapeHtml(o.ThanhPhanVai || '')}" maxlength="255" placeholder="${o.CoThanhPhanVai === false ? 'Cần chạy migration_v921 mới lưu được ô này' : 'VD: 95% cotton, 5% spandex'}" ${(perm.canEdit && o.CoThanhPhanVai !== false) ? '' : 'disabled'}></div>
         </div>`;
   }
   /* Đọc ba ô đó ra payload. Ô tên VAT chỉ gửi khi CÒN DÙNG ĐƯỢC (chưa chạy migration thì ô bị khoá — gửi lên là
@@ -1338,15 +1365,19 @@ window.ModuleTaiLieuKyThuat = (function () {
     const than = { maSanPham: (oMa.value || '').trim().toUpperCase(), tenSanPhamTem: (modal.querySelector('[name="tenSanPhamTem"]').value || '').trim() };
     const oHD = modal.querySelector('[name="tenHoaDon"]');
     if (oHD && !oHD.disabled) than.tenHoaDon = (oHD.value || '').trim();
+    /* v10.47 — cùng luật với ô tên VAT: chưa chạy migration thì ô bị khoá, KHÔNG gửi lên (gửi là
+       backend từ chối cả lần lưu đơn giá). */
+    const oTP = modal.querySelector('[name="thanhPhan"]');
+    if (oTP && !oTP.disabled) than.thanhPhan = (oTP.value || '').trim();
     return than;
   }
   /* Lưu xong: CHỈ nói "đã ghi vào lệnh" khi người dùng THỰC SỰ sửa ba ô đó (so với `data-goc` lúc mở hộp) —
      không thì mỗi lần sửa đơn giá cũng hiện thêm một toast thừa. Mã trùng lệnh khác thì luôn nhắc (backend
      trả canhBao, KHÔNG chặn — sản xuất lại cùng mã là chuyện thật). */
   function baoLuuMaTenSP(kq, modal, maDH) {
-    const oDoi = Array.from(modal.querySelectorAll('[name="maSanPham"], [name="tenSanPhamTem"], [name="tenHoaDon"]'))
+    const oDoi = Array.from(modal.querySelectorAll('[name="maSanPham"], [name="tenSanPhamTem"], [name="tenHoaDon"], [name="thanhPhan"]'))
       .some(el => String(el.value || '').trim() !== String(el.dataset.goc || '').trim());
-    if (oDoi) toast(`Mã / tên hàng / tên hóa đơn đã ghi vào lệnh ${maDH}.`, 'success');
+    if (oDoi) toast(`Mã / tên hàng / tên hóa đơn / thành phần đã ghi vào lệnh ${maDH}.`, 'success');
     if (kq && kq.canhBao) toast(kq.canhBao, 'error', 9000);
   }
   async function openDonGiaMayEditor(maDH, tenPhieu, onDone) {
@@ -1428,7 +1459,7 @@ window.ModuleTaiLieuKyThuat = (function () {
     const coTachDai = daiList.length > 0;
     let rows = (res.chosen || []).map(c => ({ hangMucGiaCongId: c.HangMucGiaCongID, donGia: c.DonGia != null ? c.DonGia : '', daiSizeId: c.DaiSizeID || '' }));
     if (!rows.length) rows = [{ hangMucGiaCongId: '', donGia: '', daiSizeId: '' }];
-    const modal = openModal(`<h3>Đơn giá giao gia công — ${escapeHtml(maDH)}${tenPhieu ? ' · Bản: ' + escapeHtml(tenPhieu) : ''}${orderInfoSuffix(res.order)}</h3>
+    const modal = openModal(`<h3>Gia Công + Đóng gói — ${escapeHtml(maDH)}${tenPhieu ? ' · Bản: ' + escapeHtml(tenPhieu) : ''}${orderInfoSuffix(res.order)}</h3>
       ${/* v10.44c (Nguyen 1/12: "lệnh sản xuất đi cả 2 bên"): khai Mã hàng / Tên hàng / Tên viết hóa đơn ở ĐÂY cũng được —
            cùng ba cột của lệnh với hộp Đơn giá công đoạn may, khai bên nào mở bên kia cũng thấy. */''}
       <form id="dggForm">${tenBanRowHtml(tenPhieu)}${oMaTenSPHtml(res.order)}<div id="dggBox"></div>
@@ -1480,7 +1511,7 @@ window.ModuleTaiLieuKyThuat = (function () {
       const spThan = docMaTenSP(modal);   // v10.44c: cùng ba ô với Đơn giá công đoạn may
       try {
         const kqLuu = await apiPost('/api/tailieukythuat/dongiagiacong/' + maDH, Object.assign({ items, ten, oldTen: tenPhieu }, spThan));
-        closeModal(); toast('Đã lưu đơn giá giao gia công.', 'success');
+        closeModal(); toast('Đã lưu đơn giá Gia Công + Đóng gói.', 'success');
         baoLuuMaTenSP(kqLuu, modal, maDH);
         if (onDone) onDone(); else renderOrderList();
       } catch (err) { toast(err.message, 'error'); }
@@ -2131,7 +2162,7 @@ window.ModuleTaiLieuKyThuat = (function () {
     } else if (loai === 'dongiagiacong') {
       const rows = res.chosen || [];
       if (!rows.length) { toast('Bản này chưa có hạng mục nào.', 'error'); return; }
-      title = 'ĐƠN GIÁ GIAO GIA CÔNG';
+      title = 'ĐƠN GIÁ GIA CÔNG + ĐÓNG GÓI';   // v10.68: đổi tên theo tab
       tableHtml = `<table style="width:100%;border-collapse:collapse;margin-top:10px;" border="1" cellpadding="4">
         <thead><tr><th style="width:38px;">STT</th><th>Hạng mục gia công</th><th>Đơn giá</th></tr></thead>
         <tbody>${rows.map((r, __i) => `<tr><td style="text-align:center;">${__i + 1}</td><td>${escapeHtml(r.TenHangMuc || '')}</td><td style="text-align:right;">${fmtNumber(r.DonGia)}</td></tr>`).join('')}</tbody></table>`;

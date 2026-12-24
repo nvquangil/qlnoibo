@@ -2,7 +2,9 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { sql, getPool } = require('../db');
 const { loadUserContext } = require('../utils/loadUserContext');
-const chongDo = require('../utils/chongDoMatKhau');   // v5.66.1: chặn dò mật khẩu tự động
+const { lamMoiQuyen } = require('../middleware/auth');   // v11.31
+const chongDo = require('../utils/chongDoMatKhau');   // v5.66.1: chặn dò mật khẩu tự động (theo IP, trong RAM)
+const KT = require('../utils/khoaTaiKhoan');          // v11.40: khoá theo TÀI KHOẢN trong CSDL + báo Telegram
 
 const router = express.Router();
 
@@ -22,27 +24,42 @@ router.post('/login', async (req, res) => {
     }
 
     const pool = await getPool();
+    /* v11.40: dò cột migration_v939 trước khi dùng (§0.1-3) — chưa chạy thì chỉ còn lớp chặn theo IP, không ném lỗi. */
+    const coKhoa = await KT.coCotKhoa(pool);
     const result = await pool.request()
       .input('Username', sql.NVarChar, String(username).trim())
-      .query('SELECT UserID, PasswordHash, IsActive FROM Users WHERE Username = @Username');
+      .query('SELECT UserID, PasswordHash, IsActive' + (coKhoa ? KT.COT_KHOA_SQL : '') + ' FROM Users WHERE Username = @Username');
 
+    /* v11.40: MỘT câu trả lời chung cho "không có tài khoản" lẫn "sai mật khẩu" — không cho kẻ dò biết tên nào tồn tại. */
+    const THONG_BAO_SAI = 'Sai tài khoản hoặc mật khẩu.';
     if (!result.recordset.length) {
       chongDo.ghiNhanDangNhapSai(keys);
       console.warn(`[login] SAI TEN "${String(username).trim()}" tu ${keys.ip}`);
-      return res.status(401).json({ success: false, message: 'Sai tên đăng nhập hoặc mật khẩu.' });
+      return res.status(401).json({ success: false, message: THONG_BAO_SAI });
     }
     const row = result.recordset[0];
     if (!row.IsActive) {
       return res.status(403).json({ success: false, message: 'Tài khoản đã bị khóa.' });
     }
+    /* v11.40: đang trong thời gian khoá tạm (ConGiayKhoa do SQL tính) ⇒ chặn NGAY, không so mật khẩu, không đếm thêm. */
+    const khoa = coKhoa ? KT.trangThaiKhoa(row) : { dangKhoa: false, conPhut: 0 };
+    if (khoa.dangKhoa) {
+      console.warn(`[login] TAI KHOAN DANG KHOA "${String(username).trim()}" - con ${khoa.conPhut} phut, tu ${keys.ip}`);
+      return res.status(429).json({ success: false, message: `Tài khoản đang tạm khoá do sai mật khẩu nhiều lần. Thử lại sau ${khoa.conPhut} phút.` });
+    }
     const ok = await bcrypt.compare(password, row.PasswordHash);
     if (!ok) {
       chongDo.ghiNhanDangNhapSai(keys);
       console.warn(`[login] SAI MAT KHAU "${String(username).trim()}" tu ${keys.ip}`);
-      return res.status(401).json({ success: false, message: 'Sai tên đăng nhập hoặc mật khẩu.' });
+      if (coKhoa) {
+        const kq = await KT.ghiNhanSai(pool, row.UserID);
+        if (kq.vuaKhoa) KT.baoKhoa(username, keys.ip, kq);   // log + Telegram, không await — mạng chậm không làm chậm câu trả lời
+      }
+      return res.status(401).json({ success: false, message: THONG_BAO_SAI });
     }
 
     chongDo.ghiNhanDangNhapDung(keys);
+    if (coKhoa) await KT.ghiNhanDung(pool, row.UserID);   // v11.40: đúng mật khẩu ⇒ về 0, bỏ khoá
     const ctx = await loadUserContext(row.UserID);
     req.session.user = ctx;
     res.json({ success: true, user: ctx });
@@ -87,10 +104,12 @@ router.post('/logout', (req, res) => {
 });
 
 router.get('/session', (req, res) => {
-  if (req.session && req.session.user) {
-    return res.json({ success: true, user: req.session.user });
-  }
-  res.status(401).json({ success: false });
+  if (!(req.session && req.session.user)) return res.status(401).json({ success: false });
+  /* v11.31: nạp lại quyền nếu quản trị vừa đổi — app.js dựa vào đây để ẩn/hiện nút ngay lúc tải trang. */
+  lamMoiQuyen(req).then(kq => {
+    if (kq === 'mat') return res.status(401).json({ success: false });
+    res.json({ success: true, user: req.session.user });
+  }).catch(() => res.json({ success: true, user: req.session.user }));
 });
 
 module.exports = router;

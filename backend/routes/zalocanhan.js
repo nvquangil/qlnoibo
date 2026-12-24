@@ -69,6 +69,48 @@ router.post('/ngat', BAO_VE, async (req, res) => {
    đó. Nhóm gắn với đúng một khách ⇒ KhachHangZalo.ZaloUID giữ mã nhóm như mã người, không đổi bảng. */
 /* v10.44 (migration_v917): + TenZalo (tên Zalo gốc khi TenHienThi là biệt danh), LaBanBe / PhanLoai (tab Ưu tiên /
    Khác như điện thoại), NhanAnh (nhóm tắt nhận ảnh). Chưa chạy v917 thì các cột này trả NULL/1 — màn vẫn chạy. */
+
+/* ================= KHÁCH CỦA MỘT HỘI THOẠI — MỘT LUẬT, VIẾT MỘT LẦN (v10.67) =================
+   Nguyen 5/12/2026: *"nhóm mà 1 user đã gắn khách thì các user khác vào nhóm đó cũng thấy đã gắn
+   và dùng được chức năng bán hàng, công nợ với khách đó."*
+
+   Vì sao gắn không tự lan: `KhachHangZalo` khoá theo `ZaloUID = ThreadID` và KHÔNG có cột UserID —
+   gắn ĐÃ là toàn cục. Nhưng CÙNG MỘT NHÓM THẬT nằm dưới 2–3 ThreadID khác nhau (mỗi tài khoản Zalo
+   một mã), nên "toàn cục theo ThreadID" chẳng giúp được ai. Vậy phải nhận ra hai ThreadID là MỘT
+   nhóm thật — điều kiện đó là `DK_CUNG_NHOM` dưới đây, và CHỈ Ở ĐÂY.
+
+   🔴 v10.66 mới suy ở DANH SÁCH hội thoại; `/congno` và `dungFileCongNo` vẫn tra thẳng ZaloUID ⇒
+   user B thấy tên khách trên danh sách nhưng bấm Công nợ ra TRỐNG và gửi file thì báo "chưa gắn
+   khách hàng nào" — đúng cái Nguyen báo. Ba chỗ hỏi cùng một câu bằng ba câu SQL khác nhau thì sớm
+   muộn cũng lệch (CLAUDE.md §0.1). Nay cả ba đi qua `DK_CUNG_NHOM` + `khachCuaThread`.
+
+   Vẫn CHỈ SUY LÚC ĐỌC, KHÔNG ghi CSDL: sai thì sửa một dòng mã, không phải đi dọn dữ liệu thật. */
+const DK_CUNG_NHOM = `t2.LaNhom = 1 AND t2.ThreadID <> t.ThreadID
+        AND LTRIM(RTRIM(t2.TenHienThi)) = LTRIM(RTRIM(t.TenHienThi))`;
+/* Chỉ áp cho NHÓM: hai hội thoại 1-1 trùng tên là chuyện thường ngày, gắn nhầm khách là sai số tiền. */
+const DK_NHOM_CO_TEN = `t.LaNhom = 1 AND LTRIM(RTRIM(ISNULL(t.TenHienThi, N''))) <> N''`;
+
+/* Trả { KhachHangID, TenKhachHang, SuyRa, ThreadGoc } hoặc null.
+   SuyRa = true ⇒ khách không gắn trực tiếp vào thread này mà lấy từ một thread CÙNG NHÓM THẬT. */
+async function khachCuaThread(pool, tid, uid) {
+  const thang = (await pool.request().input('tid', sql.VarChar, String(tid)).query(`
+    SELECT TOP 1 kh.KhachHangID, kh.TenKhachHang
+    FROM KhachHangZalo kz JOIN KhachHang kh ON kh.KhachHangID = kz.KhachHangID
+    WHERE kz.ZaloUID = @tid`)).recordset[0];
+  if (thang) return { KhachHangID: thang.KhachHangID, TenKhachHang: thang.TenKhachHang, SuyRa: false, ThreadGoc: String(tid) };
+  /* Chưa gắn trực tiếp: tìm thread cùng nhóm thật đã có người gắn. Lái từ KhachHangZalo (bảng nhỏ,
+     chỉ các thread ĐÃ gắn) để không quét chéo cả UserZaloThreads. */
+  const suy = (await pool.request().input('tid', sql.VarChar, String(tid)).input('u', sql.Int, uid > 0 ? uid : null).query(`
+    SELECT TOP 1 kh.KhachHangID, kh.TenKhachHang, t2.ThreadID AS ThreadGoc
+    FROM KhachHangZalo kz
+    JOIN KhachHang kh ON kh.KhachHangID = kz.KhachHangID
+    JOIN UserZaloThreads t2 ON t2.ThreadID = kz.ZaloUID
+    JOIN UserZaloThreads t ON t.ThreadID = @tid AND (@u IS NULL OR t.UserID = @u)
+    WHERE ${DK_NHOM_CO_TEN} AND ${DK_CUNG_NHOM}
+    ORDER BY kh.KhachHangID`)).recordset[0];
+  return suy ? { KhachHangID: suy.KhachHangID, TenKhachHang: suy.TenKhachHang, SuyRa: true, ThreadGoc: String(suy.ThreadGoc) } : null;
+}
+
 router.get('/hoithoai', BAO_VE, async (req, res) => {
   try {
     const pool = await getPool();
@@ -82,14 +124,36 @@ router.get('/hoithoai', BAO_VE, async (req, res) => {
       SELECT TOP 300 t.ThreadID, t.LaNhom, t.TenHienThi, t.AnhDaiDien, t.TinCuoi, t.TinCuoiLuc, t.ChuaDoc,
              ${coV917 ? 't.TenZalo, t.LaBanBe, t.PhanLoai, t.NhanAnh' : 'CAST(NULL AS NVARCHAR(150)) AS TenZalo, CAST(NULL AS BIT) AS LaBanBe, CAST(NULL AS VARCHAR(10)) AS PhanLoai, CAST(1 AS BIT) AS NhanAnh'},
              ${coV919 ? 't.TatThongBao, t.TatTBDen, t.DaGhim, t.NhanZalo, t.LuuTru' : 'CAST(0 AS BIT) AS TatThongBao, CAST(NULL AS BIGINT) AS TatTBDen, CAST(0 AS BIT) AS DaGhim, CAST(NULL AS NVARCHAR(400)) AS NhanZalo, CAST(0 AS BIT) AS LuuTru'},
-             kz.KhachHangID, kh.TenKhachHang, kh.SDT AS SDTKhach
+             kz.KhachHangID, kh.TenKhachHang, kh.SDT AS SDTKhach,
+             /* v10.66 → v10.67: suy khách từ thread CÙNG NHÓM THẬT. Điều kiện nhận biết "cùng nhóm
+                thật" nằm ở DK_CUNG_NHOM phía trên — y hệt câu mà khachCuaThread() dùng cho Công nợ
+                và gửi file, nên danh sách không thể nói khác hai chỗ kia nữa. */
+             kzs.KhachHangID AS KhachHangSuyRa, khs.TenKhachHang AS TenKhachSuyRa
       FROM UserZaloThreads t
       LEFT JOIN KhachHangZalo kz ON kz.ZaloUID = t.ThreadID
       LEFT JOIN KhachHang kh ON kh.KhachHangID = kz.KhachHangID
+      OUTER APPLY (
+        SELECT TOP 1 k2.KhachHangID
+        FROM KhachHangZalo k2
+        JOIN UserZaloThreads t2 ON t2.ThreadID = k2.ZaloUID
+        WHERE kz.KhachHangID IS NULL AND ${DK_NHOM_CO_TEN} AND ${DK_CUNG_NHOM}
+        ORDER BY k2.KhachHangID
+      ) kzs
+      LEFT JOIN KhachHang khs ON khs.KhachHangID = kzs.KhachHangID
       WHERE t.UserID = @u ${dk}
       ORDER BY ${coV919 ? 't.DaGhim DESC, ' : ''}t.TinCuoiLuc DESC`)).recordset;
     /* TatTBDen là BIGINT ⇒ driver trả CHUỖI (bẫy v9.46) — đổi về số ngay tại đây cho màn khỏi so chuỗi. */
     for (const r of rs) if (r.TatTBDen != null) r.TatTBDen = Number(r.TatTBDen);
+    /* v10.66: nhóm chưa gắn mà suy ra được khách thì DÙNG LUÔN, kèm cờ `KhachSuyRa` để màn hình
+       ghi "(theo nhóm cùng tên)" — người dùng vẫn gắn đè được như thường. */
+    for (const r of rs) {
+      if (!r.KhachHangID && r.KhachHangSuyRa) {
+        r.KhachHangID = r.KhachHangSuyRa;
+        r.TenKhachHang = r.TenKhachSuyRa;
+        r.KhachSuyRa = true;
+      }
+      delete r.KhachHangSuyRa; delete r.TenKhachSuyRa;
+    }
     res.json({ success: true, data: rs, coV917, coV919 });
   } catch (e) { loi(res, e); }
 });
@@ -278,7 +342,18 @@ router.post('/hoithoai/:tid/khach', BAO_VE, async (req, res) => {
     const pool = await getPool();
     if (!(khId > 0)) {
       await pool.request().input('tid', sql.VarChar, tid).query('DELETE FROM KhachHangZalo WHERE ZaloUID = @tid');
-      return res.json({ success: true, data: null });
+      /* v10.67: bỏ gắn chỉ xoá dòng của CHÍNH thread này. Nhóm có thể vẫn nhận khách suy ra từ một
+         thread cùng nhóm thật do người khác gắn — NÓI RA, đừng để người dùng tưởng đã bỏ rồi tải lại
+         thấy tên khách hiện nguyên. KHÔNG tự xoá dòng của người khác: đó là dữ liệu của họ, xoá hộ là
+         việc không hoàn lại được (CLAUDE.md §2). */
+      const con = await khachCuaThread(pool, tid, uid);
+      return res.json({
+        success: true, data: null,
+        suyRa: con && con.SuyRa ? { KhachHangID: con.KhachHangID, TenKhachHang: con.TenKhachHang } : null,
+        canhBao: con && con.SuyRa
+          ? 'Đã bỏ gắn ở nhóm này, nhưng nhóm vẫn nhận khách "' + con.TenKhachHang + '" từ một tài khoản Zalo khác trong cùng nhóm. Muốn bỏ hẳn thì người gắn bên đó phải bỏ, hoặc gắn đè khách khác ở đây.'
+          : null
+      });
     }
     const kh = (await pool.request().input('id', sql.Int, khId).query('SELECT KhachHangID, TenKhachHang, SDT FROM KhachHang WHERE KhachHangID = @id')).recordset[0];
     if (!kh) return res.status(400).json({ success: false, message: 'Không tìm thấy khách hàng #' + khId + ' trong danh mục.' });
@@ -302,8 +377,9 @@ router.get('/hoithoai/:tid/congno', BAO_VE, async (req, res) => {
   try {
     const pool = await getPool();
     const tid = String(req.params.tid);
-    const kh = (await pool.request().input('tid', sql.VarChar, tid).query(`
-      SELECT kh.KhachHangID, kh.TenKhachHang FROM KhachHangZalo kz JOIN KhachHang kh ON kh.KhachHangID = kz.KhachHangID WHERE kz.ZaloUID = @tid`)).recordset[0];
+    /* v10.67: DÙNG CHUNG khachCuaThread — trước đây chỗ này tra thẳng ZaloUID nên nhóm mà người
+       khác gắn khách thì danh sách hiện tên khách còn ô Công nợ trống trơn. */
+    const kh = await khachCuaThread(pool, tid, uidCua(req));
     if (!kh) return res.json({ success: true, data: null });
     let soChiTietKH = null;
     try { soChiTietKH = require('./congno').soChiTietKH; } catch (e) { soChiTietKH = null; }
@@ -314,7 +390,7 @@ router.get('/hoithoai/:tid/congno', BAO_VE, async (req, res) => {
     const tong = (loai, cot) => Math.round(rows.filter(r => r.Loai === loai).reduce((s, r) => s + (Number(r[cot]) || 0), 0) * 100) / 100;
     const ngayChuoi = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10));   // DATE qua useUTC = nửa đêm UTC ⇒ cắt ISO là đúng ngày
     res.json({ success: true, data: {
-      KhachHangID: kh.KhachHangID, TenKhachHang: ten,
+      KhachHangID: kh.KhachHangID, TenKhachHang: ten, SuyRa: !!kh.SuyRa,
       conNo: Number(so.conNo) || 0,
       ban: tong('Phiếu bán hàng', 'PhatSinh'), dieuChinh: tong('Điều chỉnh', 'PhatSinh'), daThu: tong('Phiếu thu', 'ThanhToan'),
       traLai: -tong('Phiếu nhập lại', 'PhatSinh'),
@@ -326,9 +402,8 @@ router.get('/hoithoai/:tid/congno', BAO_VE, async (req, res) => {
    gửi file luôn không phải lưu ra"): file Excel do congno.js fileCongNoKhach dựng (cùng số với màn Công nợ).
      POST /hoithoai/:tid/congno/gui  { denNgay, kieu: 'tonghop'|'chitiet', noiDung }  → gửi THẲNG cho khách qua Zalo
      GET  /hoithoai/:tid/congno/excel?denNgay=&kieu=                                 → tải về xem trước (tuỳ chọn) */
-async function dungFileCongNo(pool, tid, q) {
-  const kh = (await pool.request().input('tid', sql.VarChar, tid).query(`
-    SELECT kh.KhachHangID, kh.TenKhachHang FROM KhachHangZalo kz JOIN KhachHang kh ON kh.KhachHangID = kz.KhachHangID WHERE kz.ZaloUID = @tid`)).recordset[0];
+async function dungFileCongNo(pool, tid, q, uid) {
+  const kh = await khachCuaThread(pool, tid, uid);   /* v10.67: cùng luật với danh sách + ô Công nợ */
   if (!kh) throw new Error('Hội thoại này chưa gắn với khách hàng nào — gắn khách trước.');
   let fileCongNoKhach = null;
   try { fileCongNoKhach = require('./congno').fileCongNoKhach; } catch (e) { fileCongNoKhach = null; }
@@ -338,9 +413,31 @@ async function dungFileCongNo(pool, tid, q) {
   const f = await fileCongNoKhach(pool, { ten: String(kh.TenKhachHang || '').trim(), denNgay, kieu });
   return Object.assign(f, { tenKhach: String(kh.TenKhachHang || '').trim() });
 }
+/* v10.96 (Nguyen 21/12/2026: ở hộp "Gửi file công nợ" thì GỬI ẢNH CHỤP thay cho file Excel — "giống
+   ảnh phiếu bán hàng"): trả DỮ LIỆU để màn Zalo dựng ảnh ở trình duyệt.
+
+   Vì sao trả dữ liệu chứ không trả HTML: ảnh dựng bằng html2canvas trên chính trình duyệt (máy chủ
+   KHÔNG có Chrome — xem §7), và frontend gán chuỗi đó vào innerHTML. Dựng HTML ở máy chủ là mở một
+   đường chèn mã vào đúng chỗ nguy hiểm nhất; để frontend escapeHtml như mọi màn khác thì an toàn.
+
+   Cùng khachCuaThread() và cùng soLieuCongNoKhach() với file Excel ⇒ ảnh và file KHÔNG THỂ lệch số. */
+router.get('/hoithoai/:tid/congno/du-lieu', BAO_VE, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const kh = await khachCuaThread(pool, String(req.params.tid), uidCua(req));
+    if (!kh) throw new Error('Hội thoại này chưa gắn với khách hàng nào — gắn khách trước.');
+    let soLieuCongNoKhach = null;
+    try { soLieuCongNoKhach = require('./congno').soLieuCongNoKhach; } catch (e) { soLieuCongNoKhach = null; }
+    /* Máy chủ mới copy thiếu routes\congno.js thì nói THẲNG phải copy file nào, không để màn trắng (§0.1-4). */
+    if (typeof soLieuCongNoKhach !== 'function') return res.status(503).json({ success: false, message: 'routes/congno.js trên máy chủ chưa có soLieuCongNoKhach — copy lại backend\\routes\\congno.js (v10.96) rồi pm2 restart.' });
+    const q = req.query || {};
+    const d = await soLieuCongNoKhach(pool, { ten: String(kh.TenKhachHang || '').trim(), denNgay: q.denNgay, kieu: q.kieu });
+    res.json({ success: true, data: d });
+  } catch (e) { loi(res, e, e.ma); }
+});
 router.get('/hoithoai/:tid/congno/excel', BAO_VE, async (req, res) => {
   try {
-    const f = await dungFileCongNo(await getPool(), String(req.params.tid), req.query || {});
+    const f = await dungFileCongNo(await getPool(), String(req.params.tid), req.query || {}, uidCua(req));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${f.tenFile}"`);
     res.end(f.buffer);
@@ -354,7 +451,7 @@ router.post('/hoithoai/:tid/congno/gui', BAO_VE, async (req, res) => {
     const th = (await pool.request().input('u', sql.Int, uidCua(req)).input('tid', sql.VarChar, tid)
       .query('SELECT LaNhom FROM UserZaloThreads WHERE UserID = @u AND ThreadID = @tid')).recordset[0];
     if (!th) return res.status(404).json({ success: false, message: 'Không thấy hội thoại này trong danh sách của bạn.' });
-    const f = await dungFileCongNo(pool, tid, b);
+    const f = await dungFileCongNo(pool, tid, b, uidCua(req));
     const nd = String(b.noiDung || '').trim().slice(0, 4000);
     const tin = await Zc.guiTin(uidCua(req), tid, !!th.LaNhom, nd, { buffer: f.buffer, filename: f.tenFile, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     res.json({ success: true, data: { tin, tenFile: f.tenFile, conNo: f.conNo, soChungTu: f.soChungTu, kieu: f.kieu, denNgay: f.denNgay } });

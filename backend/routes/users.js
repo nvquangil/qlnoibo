@@ -2,8 +2,21 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { sql, getPool } = require('../db');
 const { requireAuth, requirePermission } = require('../middleware/auth');
+const KT = require('../utils/khoaTaiKhoan');   // v11.40: đặt lại mật khẩu ⇒ bỏ khoá tạm
 
 const router = express.Router();
+
+/* v11.31: MỌI thay đổi ở phân hệ Người dùng (quyền phân hệ, quyền chức năng, nhóm, sửa user…) ⇒ đổi
+   "phiên bản phân quyền" ⇒ người đang online được nạp lại quyền ở request kế tiếp, KHÔNG phải đăng
+   nhập lại (Nguyen 23/12: "đã phân quyền sao ko tạo được"). Một router.use phủ cả route viết sau này —
+   không sửa từng handler (CLAUDE.md §5, bài học v10.77). Chỉ bump khi ghi THÀNH CÔNG (status < 400). */
+const phienBanQuyen = require('../utils/phienBanQuyen');
+router.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    res.on('finish', () => { if (res.statusCode < 400) phienBanQuyen.bump(); });
+  }
+  next();
+});
 
 // ============ USERS ============
 router.get('/', requireAuth, requirePermission('USERS', 'view'), async (req, res) => {
@@ -124,7 +137,7 @@ router.put('/:id', requireAuth, requirePermission('USERS', 'edit'), async (req, 
     if (password) {
       const hash = await bcrypt.hash(password, 10);
       await pool.request().input('id', sql.Int, id).input('h', sql.NVarChar, hash)
-        .query('UPDATE Users SET PasswordHash=@h, UpdatedAt=SYSDATETIME() WHERE UserID=@id');
+        .query('UPDATE Users SET PasswordHash=@h, UpdatedAt=SYSDATETIME()' + (await KT.coCotKhoa(pool) ? ', FailedLoginAttempts=0, LockoutUntil=NULL' : '') + ' WHERE UserID=@id');   // v11.40
     }
     await pool.request()
       .input('id', sql.Int, id)

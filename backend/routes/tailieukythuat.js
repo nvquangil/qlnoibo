@@ -135,28 +135,37 @@ async function coCotTenHoaDonSPAnToan(pool) {
    chuyện thật, tồn cộng vào cùng thẻ kho là đúng) — chỉ trả `canhBao` để màn hình nhắc.
    Trả: { canhBao, loi } — `loi` khác null thì nơi gọi trả 400 và KHÔNG lưu gì cả.
    ================================================================================================ */
+/* 🔴 v10.49 — KHỐI NĂM Ô ĐÃ CHUYỂN sang màn riêng: **Tem nhãn › 📝 Thông tin sản phẩm**
+   (Nguyen 3/12: *"tách khỏi hộp Đơn giá công đoạn may ... hoặc đưa vào luôn chức năng tem nhãn"*).
+   Luật ghi nay nằm MỘT chỗ: `utils/thongTinSanPham.js → ghiThongTinSP` (có thêm ô Giá bán lẻ).
+   Hàm này GIỮ LẠI và chỉ UỶ QUYỀN, vì hai route đơn giá vẫn gọi nó: bản JS cũ còn trong cache của
+   máy ai đó vẫn gửi mấy ô này lên, và im lặng nuốt mất dữ liệu họ gõ là tệ hơn.
+   Client không gửi ô nào ⇒ `ghiThongTinSP` tự no-op, không đụng gì tới lệnh. */
 async function ghiMaTenSPVaoLenh(pool, donHangID, body) {
-  const b = body || {};
-  const coGui = b.maSanPham !== undefined || b.tenSanPhamTem !== undefined || b.tenHoaDon !== undefined;
-  if (!coGui) return { canhBao: null, loi: null };
-  const maSP = b.maSanPham !== undefined ? String(b.maSanPham || '').trim().toUpperCase().slice(0, 50) : undefined;
-  const tenTem = b.tenSanPhamTem !== undefined ? String(b.tenSanPhamTem || '').trim().slice(0, 255) : undefined;
-  /* Ô thứ ba "Tên viết hóa đơn" chỉ ghi được khi đã chạy migration_v918 (cột TenHoaDonSP). */
-  const coHDSP = await coCotTenHoaDonSPAnToan(pool);
-  const tenHD = (b.tenHoaDon !== undefined && coHDSP) ? String(b.tenHoaDon || '').trim().slice(0, 255) : undefined;
-  if (b.tenHoaDon !== undefined && !coHDSP && String(b.tenHoaDon || '').trim()) {
-    return { canhBao: null, loi: 'Chưa chạy database\\migration_v918.sql (cột DonHangSanXuat.TenHoaDonSP) — chưa lưu được ô "Tên viết hóa đơn". Bỏ trống ô đó thì lưu bình thường.' };
+  try {
+    const tt = require('../utils/thongTinSanPham');
+    if (typeof tt.ghiThongTinSP !== 'function') throw new Error('thieu ghiThongTinSP');
+    return await tt.ghiThongTinSP(pool, donHangID, body);
+  } catch (e) {
+    /* ⚠️ Chưa copy utils/thongTinSanPham.js ⇒ `require` NÉM ĐỒNG BỘ. Không bọc try/catch thì lỗi
+       rơi ra cả hai route đơn giá và TREO màn Tài liệu KT — đúng lỗi đã mắc ngày 1/12. */
+    const b = body || {};
+    const coGui = ['maSanPham', 'tenSanPhamTem', 'tenHoaDon', 'thanhPhan', 'giaBanLe'].some(k => b[k] !== undefined);
+    if (!coGui) return { canhBao: null, loi: null };
+    return { canhBao: null, loi: 'Chưa copy backend\\utils\\thongTinSanPham.js — chưa lưu được thông tin sản phẩm của lệnh (các phần khác của hộp đơn giá vẫn lưu bình thường).' };
   }
-  let canhBao = null;
-  if (maSP) {
-    const trung = (await pool.request().input('m', sql.NVarChar, maSP).input('id', sql.Int, donHangID)
-      .query('SELECT TOP 3 MaDH FROM DonHangSanXuat WHERE MaSanPham = @m AND DonHangID <> @id ORDER BY DonHangID DESC')).recordset;
-    if (trung.length) canhBao = `Mã sản phẩm "${maSP}" cũng là mã của lệnh ${trung.map(x => x.MaDH).join(', ')} — nhập kho sẽ cộng tồn vào cùng một thẻ kho (đúng nếu là sản xuất lại cùng mã).`;
-  }
-  await pool.request().input('id', sql.Int, donHangID).input('m', sql.NVarChar, maSP == null ? null : (maSP || null))
-    .input('t', sql.NVarChar(255), tenTem == null ? null : (tenTem || null)).input('hd', sql.NVarChar(255), tenHD == null ? null : (tenHD || null))
-    .query(`UPDATE DonHangSanXuat SET ${maSP !== undefined ? 'MaSanPham = @m, ' : ''}${tenTem !== undefined ? 'TenSanPhamTem = @t, ' : ''}${tenHD !== undefined ? 'TenHoaDonSP = @hd, ' : ''}UpdatedAt = SYSDATETIME() WHERE DonHangID = @id`);
-  return { canhBao, loi: null };
+}
+/* v10.47 — dò cột ThanhPhanVai (migration_v921). Tự dò bằng câu SQL của CHÍNH file này, KHÔNG gọi
+   sang utils khác: bài học 1/12 — gọi một hàm có thể chưa được copy sẽ NÉM ĐỒNG BỘ và treo cả
+   module Tài liệu KT. Chỉ nhớ khi ĐÃ có ⇒ chạy migration xong không phải restart pm2. */
+let _coTPV = false;
+async function coCotThanhPhanVaiAnToan(pool) {
+  if (_coTPV) return true;
+  try {
+    const r = (await pool.request().query("SELECT COL_LENGTH('dbo.DonHangSanXuat', 'ThanhPhanVai') AS c")).recordset[0];
+    _coTPV = !!(r && r.c != null);
+  } catch (e) { _coTPV = false; }
+  return _coTPV;
 }
 async function getOrderBasic(pool, maDH) {
   /* v7.65.3: + AnhSanPham — ANH CUA CHINH LENH SX, do nguoi dung tai len luc Ra lenh SX.
@@ -168,9 +177,11 @@ async function getOrderBasic(pool, maDH) {
      ⚠️ Bọc try/catch CÓ kiểm typeof: chưa copy utils/anhMauLenh.js (hoặc copy bản cũ) thì `coCotTenHoaDonSP` là undefined và
      gọi nó NÉM ĐỒNG BỘ — `.catch()` không đỡ được, lỗi rơi ra mọi route in/xem của Tài liệu KT ⇒ TREO cả module (rà chéo 1/12). */
   const coHDSP = await coCotTenHoaDonSPAnToan(pool);
+  const coTPV = await coCotThanhPhanVaiAnToan(pool);   // v10.47: ô thứ tư — Thành phần vải (in lên tem)
   const result = await pool.request().input('MaDH', sql.NVarChar, maDH).query(`
     SELECT DonHangID, MaDH, MaSanPham, TenSanPham, TenSanPhamTem, AnhSanPham,
-           ${coHDSP ? 'TenHoaDonSP' : 'CAST(NULL AS NVARCHAR(255)) AS TenHoaDonSP'}, ${coHDSP ? 'CAST(1 AS BIT)' : 'CAST(0 AS BIT)'} AS CoTenHoaDonSP
+           ${coHDSP ? 'TenHoaDonSP' : 'CAST(NULL AS NVARCHAR(255)) AS TenHoaDonSP'}, ${coHDSP ? 'CAST(1 AS BIT)' : 'CAST(0 AS BIT)'} AS CoTenHoaDonSP,
+           ${coTPV ? 'ThanhPhanVai' : 'CAST(NULL AS NVARCHAR(255)) AS ThanhPhanVai'}, ${coTPV ? 'CAST(1 AS BIT)' : 'CAST(0 AS BIT)'} AS CoThanhPhanVai
       FROM DonHangSanXuat WHERE MaDH = @MaDH`);
   const o = result.recordset[0] || null;
   if (o) o.MaRap = await maRapOf(pool, o.DonHangID);   // v5.53
@@ -293,15 +304,24 @@ async function getOrdersWithDocStatus(pool, loai) {
      đi là không ai sửa/xoá được nữa mà số vẫn chạy. Frontend gắn nhãn "chưa giao" cho dòng đó để thấy
      ngay chỗ lệch. Muốn chặt hơn (giấu luôn) thì bỏ vế OR EXISTS.
      Dò cột như CoInTheu: DB chưa có cột thì không lọc, và trả NULL để frontend không gắn nhãn bừa. */
+  /* 🔴 v10.68 (Nguyen 7/12/2026): kênh thứ 3 "Giao gia công đóng gói" (DaGiaoGiaCongDongGoi,
+     migration_v926) **VẪN** vào tab này — Nguyen chốt: *"Vẫn đưa vào, Đơn giá gia công đổi tên là
+     Gia Công + Đóng gói"*. Đây là chỗ DUY NHẤT kênh 3 gặp lại kênh 2, và gặp bằng **OR lúc ĐỌC**
+     (câu WHERE này), KHÔNG phải bằng cách ép DaGiaoGiaCong = 1 lúc ghi — ép lúc ghi thì mọi báo cáo
+     khác đọc cờ đó cũng bị kéo theo (CLAUDE.md §5, bài học v10.68).
+     Dò cột riêng: máy chủ chưa chạy migration_v926 thì vế OR biến mất, tab chạy y như trước. */
   const coCoGiao = await coCot(pool, 'DonHangSanXuat', 'DaGiaoNhaLam') && await coCot(pool, 'DonHangSanXuat', 'DaGiaoGiaCong');
+  const coCotDongGoiTL = coCoGiao && await coCot(pool, 'DonHangSanXuat', 'DaGiaoGiaCongDongGoi');
   const cotGiao = coCoGiao
     ? ', ISNULL(d.DaGiaoNhaLam, 0) AS DaGiaoNhaLam, ISNULL(d.DaGiaoGiaCong, 0) AS DaGiaoGiaCong'
-    : ', CAST(NULL AS BIT) AS DaGiaoNhaLam, CAST(NULL AS BIT) AS DaGiaoGiaCong';
+      + (coCotDongGoiTL ? ', ISNULL(d.DaGiaoGiaCongDongGoi, 0) AS DaGiaoGiaCongDongGoi' : ', CAST(NULL AS BIT) AS DaGiaoGiaCongDongGoi')
+    : ', CAST(NULL AS BIT) AS DaGiaoNhaLam, CAST(NULL AS BIT) AS DaGiaoGiaCong, CAST(NULL AS BIT) AS DaGiaoGiaCongDongGoi';
   let locGiao = '';
   if (coCoGiao && loai === 'dongiamay') {
     locGiao = 'WHERE (ISNULL(d.DaGiaoNhaLam, 0) = 1 OR EXISTS (SELECT 1 FROM DonHangDonGiaCongDoanMay g2 WHERE g2.DonHangID = d.DonHangID))';
   } else if (coCoGiao && loai === 'dongiagiacong') {
-    locGiao = 'WHERE (ISNULL(d.DaGiaoGiaCong, 0) = 1 OR EXISTS (SELECT 1 FROM DonHangHangMucGiaCong g2 WHERE g2.DonHangID = d.DonHangID))';
+    const veDongGoi = coCotDongGoiTL ? ' OR ISNULL(d.DaGiaoGiaCongDongGoi, 0) = 1' : '';
+    locGiao = 'WHERE (ISNULL(d.DaGiaoGiaCong, 0) = 1' + veDongGoi + ' OR EXISTS (SELECT 1 FROM DonHangHangMucGiaCong g2 WHERE g2.DonHangID = d.DonHangID))';
   }
   const result = await pool.request().query(`
     SELECT d.DonHangID, d.MaDH, d.MaSanPham, d.TenSanPham, d.AnhSanPham, kh.TenKhachHang, d.NgayGiaoDuKien, d.TrangThai, c.TenCongDoan, ${daCoExpr}${cotGiao}

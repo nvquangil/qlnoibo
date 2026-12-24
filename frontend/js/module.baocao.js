@@ -15,7 +15,10 @@ window.ModuleBaoCao = (function () {
       { key: 'tonphukien', label: 'Tồn kho phụ kiện' },
       { key: 'taichinh', label: 'Báo cáo tài chính' },
       { key: 'kinhdoanh', label: 'Kết quả kinh doanh' },
-      { key: 'giavon', label: 'Giá vốn hàng hóa' }
+      { key: 'giavon', label: 'Giá vốn hàng hóa' },
+      /* v10.61: key PHAI trung MaChucNang 'aiaudit' trong ChucNang (migration_v925, MacDinhCho = 0
+         => AN mac dinh, Admin cap tay cho Giam doc). app.js loc tab theo hiddenChucNang. */
+      { key: 'aiaudit', label: '🤖 Rà soát AI' }
     ];
   }
 
@@ -34,6 +37,15 @@ window.ModuleBaoCao = (function () {
     const perm = effectivePerm(user, 'BAOCAO', activeTab, rawPerm);
     container.innerHTML = '<div id="bcBody"><div class="empty-hint">Đang tải...</div></div>';
 
+    /* v10.61 — tab Ra soat AI nam o file rieng (module.aiaudit.js), cung khuon voi tab Tem nhan cua
+       QLSX: quen nap file thi bao ro, khong de trang trang. */
+    if (activeTab === 'aiaudit') {
+      if (!window.ModuleAIAudit) {
+        container.innerHTML = '<div class="empty-hint" style="text-align:left;color:#c0392b;">Chưa nạp <b>module.aiaudit.js</b> — copy file này lên, thêm &lt;script&gt; vào index.html + m.html (TRƯỚC app.js) rồi Ctrl+F5.</div>';
+        return;
+      }
+      return window.ModuleAIAudit.render(container, user);
+    }
     if (activeTab === 'giavon') return renderGiaVon(perm);
     if (activeTab === 'taichinh') return renderTaiChinh(perm);
     if (activeTab === 'kinhdoanh') return renderKinhDoanh(perm);

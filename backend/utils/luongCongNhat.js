@@ -163,7 +163,15 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
   const CC = so(congChuan) > 0 ? so(congChuan) : 26;
   const gioNgay = so(cfg.GioChuanNgay) > 0 ? so(cfg.GioChuanNgay) : 8;
   const tyLeTV = tyLeThuViecCua(e, cfg);
-  const kieuLuong = String(e.KieuLuong || '').trim() === 'Ngay' ? 'Ngay' : 'Thang';
+  /* v10.46 — BA kiểu lương (migration_v920). Nguyen 2/12: *"Thợ may họ chỉ có chuyên cần, lương
+     khoán may, không có lương ngày công hay cơ bản"* + *"Họ vẫn chấm công để tính chuyên cần"*.
+       Thang / Ngay : như cũ.
+       Khoan        : KHÔNG có lương theo công (tiền may nằm ở màn Lương khoán may, cộng vào cột
+                      TỔNG PHẢI TRẢ của Lương tổng hợp). VẪN chấm công, nên chuyên cần / phụ cấp /
+                      thưởng / BẢO HIỂM / thuế / tạm ứng tính y như mọi người.
+     Giá trị lạ vẫn rơi về 'Thang' như trước — không đổi hành vi của dữ liệu cũ. */
+  const kieuGoc = String(e.KieuLuong || '').trim();
+  const kieuLuong = kieuGoc === 'Ngay' ? 'Ngay' : (kieuGoc === 'Khoan' ? 'Khoan' : 'Thang');
 
   /* ---- Công ---- */
   const congTV = so(e.congThuViec), congCT = so(e.congChinhThuc), congLe = so(e.congLe);
@@ -176,7 +184,14 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
   /* ---- Lương ---- */
   const luongCB = so(e.LuongCoBan), donGiaNgay = so(e.DonGiaNgay), luongCoDinh = so(e.LuongCoDinhThang);
   let luong, mucGio;
-  if (kieuLuong === 'Ngay') {
+  if (kieuLuong === 'Khoan') {
+    /* v10.46 — KHOÁN: không có lương cơ bản / đơn giá ngày ⇒ lương theo công = 0 và mức giờ = 0
+       (tăng ca theo giờ cũng = 0; người ăn theo sản phẩm thì làm thêm đã nằm trong sản phẩm).
+       KHÔNG đọc LuongCoBan/DonGiaNgay kể cả khi hợp đồng lỡ điền — khai nhầm một ô không được
+       phép biến thành tiền trả thừa hàng tháng. */
+    luong = 0;
+    mucGio = 0;
+  } else if (kieuLuong === 'Ngay') {
     luong = r0(donGiaNgay * congQuyDoi);
     mucGio = donGiaNgay / gioNgay;
   } else {
@@ -191,11 +206,16 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
      Chỉ đụng LƯƠNG: chuyên cần / xăng / ăn ca / tỷ lệ công giữ nguyên luật v9.72–v9.79 (phép vẫn là ngày nghỉ). */
   const phepCoLuong = Math.max(0, Math.min(soPhep, so(e.phepCoLuong)));
   const phepKhongLuong = Math.max(0, soPhep - phepCoLuong);
-  const luongPhep = luongCoDinh > 0 ? 0 : r0((kieuLuong === 'Ngay' ? donGiaNgay : luongCB / CC) * phepCoLuong);
+  /* v10.46 — kiểu KHOÁN không có "lương cơ bản một ngày" để trả cho ngày phép ⇒ luongPhep = 0.
+     ⚠️ GIẢ ĐỊNH (Nguyen bác nếu sai): thợ may nghỉ phép năm thì ngày đó không ra sản phẩm và cũng
+     không có mức lương ngày nào để quy ra tiền. Muốn trả phép cho họ thì phải chốt một mức riêng. */
+  const luongPhep = (luongCoDinh > 0 || kieuLuong === 'Khoan') ? 0
+    : r0((kieuLuong === 'Ngay' ? donGiaNgay : luongCB / CC) * phepCoLuong);
   luong += luongPhep;
   /* Lương cố định tháng: GHI ĐÈ bất kể công (O Tám 10tr/tháng dù 31 ngày). Chỉ ghi đè phần LƯƠNG,
-     các khoản khác vẫn tính theo công. (Phép có lương đã nằm trong số cố định — không cộng thêm.) */
-  if (luongCoDinh > 0) luong = r0(luongCoDinh);
+     các khoản khác vẫn tính theo công. (Phép có lương đã nằm trong số cố định — không cộng thêm.)
+     v10.46: kiểu KHOÁN bỏ qua ô này — khoán mà lại có lương cố định tháng là tự mâu thuẫn. */
+  if (luongCoDinh > 0 && kieuLuong !== 'Khoan') luong = r0(luongCoDinh);
 
   /* ---- Tăng ca: MỘT công thức cho mọi người, mọi loại giờ (Nguyen 11/11) ---- */
   const hsOT = so(cfg.HsTangCaThuong) > 0 ? so(cfg.HsTangCaThuong) : 1.5;
@@ -238,8 +258,19 @@ function tinhLuongV945(e, cfg, congChuan, brackets) {
        − lễ chung − số ngày có mặt. Bậc có SoNgayNghiToiDa ⇒ luật mới; bậc cũ (chỉ SoCong) ⇒ luật v9.55 (không bỏ rơi HĐ cũ). */
     const bacMoi = (Array.isArray(e.bacChuyenCan) ? e.bacChuyenCan : []).some(b => b && (b.SoNgayNghiToiDa != null || b.soNgayNghiToiDa != null));
     if (bacMoi && so(e.soNgayThang) > 0) {
-      const coMat = e.soNgayCoMat != null ? so(e.soNgayCoMat) : Math.round(ngayDiLam);
-      soNgayNghi = Math.max(0, so(e.soNgayThang) - so(e.soNgayLeThang) - coMat);
+      /* 🔴 v10.73 (Nguyen 7/12/2026: "Thưởng chuyên cần dựa theo SỐ CÔNG để tính thưởng, có thể bạn
+         đang lấy SỐ NGÀY CHẤM") — đúng là đang lấy số ngày chấm.
+         `soNgayCoMat` ĐẾM DÒNG chấm công: một ngày làm NỬA BUỔI (SoCong = 0,5) vẫn thành 1 ngày có
+         mặt ⇒ nghỉ ra thiếu ⇒ thưởng cao hơn thực tế. Nay ưu tiên `soCongCoMat` = TỔNG CÔNG
+         (payroll.js ngayChuyenCanThang). Thứ tự lùi:
+           1. soCongCoMat  — tổng công có mặt (ĐÚNG)
+           2. soNgayCoMat  — máy chủ chưa copy payroll.js mới: giữ hành vi cũ, không vỡ bảng lương
+           3. ngayDiLam    — công thử việc + chính thức, KHÔNG làm tròn nữa (chính Math.round là thứ
+                             lấp mất nửa ngày: 28,5 công thành 29). */
+      const coMat = e.soCongCoMat != null ? so(e.soCongCoMat)
+        : (e.soNgayCoMat != null ? so(e.soNgayCoMat) : ngayDiLam);
+      /* Làm tròn 2 chữ số: 30 − 0 − 28,5 ra 1,4999999 vì số thực; bậc "nghỉ ≤ 1,5" sẽ hụt oan. */
+      soNgayNghi = Math.max(0, Math.round((so(e.soNgayThang) - so(e.soNgayLeThang) - coMat) * 100) / 100);
       thuongCC = thuongChuyenCanTheoNghi(e.bacChuyenCan, soNgayNghi);
     } else {
       thuongCC = thuongChuyenCanBac(e.bacChuyenCan, congLam);

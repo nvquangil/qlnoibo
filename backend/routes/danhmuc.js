@@ -309,7 +309,14 @@ router.use('/nhomkhachhang', buildCrudRouter({
   columns: [
     { name: 'TenNhom', sqlType: sql.NVarChar, required: true, trim: true, duyNhat: true },
     { name: 'MoTa', sqlType: sql.NVarChar },
-    { name: 'ThuTu', sqlType: sql.Int }
+    { name: 'ThuTu', sqlType: sql.Int },
+    /* v11.09 (Nguyen 22/12/2026) — GIÁ BÁN THEO NHÓM KHÁCH, khai MỘT LẦN ở đây rồi áp cho mọi lệnh.
+       `tuyChon: true` (v7.81): máy chủ chưa chạy migration_v934 thì ba cột này bị BỎ QUA lúc ghi,
+       màn Nhóm khách hàng vẫn lưu được như cũ. Thiếu cờ đó là nút Lưu của cả danh mục chết bằng
+       "Invalid column name" dù người dùng không hề đụng tới giá. */
+    { name: 'PhanTramGiaBan', sqlType: sql.Decimal(9, 2), tuyChon: true },
+    { name: 'HienCotGiaBan', sqlType: sql.Bit, tuyChon: true },
+    { name: 'LamTronGiaBan', sqlType: sql.Int, tuyChon: true }
   ]
 }));
 

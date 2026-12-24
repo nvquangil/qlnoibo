@@ -89,13 +89,19 @@ function catHam(src, ten) {
 console.log('\n=== 1. CHAY THAT enhanceOneDatalist bang DOM gia ===');
 const mHam = catHam(sCommon, 'enhanceOneDatalist');
 kiem(!!mHam, 'cat duoc enhanceOneDatalist tu common.js');
+// v11.28: enhanceOneDatalist dat vi tri bang goi y qua ham DUNG CHUNG __ssDatPanel (lat len khi sat day man)
+// => phai nap ca ham do vao sandbox, khong thi reposition() nem ReferenceError (CLAUDE.md 0.1: doi ham chung
+// thi di het cac noi goi, ke ca bo kiem).
+const mDat = catHam(sCommon, '__ssDatPanel');
+kiem(!!mDat, 'cat duoc __ssDatPanel tu common.js (v11.28)');
 
 const { el, doc: fakeDoc, theoId } = taoDom();
 const chay = new Function('document', 'window', 'escapeHtml', 'Event', `
+  ${mDat || ''}
   ${mHam}
   return enhanceOneDatalist;`)(
   fakeDoc,
-  { addEventListener() { }, removeEventListener() { } },
+  { innerHeight: 800, addEventListener() { }, removeEventListener() { } },   // v11.28: __ssDatPanel doc innerHeight
   (x) => String(x == null ? '' : x),
   function Event(type) { return { type, bubbles: true }; }
 );

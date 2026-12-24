@@ -95,8 +95,10 @@ if (sDash.indexOf(RETURN_GOC) > 0) {
     kiem(/tính đến hiện tại, không theo kỳ đã chọn/.test(html),
       'GHI RO la so den hien tai, khong theo ky loc (khoi hieu nham la so cua ky)');
     kiem(/#c0392b/.test(html), 'quy AM to mau do de thay ngay');
-    kiem(!/cursor:pointer/.test(html) && !/act-quy/.test(html),
-      'the KHONG bam duoc — dung y "chi can so tien hien tai, khong can chi tiet"');
+    /* v11.38 (Nguyen 23/12: "phan tien cac so quy click vao xem chi tiet"): NGUOC voi v7.78 — the BAM DUOC. Doi phep kiem
+       thanh phep NGUOC thay vi xoa (CLAUDE.md §5, bai hoc v10.74). */
+    kiem(/cursor:pointer/.test(html) && (html.match(/class="db-quy"/g) || []).length >= 3,
+      'v11.38: the BAM DUOC (db-quy) — Nguyen doi y so voi v7.78, mo so quy cua Cong no');
     kiem(!/Đầu kỳ|phiếu thu|phiếu chi/.test(html),
       'KHONG bay them dau ky / so phieu (day la dashboard nhin nhanh, chi tiet o phan he Cong no)');
 

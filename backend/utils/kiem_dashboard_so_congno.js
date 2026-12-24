@@ -114,7 +114,9 @@ kiem(/class="db-congno"[^>]*data-khach="\$\{escapeHtml\(r\.TenKhach\)\}"/.test(s
 kiem(/title="Xem sổ chi tiết công nợ của/.test(srcDash), 'co title goi y bam duoc de lam gi');
 
 console.log('\n=== 8. module.congno.js mo ra dung 1 ham (mot nghiep vu = mot form) ===');
-kiem(/return \{ render, getTabs, soChiTietKH \};/.test(srcCN), 'export { render, getTabs, soChiTietKH }');
+/* v11.30: truoc day doi export DUNG 3 ten -> do oan tu khi module.congno.js xuat them nhanGuiMau, bangCongNoHtml.
+   Y dinh that la soChiTietKH PHAI co trong export (dashboard goi window.ModuleCongNo.soChiTietKH). */
+kiem(/return \{[^}]*\bsoChiTietKH\b[^}]*\};/.test(srcCN), 'export cua ModuleCongNo co soChiTietKH');
 kiem(!/function soChiTietKHDashboard|function soChiTietKH2/.test(srcCN),
   'KHONG co ban sao thu hai cua so chi tiet');
 kiem(!/api\/congno\/congnokh\/chitiet/.test(srcDash),

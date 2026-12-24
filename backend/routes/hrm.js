@@ -634,12 +634,14 @@ function giaiMaDeKiem(s) {
   return boKyTuDieuKhien(t).replace(/\s/g, '').toLowerCase();
 }
 
-/* ĐÃ THAY BẰNG BẢN TRÊN — khối dưới đây còn sót ký tự điều khiển vô hình, chỉ để tham chiếu:
+/* ĐÃ THAY BẰNG BẢN TRÊN — bản CŨ, chỉ để tham chiếu. Bản cũ gõ THẲNG ký tự điều khiển vào mã
+   nguồn; v10.95 chép lại chúng dưới dạng escape \xNN để chính file này không còn ký tự
+   vô hình (CLAUDE.md §2 — ký tự thô biến mất lặng lẽ khi file đi qua trình soạn thảo khác):
 function __CU_giaiMaDeKiem(s) {
   return String(s)
     .replace(/&#x([0-9a-f]+);?/gi, (m, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/&#(\d+);?/g, (m, d) => String.fromCharCode(parseInt(d, 10)))
-    .replace(/[\s -]/g, '');
+    .replace(/[\s\x00-\x1F]/g, '');
 }
 */
 
@@ -698,11 +700,13 @@ function locMauAnToan(html) {
   return ra + thoat(s.slice(i));
 }
 
-/* ĐÃ THAY BẰNG BẢN TRÊN — khối dưới đây còn sót ký tự điều khiển vô hình, chỉ để tham chiếu:
+/* ĐÃ THAY BẰNG BẢN TRÊN — bản CŨ, chỉ để tham chiếu. Bản cũ gõ THẲNG ký tự điều khiển vào mã
+   nguồn; v10.95 chép lại chúng dưới dạng escape \xNN để chính file này không còn ký tự
+   vô hình (CLAUDE.md §2 — ký tự thô biến mất lặng lẽ khi file đi qua trình soạn thảo khác):
 function __CU_locMauAnToan(html) {
   let s = String(html || '');
   // Ký tự điều khiển: vừa dùng làm chỗ giữ bên dưới, vừa là cách chèn ký tự vào giữa "javascript:".
-  s = s.replace(/[ --]/g, '');
+  s = s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
   // Bỏ hẳn phần thân của script/style/iframe... — giữ chữ bên trong chúng là giữ mã nguồn.
   s = s.replace(/<\s*(script|style|iframe|object|embed|noscript|template)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
   s = s.replace(/<!--[\s\S]*?-->/g, '');
@@ -714,11 +718,11 @@ function __CU_locMauAnToan(html) {
     const chuan = dong ? `</${t}>`
       : `<${t}${locThuocTinh(phan)}${(t === 'br' || t === 'hr') ? ' /' : ''}>`;
     giuLai.push(chuan);
-    return '' + (giuLai.length - 1) + '';
+    return '\x01' + (giuLai.length - 1) + '\x02';
   });
   // KHÔNG escape "&": mẫu có sẵn &nbsp;, escape là hiện ra chữ "&nbsp;" giữa văn bản.
   s = s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return s.replace(/(\d+)/g, (ca, i) => giuLai[Number(i)] || '');
+  return s.replace(/\x01(\d+)\x02/g, (ca, i) => giuLai[Number(i)] || '');
 }
 */
 
@@ -1015,7 +1019,12 @@ async function coCotHopDongV890(pool) {
   return r.c != null;
 }
 function bindHopDongV890(reqDb, b) {
-  const kieuLuong = String(b.kieuLuong || '').trim() === 'Ngay' ? 'Ngay' : (String(b.kieuLuong || '').trim() === 'Thang' ? 'Thang' : null);
+  /* v10.46 — BA kiểu lương hợp lệ (migration_v920 nới CHECK của CSDL). 'Khoan' = thợ may ăn theo
+     sản phẩm: không lương theo công, vẫn chấm công để tính chuyên cần + vẫn trừ bảo hiểm.
+     🔴 Danh sách trắng NẰM Ở ĐÂY nữa — chỉ nới CHECK trong CSDL là chưa đủ, dòng này sẽ lặng lẽ
+     biến 'Khoan' thành NULL và hợp đồng lưu xong mất kiểu lương. */
+  const klGoc = String(b.kieuLuong || '').trim();
+  const kieuLuong = (klGoc === 'Ngay' || klGoc === 'Thang' || klGoc === 'Khoan') ? klGoc : null;
   /* v9.55: + 'ChuyenCan'. v9.73: NHIỀU kiểu — client gửi mảng hoặc chuỗi "KPI,SanPham"; lưu chuỗi chuẩn (utils/kieuThuong).
      Cột còn NVARCHAR(10) (chưa migration_v899) mà chọn ≥ 2 kiểu ⇒ máy chủ ném lỗi rõ ở caller (kiemCotKieuThuongRong). */
   const kieuThuong = ghepKieuThuong(b.kieuThuong);

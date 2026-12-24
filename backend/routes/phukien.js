@@ -6,6 +6,15 @@ const { dongLichSuPhuKien } = require('../utils/lichSuPhuKien');   // v7.69: lic
 
 const router = express.Router();
 
+/* 🔴 v10.77 — phiếu xuất phụ kiện cho đơn + đơn giá nhập phụ kiện đều vào mục "2. Phụ kiện" của
+   bảng giá thành. Một dòng, chạy sau khi đã trả lời xong (xem utils/hangDoiGiaVon.js). */
+const hangDoiGiaVon = require('../utils/hangDoiGiaVon');
+router.use(hangDoiGiaVon.middleware((req, h) => {
+  const b = req.body || {};
+  if (b.donHangId || b.DonHangID) { h.danhDau(b.donHangId || b.DonHangID); return; }
+  if (b.maDH || b.MaDH) h.danhDauTheoMaDH(b.maDH || b.MaDH);
+}));
+
 // ============ DANH MUC CHO FORM (loai phu kien, phu kien, don hang de gan phieu xuat, NCC de gan phieu nhap) ============
 /* v5.87: dò cột mới (do migration_v660 thêm) để màn hình vẫn chạy khi khách chưa chạy migration.
    Nhớ kết quả để không phải hỏi database mỗi lần gọi route. */

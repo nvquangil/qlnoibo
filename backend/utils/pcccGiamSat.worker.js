@@ -1,0 +1,156 @@
+/* ================================================================================================
+   pcccGiamSat.worker.js  (v10.90)  —  VÒNG GIÁM SÁT, CHẠY TRONG worker_threads
+
+   Nguyen 13/12/2026 chốt phương án B: *"không phải chạy thêm dịch vụ nữa"* ⇒ không còn tiến trình
+   Python. Nhưng suy luận YOLO 640×640 mất 100–300 ms/ảnh — để ở luồng chính là chat SSE, phiên Zalo,
+   bảng lương đứng hình theo (ba thứ đó sống trong RAM của đúng tiến trình Node này).
+   ⇒ Toàn bộ vòng lặp nằm ở LUỒNG PHỤ. `pm2 ls` vẫn đúng MỘT dòng.
+
+   LUỒNG PHỤ LÀM:  lấy ảnh HTTP → suy luận → lọc vùng loại trừ → đếm khung liên tiếp → cooldown →
+                   vẽ khung đỏ → ghi file ảnh → báo về luồng chính
+   LUỒNG CHÍNH LÀM: đọc CSDL (danh sách camera), ghi CanhBaoChay, bắn 4 kênh cảnh báo
+
+   🔴 LUỒNG PHỤ KHÔNG ĐỤNG SQL. Danh sách camera do luồng chính đẩy sang mỗi 5 phút. Nhờ vậy bỏ
+   được hẳn pyodbc + ODBC Driver — đúng cái đã làm anh vấp hôm 11/12.
+
+   Tin nhắn nhận:  { kieu:'camera', ds:[…] } · { kieu:'dung' }
+   Tin nhắn gửi:   { kieu:'sansang'|'loi'|'canhbao'|'trangthai'|'nhatky', … }
+   ================================================================================================ */
+const { parentPort, workerData } = require('worker_threads');
+const fs = require('fs');
+const path = require('path');
+const yolo = require('./pcccYolo');
+const anhCam = require('./pcccAnhCamera');
+
+const C = workerData || {};
+const THU_MUC_ANH = C.thuMucAnh;
+const FPS = Number(C.fps) || 2.5;
+const LIEN_TIEP = Number(C.lienTiep) || 4;
+const COOLDOWN_MS = (Number(C.cooldown) || 60) * 1000;
+const SNAPSHOT_MS = (Number(C.snapshotGiay) || 30) * 1000;
+const IMGSZ = Number(C.imgsz) || 640;
+
+let cameras = new Map();      // id -> { cam, lienTiep:{FIRE,SMOKE}, coolTo, tt }
+let dangChay = false, dungLai = false;
+
+const bao = (o) => { try { parentPort.postMessage(o); } catch (e) { /* luồng chính đã đóng */ } };
+const nhatKy = (m) => bao({ kieu: 'nhatky', m });
+
+/* Vùng loại trừ: hộp theo TỶ LỆ 0..1, so bằng TÂM của hộp phát hiện — y hệt bản Python cũ, để hai
+   bản cho cùng kết quả nếu sau này quay lại phương án A. */
+function trongVungLoaiTru(hop, zones, W, H) {
+  if (!zones || !zones.length) return false;
+  const cx = ((hop[0] + hop[2]) / 2) / W;
+  const cy = ((hop[1] + hop[3]) / 2) / H;
+  return zones.some(z => cx >= z[0] && cx <= z[2] && cy >= z[1] && cy <= z[3]);
+}
+
+function ghiAtomic(duongDan, buf) {
+  const tmp = duongDan + '.tmp';
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, duongDan);
+}
+
+const dauThoiGian = () => {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+
+async function xetMotCamera(muc) {
+  const cam = muc.cam;
+  const r = await anhCam.layAnh(cam, { congHttp: C.congHttp, msHetGio: C.msAnh });
+  if (!r.ok) {
+    muc.tt.ketNoi = false; muc.tt.loi = r.thongBao;
+    return;
+  }
+  muc.tt.ketNoi = true; muc.tt.loi = null;
+
+  /* Ảnh để người dùng vẽ vùng loại trừ — dùng LẠI chính ảnh vừa lấy, không gọi camera lần nữa. */
+  const bayGio = Date.now();
+  if (bayGio - (muc.snapLuc || 0) >= SNAPSHOT_MS) {
+    muc.snapLuc = bayGio;
+    try { ghiAtomic(path.join(THU_MUC_ANH, `snap_${cam.Id}.jpg`), r.buf); } catch (e) { /* đĩa đầy? */ }
+  }
+
+  let ds;
+  try {
+    ds = await yolo.suyLuan(r.buf, {
+      imgsz: IMGSZ, nguong: Number(cam.NguongTinCay) || 0.65,
+      lopFire: C.lopFire, lopSmoke: C.lopSmoke
+    });
+  } catch (e) { muc.tt.loi = 'suy luận: ' + e.message; return; }
+
+  muc.tt.khungDaXet++;
+  muc.tt.lanCuoi = new Date().toISOString().slice(0, 19);
+
+  const sharp = require('sharp');
+  const mt = await sharp(r.buf, { failOn: 'none' }).metadata();
+  const giuLai = ds.filter(d => !trongVungLoaiTru(d.hop, cam.IgnoreZones, mt.width || 1, mt.height || 1));
+
+  const co = { FIRE: giuLai.filter(d => d.loai === 'FIRE'), SMOKE: giuLai.filter(d => d.loai === 'SMOKE') };
+  for (const loai of ['FIRE', 'SMOKE']) muc.lienTiep[loai] = co[loai].length ? muc.lienTiep[loai] + 1 : 0;
+
+  const loaiBao = ['FIRE', 'SMOKE'].find(l => muc.lienTiep[l] >= LIEN_TIEP);
+  if (!loaiBao || bayGio < (muc.coolTo || 0)) return;
+
+  const totNhat = co[loaiBao].reduce((a, b) => (b.conf > a.conf ? b : a));
+  const ten = `alert_${cam.Id}_${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}.jpg`;
+  try {
+    const veRa = await yolo.veKhung(r.buf, giuLai, `${cam.TenCamera}${cam.KhuVuc ? ' · ' + cam.KhuVuc : ''} · ${dauThoiGian()}`);
+    ghiAtomic(path.join(THU_MUC_ANH, ten), veRa);
+  } catch (e) { nhatKy('vẽ/ghi ảnh hỏng: ' + e.message); }
+
+  muc.coolTo = bayGio + COOLDOWN_MS;
+  muc.lienTiep = { FIRE: 0, SMOKE: 0 };
+  muc.tt.coolTo = muc.coolTo;
+  bao({ kieu: 'canhbao', cameraId: cam.Id, loai: loaiBao, doTinCay: Math.round(totNhat.conf * 1e4) / 1e4, tenFile: ten });
+}
+
+async function vongLap() {
+  const chuKy = Math.max(1000 / FPS, 100);
+  while (!dungLai) {
+    const t0 = Date.now();
+    /* Tuần tự từng camera: một model dùng chung, CPU cũng chỉ chạy được một phép một lúc. Chạy song
+       song chỉ làm tranh lõi với SQL/Node chứ không nhanh hơn. */
+    for (const muc of [...cameras.values()]) {
+      if (dungLai) break;
+      try { await xetMotCamera(muc); }
+      catch (e) { muc.tt.loi = e.message; }
+    }
+    bao({ kieu: 'trangthai', cameras: [...cameras.values()].map(m => ({ id: m.cam.Id, ten: m.cam.TenCamera, ...m.tt })) });
+    const con = chuKy * Math.max(cameras.size, 1) - (Date.now() - t0);
+    if (con > 0) await new Promise(r => setTimeout(r, con));
+    else if (cameras.size) await new Promise(r => setTimeout(r, 50));
+    else await new Promise(r => setTimeout(r, 1000));
+  }
+}
+
+function datCamera(ds) {
+  const moi = new Map();
+  for (const c of (ds || [])) {
+    const cu = cameras.get(c.Id);
+    moi.set(c.Id, cu
+      ? Object.assign(cu, { cam: c })                 // giữ nguyên cooldown + đếm liên tiếp
+      : { cam: c, lienTiep: { FIRE: 0, SMOKE: 0 }, coolTo: 0, snapLuc: 0,
+          tt: { ketNoi: false, khungDaXet: 0, lanCuoi: null, loi: null, coolTo: 0 } });
+  }
+  cameras = moi;
+}
+
+parentPort.on('message', async (m) => {
+  if (!m) return;
+  if (m.kieu === 'camera') { datCamera(m.ds); return; }
+  if (m.kieu === 'dung') { dungLai = true; return; }
+});
+
+(async () => {
+  try {
+    const r = await yolo.napModel(C.model, C.tenLopLui);
+    bao({ kieu: 'sansang', tenLop: r.tenLop, model: path.basename(C.model) });
+  } catch (e) {
+    bao({ kieu: 'loi', thongBao: e.message });
+    return;   // luồng chính sẽ thử lại sau 30 giây
+  }
+  dangChay = true;
+  await vongLap();
+})();

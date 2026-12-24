@@ -67,7 +67,15 @@ window.ModuleDanhMuc = (function () {
       custom: 'nhomkhachhang',
       fields: [{ name: 'TenNhom', label: 'Tên nhóm', required: true },
                { name: 'MoTa', label: 'Mô tả' },
-               { name: 'ThuTu', label: 'Thứ tự hiện ra', type: 'number' }] },
+               { name: 'ThuTu', label: 'Thứ tự hiện ra', type: 'number' },
+               /* v11.09 (Nguyen 22/12/2026) — GIÁ BÁN THEO NHÓM KHÁCH, khai MỘT LẦN ở đây rồi áp
+                  cho mọi lệnh ở màn Quản lý sản xuất → Giá thành.
+                  🔴 Nhãn phải nói rõ "130 = bán bằng 130%", KHÔNG để trống chữ: gõ 30 với ý "lãi
+                  30%" sẽ thành bán bằng 30% giá vốn — mất tiền mà bảng vẫn ra số đẹp. */
+               { name: 'PhanTramGiaBan', label: '% giá bán so với giá thành (130 = bán bằng 130% giá thành)', type: 'number' },
+               { name: 'HienCotGiaBan', label: 'Hiện thành một cột giá ở màn Giá thành', type: 'checkbox',
+                 render: v => (v === true || v === 1) ? '✔ có cột' : '' },
+               { name: 'LamTronGiaBan', label: 'Làm tròn giá bán về bội số (1000 = tròn nghìn; để trống = không làm tròn)', type: 'number' }] },
     // v5.62: có thêm CÔNG KHAI theo từng danh mục (link riêng gửi khách xem) -> dùng renderer riêng.
     { key: 'thekhodanhmuc', label: 'Danh mục thẻ kho', api: '/api/danhmuc/thekhodanhmuc', idCol: 'TheKhoDanhMucID',
       custom: 'thekhodanhmuc',
@@ -226,6 +234,26 @@ window.ModuleDanhMuc = (function () {
      v9.77 — NHÓM KHÁCH HÀNG: bảng nhóm + số khách đang thuộc nhóm + nút "Khách hàng trong nhóm"
      (tích chọn hàng loạt). Một khách một nhóm: tích ở đây = chuyển khách khỏi nhóm cũ, bỏ tích = gỡ nhóm.
      ================================================================================================ */
+  /* v11.09 — ô "% giá bán" của một nhóm khách.
+     Ba trạng thái phải phân biệt được bằng mắt, không gộp làm một:
+       · chưa khai %            → gạch mờ (chưa dùng tính năng này)
+       · khai rồi, CHƯA tích    → có số nhưng xám + chữ "ẩn" (dễ quên nhất: gõ % xong tưởng xong)
+       · dưới 100%              → ĐỎ: bán DƯỚI giá thành. Có thể cố ý, nhưng phải đập vào mắt. */
+  function oPhanTramGiaBan(r) {
+    const pt = (r.PhanTramGiaBan === null || r.PhanTramGiaBan === undefined || r.PhanTramGiaBan === '')
+      ? null : Number(r.PhanTramGiaBan);
+    if (pt === null || !isFinite(pt)) return '<span class="empty-hint" style="padding:0;">—</span>';
+    const hien = (r.HienCotGiaBan === true || Number(r.HienCotGiaBan) === 1);
+    const tron = Number(r.LamTronGiaBan) > 0
+      ? ` <span style="font-size:11px;color:#5f6368;">tròn ${Number(r.LamTronGiaBan).toLocaleString('vi-VN')}</span>` : '';
+    if (pt < 100) {
+      return `<b style="color:#c62828;" title="Dưới 100% nghĩa là BÁN DƯỚI GIÁ THÀNH. Nếu định lãi 30% thì phải gõ 130, không phải 30.">${pt}%</b>`
+        + (hien ? tron : ' <span style="font-size:11px;color:#9aa0a6;">ẩn</span>');
+    }
+    return hien
+      ? `<b>${pt}%</b>${tron}`
+      : `<span style="color:#9aa0a6;">${pt}%</span> <span style="font-size:11px;color:#9aa0a6;" title="Đã khai % nhưng chưa tích &quot;Hiện thành một cột giá&quot; nên màn Giá thành không có cột này.">ẩn</span>`;
+  }
   async function renderNhomKhachHang(body, tab, rows, perm) {
     const dsKH = await apiGet('/api/danhmuc/khachhang').then(r => r.data || []).catch(() => []);
     const demCua = new Map();
@@ -234,15 +262,16 @@ window.ModuleDanhMuc = (function () {
     body.innerHTML = `
       <div class="toolbar">${searchBoxHtml()}${perm.canCreate ? `<button class="btn" id="btnAdd">+ Thêm nhóm</button>` : ''}</div>
       <div class="empty-hint" style="margin-bottom:6px;">Một khách hàng thuộc <b>tối đa một nhóm</b>. Gán ở đây (tích chọn hàng loạt) hoặc ở từng khách trong tab <b>Khách hàng</b> — cùng một chỗ lưu. Hiện có <b>${chuaGan}</b> khách <b>chưa gán nhóm</b> (Dashboard gom vào dòng "Chưa gán nhóm").</div>
-      <table><thead><tr><th>Tên nhóm</th><th>Mô tả</th><th class="num" style="width:90px;">Thứ tự</th><th class="num" style="width:110px;">Số khách</th><th style="width:260px">Thao tác</th></tr></thead>
+      <table><thead><tr><th>Tên nhóm</th><th>Mô tả</th><th class="num" style="width:90px;">Thứ tự</th><th class="num" style="width:150px;" title="Giá bán = giá thành × % này. Chỉ nhóm có tích 'Hiện thành một cột giá' mới ra cột ở màn Giá thành.">% giá bán</th><th class="num" style="width:110px;">Số khách</th><th style="width:260px">Thao tác</th></tr></thead>
       ${/* v9.83 (Nguyen 19/11: "khi click vào nhóm khách hiện ra list khách thuộc nhóm đó"): BẤM VÀO
            TÊN NHÓM (hoặc số khách) = XEM danh sách khách của nhóm. Nút "Thêm khách" là việc khác — gán
            thêm — nên tách hẳn hai đường, bấm nhầm không còn mở ra màn gán. */''}
       <tbody>${rows.map(r => `<tr>
         <td><a href="#" class="act-xem-kh" style="font-weight:600;">${escapeHtml(r.TenNhom)}</a></td><td>${escapeHtml(r.MoTa || '')}</td><td class="num">${r.ThuTu == null ? '' : escapeHtml(r.ThuTu)}</td>
+        <td class="num">${oPhanTramGiaBan(r)}</td>
         <td class="num"><a href="#" class="act-xem-kh">${demCua.get(String(r.NhomKhachHangID)) || 0}</a></td>
         <td>${perm.canEdit ? `<button class="btn small secondary act-kh">➕ Thêm khách vào nhóm</button> ` : ''}${rowActions(perm)}</td>
-      </tr>`).join('') || '<tr><td colspan="5" class="empty-hint">Chưa có nhóm nào. Bấm "+ Thêm nhóm" (VD: Shop lẻ, Nhà phân phối, Khách ký gửi, Khách tỉnh).</td></tr>'}</tbody></table>`;
+      </tr>`).join('') || '<tr><td colspan="6" class="empty-hint">Chưa có nhóm nào. Bấm "+ Thêm nhóm" (VD: Shop lẻ, Nhà phân phối, Khách ký gửi, Khách tỉnh).</td></tr>'}</tbody></table>`;
     if (perm.canCreate) document.getElementById('btnAdd').addEventListener('click', () => openForm(tab, null, perm));
     wireRowActions(body, rows, tab, perm);
     body.querySelectorAll('tbody tr').forEach((tr, i) => {

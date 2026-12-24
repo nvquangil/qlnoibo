@@ -409,7 +409,18 @@ img.thumb { width: 36px; height: 36px; object-fit: cover; border-radius: 4px; bo
      chiếm 1 dòng full-width nên thanh cao 150–250px, che gần hết bảng). Ô nhập/ô lọc vẫn full width
      cho dễ bấm. */
   .toolbar { flex-direction: row; flex-wrap: wrap; align-items: stretch; gap: 8px; }
-  .toolbar input, .toolbar select { width: 100%; }
+  /* 🔴 v11.14 — BỎ `select` KHỎI QUY TẮC NÀY. Đây mới là THỦ PHẠM GỐC của chuyện "ô chọn kỳ chiếm
+     trọn một dòng" mà Nguyen báo ba lần (v11.11, v11.13).
+     Hai bản trước tôi chữa bằng cách gắn lớp `.o-ky` cho từng ô — tức là bắt mỗi màn phải khai thêm
+     một lớp, và CHỈ đúng khi trình duyệt đã nạp được file .js mới. Máy nào còn giữ bản .js cũ trong
+     bộ nhớ đệm là vẫn hỏng y như cũ, mà người dùng thì không có cách nào biết vì sao.
+     Bỏ `select` ở đây thì MỌI ô chọn trong mọi thanh công cụ tự rộng vừa đủ chữ — không cần lớp,
+     không cần sửa một dòng JS nào, không phụ thuộc bộ nhớ đệm.
+     GIỮ `input` full width: ô tìm / ô gõ chữ thì rộng vẫn dễ bấm và dễ đọc hơn. Riêng ô NGÀY tách
+     ra vì nó cũng là ô chọn kỳ, nội dung dài cố định.
+     ⚠️ Đổi lại: mọi <select> trong thanh công cụ trên điện thoại nay ngắn theo chữ. Đó chính là thứ
+     Nguyen yêu cầu ("cho ngắn ô lại bằng chữ thôi"), và một ô cao 42px vẫn thừa to để chạm. */
+  .toolbar input:not([type="date"]) { width: 100%; }
   .toolbar .btn { flex: 1 1 auto; min-width: 44%; }
 
   /* ---------- v5.82: CỐ ĐỊNH & CUỘN TRÊN ĐIỆN THOẠI / MÁY TÍNH BẢNG ----------
@@ -727,3 +738,86 @@ table.phieu-ke input[type="checkbox"], table.phieu-ke input[type="radio"] {
    chữ "khách đặt: …" bên dưới; phần RỘNG THEO TÊN mới là cái cứu ô chọn. */
 .bh-o-mau { white-space: normal; word-break: break-word; }
 .bh-o-mau .bh-mau { min-width: 110px; }
+
+/* ==================================================================================================
+   v11.11 — Ô CHỌN KỲ: RỘNG VỪA ĐỦ CHỮ, KHÔNG CHIẾM TRỌN MỘT DÒNG
+   Nguyen 22/12/2026: *"Rà soát hết các chỗ chọn kỳ cho ô ngắn bằng chữ thôi, cho 3 dòng về 1 dòng"*
+
+   🔴 VÌ SAO LÀM Ở CSS, KHÔNG VÁ TỪNG MÀN
+   Thủ phạm là một quy tắc ở trên: @media (max-width:900px) { .toolbar input, .toolbar select
+   { width:100% } } — cố ý cho điện thoại dễ bấm. Mỗi màn tự vá bằng inline `!important` là N bản vá
+   rời nhau: v8.03 đã vá `module.payroll.js` xong, mà `module.mypay.js` vẫn hỏng y hệt suốt từ đó
+   (đúng §0.2 — một luật phải nằm MỘT chỗ).
+
+   `input[type=date]` NẰM TRONG .toolbar thì LUÔN là ô lọc kỳ — ô ngày của biểu mẫu nằm trong
+   .form-row nên không dính quy tắc này. Vì vậy quét theo thuộc tính là đủ, không phải đi gắn lớp
+   cho 109 ô ngày rải khắp 23 file.
+
+   `.o-ky` dành cho ô chọn kỳ KHÔNG phải input[type=date] (select Năm/Tháng, select Tháng/Quý/Năm).
+
+   ⚠️ `!important` ở đây là CÓ CHỦ Ý: nó phải thắng quy tắc @media bên trên. Đổi lại, trên điện thoại
+   ô chọn kỳ cũng ngắn — chấp nhận được vì "Tháng 12" vẫn đủ to để bấm, và Nguyen muốn một hàng.
+   🔴 v11.13 — LẦN SỬA THỨ HAI. Bản v11.11 đặt `width:auto !important` nhưng `flex` thì KHÔNG kèm
+   !important, nên vẫn hỏng. Thủ phạm thứ hai nằm ở mobile.css:
+
+       .m-body .toolbar input, .m-body .toolbar select { min-width: 0; flex: 1 1 140px; }
+
+   `flex-grow: 1` = ô TỰ GIÃN kín dòng. Selector đó (0,2,1) mạnh hơn `.o-ky` (0,1,0) nên thắng phần
+   `flex` của tôi. Và `width:auto` có thắng cũng vô ích: flex-grow vẫn kéo giãn bất kể width.
+   ⇒ `flex` BẮT BUỘC phải có !important. Bài học: vá một thuộc tính mà bỏ quên thuộc tính KIA điều
+   khiển cùng một thứ (bề rộng) thì coi như chưa vá.
+   Giữ `min-height`/`font-size` của mobile.css — đó là luật chống iOS tự phóng to, không đụng tới.
+   ================================================================================================== */
+.toolbar input[type="date"], .toolbar .o-ky, .o-ky {
+  width: auto !important;
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  max-width: 100%;
+}
+
+/* ==================================================================================================
+   🔴 v11.15 — BÁM THEO **ID**, KHÔNG BÁM THEO LỚP MỚI.
+
+   Nguyen: *"đơn giản bạn check xem ô năm, tháng đang rộng bao nhiêu. cho dãn bằng chữ là được"*
+
+   Ba bản trước (v11.11 / v11.13 / v11.14) đều dựa vào lớp `.o-ky` — mà lớp đó CHỈ CÓ trong file
+   .js MỚI. Máy nào còn giữ `module.payroll.js` cũ trong bộ nhớ đệm là quy tắc không khớp phần tử
+   nào, và người dùng thấy y như chưa sửa gì. Đã lặp lại ba lượt vì đúng chuyện này.
+
+   Mấy cái ID dưới đây có trong MỌI bản .js từ trước tới nay (pNam/pThang có từ v8.02, myNam/myThang
+   từ bản đầu của Lương của tôi, các ô "kỳ nhanh" của Công nợ từ v9.17). Bám vào chúng thì **chỉ cần
+   style.css mới là đủ** — không phụ thuộc file .js nào cả.
+
+   Độ ưu tiên: ID = (1,0,0) kèm !important ⇒ không quy tắc nào trong hai tệp CSS thắng được.
+
+   BỀ RỘNG: `auto` = trình duyệt tự đo theo LỰA CHỌN DÀI NHẤT. Đo thật với chữ 13px:
+       #pNam  "Năm 2024"                90px
+       #pThang "Tháng 10"               85px
+       #thLoc "Chưa khai hình thức (0)" 169px
+   Gõ cứng một con số là lần sau thêm lựa chọn dài hơn sẽ bị CẮT CHỮ (select không có dấu ba chấm).
+   ================================================================================================== */
+#pNam, #pThang, #thLoc, #myNam, #myThang, select[id$="KyNhanh"] {
+  width: auto !important;
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  max-width: 100%;
+}
+
+/* ==================================================================================================
+   🔴 v11.17 — THỨ NGƯỜI DÙNG NHÌN THẤY KHÔNG PHẢI <select>, MÀ LÀ <input class="ss-input">.
+
+   `enhanceOneSelect()` (common.js) ẩn <select> gốc đi và dựng một <input class="ss-input ss-combo">
+   đứng trước nó. `.ss-input { width:100% }` ở trên — và MỌI quy tắc tôi viết năm bản trước đều bám
+   vào thẻ <select> đang bị `display:none`, nên không đổi được gì trên màn hình.
+
+   Nay common.js chép lớp `o-ky` sang chính cái input đó, và đặt `size` theo lựa chọn dài nhất.
+   `width:auto` trên <input> đo theo `size` ⇒ ô rộng vừa đủ chữ, tự nới khi có lựa chọn dài hơn.
+   ⚠️ Phải `!important`: `.ss-input { width:100% }` ở trên có cùng độ ưu tiên lớp, mà lại đứng TRƯỚC
+   — không có !important thì thắng thua phụ thuộc thứ tự dòng, rất dễ vỡ khi ai đó chèn thêm quy tắc.
+   ================================================================================================== */
+.ss-input.o-ky {
+  width: auto !important;
+  flex: 0 0 auto !important;
+  min-width: 0 !important;
+  max-width: 100%;
+}

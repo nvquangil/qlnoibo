@@ -13,7 +13,9 @@ window.ModuleCongNo = (function () {
       // v7.53 (migration_v691): phải trả lấy từ chính Bảng lương gia công / in thêu (SL NHẬN × đơn giá).
       { key: 'congnogiacong', label: 'Công nợ nhà gia công / in thêu' },
       { key: 'dieuchinh', label: 'Điều chỉnh công nợ' },
-      { key: 'soquy', label: 'Sổ quỹ' }
+      { key: 'soquy', label: 'Sổ quỹ' },
+      // v11.21 (Nguyen: "vậy theo dõi các khoản vay ở đâu"): danh sách + lịch trả từng khoản vay.
+      { key: 'khoanvay', label: '🏦 Khoản vay ngân hàng' }
     ];
   }
 
@@ -47,6 +49,7 @@ window.ModuleCongNo = (function () {
     if (activeTab === 'congnoncc') return renderCongNoNCC(perm);
     if (activeTab === 'congnogiacong') return renderCongNoGiaCong(perm);   // v7.53
     if (activeTab === 'soquy') return renderSoQuy(perm);
+    if (activeTab === 'khoanvay') return renderKhoanVay(perm);   // v11.21
     return renderDieuChinh(perm);
   }
 
@@ -128,7 +131,11 @@ window.ModuleCongNo = (function () {
   function oKyNhanhHtml(id) {
     const ds = dsKyNhanh(new Date());
     const op = x => `<option value="${x.tu}|${x.den}">${x.nhan}</option>`;
-    return `<select id="${id}" style="width:auto;" title="Chọn tháng / quý / năm — hai ô từ ngày, đến ngày tự điền theo kỳ đã chọn">
+    /* v11.11: width:auto o day KHONG kem !important nen THUA quy tac @media 900px
+       (.toolbar select { width:100% }) — man hep la o nay gian het dong. Lop .o-ky moi co
+       !important. Giu ca hai: inline la ban du phong khi style.css tren may chu chua duoc copy
+       (§0.1-4 — thieu file thi lui ve hanh vi cu, khong de vo man). */
+    return `<select id="${id}" class="o-ky" style="width:auto;" title="Chọn tháng / quý / năm — hai ô từ ngày, đến ngày tự điền theo kỳ đã chọn">
       <option value="">⏱ Tháng/Quý/Năm…</option>
       <optgroup label="Tháng">${ds.thang.map(op).join('')}</optgroup>
       <optgroup label="Quý">${ds.quy.map(op).join('')}</optgroup>
@@ -495,6 +502,133 @@ window.ModuleCongNo = (function () {
     });
   }
 
+  /* ==============================================================================================
+     v11.19 — KHOẢN VAY NGÂN HÀNG gắn vào phiếu thu / phiếu chi (Nguyen 22/12/2026).
+       · Phiếu thu loại "Vay ngân hàng" = THU TỪ VAY (giải ngân): tiền về két / tài khoản / hoặc
+         "Chuyển thẳng" cho NCC (v6.54 tự sinh vế chi). Khoản vay chọn sẵn hoặc tạo mới ngay trên form.
+       · Phiếu chi loại "Trả nợ vay" = tích các kỳ (lãi / gốc) → MỘT phiếu chi, backend tự tính tiền.
+     Hai helper dưới đây dùng chung cho cả hai form. Mọi con số do máy chủ tính — form chỉ vẽ.
+     ============================================================================================== */
+  let __dsVay = null;
+  async function dsKhoanVay(lamMoi) {
+    if (__dsVay && !lamMoi) return __dsVay;
+    try { __dsVay = (await apiGet('/api/khoanvay')).data || []; }
+    catch (e) { __dsVay = []; toast(e.message, 'error'); }
+    return __dsVay;
+  }
+  const optVay = (ds, chon) => '<option value="">-- chọn khoản vay --</option>' + ds
+    .filter(v => v.TrangThai === 'Đang vay' || String(v.KhoanVayID) === String(chon || ''))
+    .map(v => `<option value="${v.KhoanVayID}" ${String(v.KhoanVayID) === String(chon || '') ? 'selected' : ''}>${escapeHtml(v.TenKhoanVay)} · vay ${fmtNumber(v.SoTienVay)} · đáo hạn ${fmtDate(v.NgayDaoHan)}${v.kyToiHan ? ' · kỳ tới ' + fmtDate(v.kyToiHan.NgayDenHan) : ''}</option>`).join('');
+  /* Khối khai KHOẢN VAY MỚI (trong phiếu thu). Ngày vay mặc định = ngày thu; số vay mặc định = số
+     tiền phiếu (một lần giải ngân trọn gói) — hợp đồng giải ngân nhiều lần thì gõ số vay riêng. */
+  function khoiVayMoiHtml() {
+    return `<div id="thuVayMoi" style="display:none;border:1px dashed #a5d6a7;border-radius:8px;padding:8px 10px;margin-top:6px;background:#f6fbf6;">
+      <div class="form-grid">
+        <div class="form-row"><label>Tên khoản vay *</label><input name="vm_ten" placeholder="VD: HĐ 01/2027 BIDV — vốn lưu động"></div>
+        <div class="form-row"><label>Số hợp đồng</label><input name="vm_sohd"></div>
+        <div class="form-row"><label>Số tiền vay (trống = bằng số tiền phiếu)</label><input type="number" name="vm_sotien" step="0.01" min="0" placeholder="để trống nếu giải ngân một lần"></div>
+        <div class="form-row"><label>Ngày vay (trống = ngày thu)</label><input type="date" name="vm_ngayvay"></div>
+        <div class="form-row"><label>Hạn trả (đáo hạn) *</label><input type="date" name="vm_daohan"></div>
+        <div class="form-row"><label>Lãi suất %/năm *</label><input type="number" name="vm_laisuat" step="0.01" min="0" placeholder="VD: 9.5"></div>
+        <div class="form-row"><label>Trả lãi mỗi … tháng</label><input type="number" name="vm_kythang" min="1" value="1"></div>
+        <div class="form-row"><label>Ngày trả trong tháng</label><input type="number" name="vm_ngaytrong" min="1" max="31" placeholder="trống = theo ngày vay"></div>
+        <div class="form-row"><label>Trả gốc</label><select name="vm_kieugoc"><option value="cuoiky">Cuối kỳ (đáo hạn)</option><option value="chiadeu">Chia đều các kỳ</option></select></div>
+        <div class="form-row"><label>Nhắc trước (ngày)</label><input type="number" name="vm_nhac" min="0" value="5"></div>
+      </div>
+      <div class="form-row"><label>Công thức lãi (trống = <code>DuNo * LaiSuat / 100 / 365 * SoNgay</code>)</label>
+        <input name="vm_congthuc" placeholder="Biến: DuNo, SoTienVay, LaiSuat, SoNgay, SoThang"></div>
+      <div class="empty-hint" style="margin-top:4px;">Lưu phiếu thu xong là khoản vay + lịch trả lãi/gốc được sinh ngay. Lãi tính theo công thức đã gõ, <b>số ngân hàng báo</b> gõ lúc trả nợ sẽ thắng số ước.</div>
+    </div>`;
+  }
+  /* Bảng KỲ CHƯA TRẢ của một khoản vay (trong phiếu chi) — tích kỳ, chọn phần trả, gõ số NH báo. */
+  async function veKyVay(modal, vayId) {
+    const hop = modal.querySelector('#chiKyVay');
+    if (!hop) return;
+    if (!vayId) { hop.innerHTML = '<div class="empty-hint">Chọn khoản vay để hiện các kỳ chưa trả.</div>'; tinhTongTraVay(modal); return; }
+    hop.innerHTML = '<div class="empty-hint">Đang tải lịch trả…</div>';
+    let d;
+    try { d = (await apiGet('/api/khoanvay/' + vayId)).data; }
+    catch (e) { hop.innerHTML = `<div class="empty-hint" style="color:#c62828;">${escapeHtml(e.message)}</div>`; return; }
+    const ky = (d.ky || []).filter(k => !Number(k.KyXong));   // v11.24: cờ máy chủ, gốc = 0 không tính là nợ
+    const homNay = homNayISO();
+    hop.innerHTML = `
+      <div class="empty-hint" style="margin-bottom:4px;">Dư nợ gốc <b>${fmtNumber(d.tomTat.duNoGoc)}</b> · đã trả lãi <b>${fmtNumber(d.tomTat.laiDaTra)}</b>, gốc <b>${fmtNumber(d.tomTat.gocDaTra)}</b>${d.tachLaiGoc ? '' : ' · <span style="color:#b06000;">chưa chạy migration_v935 — chỉ trả được cả lãi + gốc</span>'}</div>
+      <div style="display:flex;gap:14px;align-items:center;margin-bottom:4px;">
+        <label style="font-weight:600;">Trả phần:</label>
+        <label><input type="radio" name="chiPhanVay" value="cahai" checked> Cả lãi + gốc</label>
+        <label><input type="radio" name="chiPhanVay" value="lai" ${d.tachLaiGoc ? '' : 'disabled'}> Chỉ lãi</label>
+        <label><input type="radio" name="chiPhanVay" value="goc" ${d.tachLaiGoc ? '' : 'disabled'}> Chỉ gốc</label>
+      </div>
+      <div style="overflow:auto;max-height:260px;"><table style="font-size:12.5px;" data-khongtim><thead><tr>
+        <th style="width:30px;"></th><th>Kỳ</th><th>Đến hạn</th><th>Số ngày</th><th>Dư nợ đầu kỳ</th>
+        <th>Lãi dự tính</th><th>Lãi NH báo</th><th>Gốc dự tính</th><th>Gốc NH báo</th></tr></thead>
+      ${/* 🔴 v11.26: SỐ TIỀN gắn thẳng lên data- của hàng. Bản trước đọc tds[5]/tds[7] theo CHỈ SỐ CỘT —
+           common.js tự chèn cột STT vào đầu bảng ⇒ lệch 1 ⇒ "Lãi dự tính" đọc nhầm sang "Dư nợ đầu kỳ"
+           (Nguyen thấy lãi 2 kỳ = 2 tỷ). Đọc theo data- thì chèn/bỏ cột gì cũng không lệch. */''}
+      <tbody>${ky.map(k => `<tr data-ky="${k.KyTraID}" data-lai="${Number(k.LaiXong) ? 1 : 0}" data-goc="${Number(k.GocXong) ? 1 : 0}" data-laidt="${Math.round(Number(k.LaiDuTinh) || 0)}" data-gocdt="${Math.round(Number(k.GocPhaiTra) || 0)}" style="${k.NgayDenHan < homNay ? 'background:#fff3e0;' : ''}">
+          <td style="text-align:center;"><input type="checkbox" class="ky-tick"></td>
+          <td>${k.Ky}</td><td>${fmtDate(k.NgayDenHan)}${k.NgayDenHan < homNay ? ' <span style="color:#c62828;font-size:11px;">quá hạn</span>' : ''}</td>
+          <td style="text-align:right;">${k.SoNgay}</td><td style="text-align:right;">${fmtTien(k.DuNoDauKy)}</td>
+          <td style="text-align:right;${Number(k.DaTraLai) === 1 ? 'color:#9aa0a6;text-decoration:line-through;' : ''}">${fmtTien(k.LaiDuTinh)}${Number(k.DaTraLai) === 1 ? ' <span style="font-size:11px;">đã trả</span>' : ''}</td>
+          <td><input type="number" class="ky-laithuc" step="0.01" min="0" value="${k.LaiThucTe == null ? '' : k.LaiThucTe}" placeholder="trống = dự tính" style="width:110px;padding:2px 4px;" ${Number(k.DaTraLai) === 1 ? 'disabled' : ''}></td>
+          <td style="text-align:right;${Number(k.DaTraGoc) === 1 ? 'color:#9aa0a6;text-decoration:line-through;' : ''}">${fmtTien(k.GocPhaiTra)}${Number(k.DaTraGoc) === 1 ? ' <span style="font-size:11px;">đã trả</span>' : ''}</td>
+          <td><input type="number" class="ky-gocthuc" step="0.01" min="0" value="${k.GocThucTe == null ? '' : k.GocThucTe}" placeholder="trống = dự tính" style="width:110px;padding:2px 4px;" ${Number(k.DaTraGoc) === 1 ? 'disabled' : ''}></td>
+        </tr>`).join('') || '<tr><td colspan="9" class="empty-hint">Khoản vay này đã trả hết mọi kỳ.</td></tr>'}</tbody></table></div>
+      <div class="empty-hint" style="margin-top:4px;">Tích kỳ là ô <b>NH báo</b> tự điền <b>số dự tính</b>; ngân hàng thu khác thì sửa đè — số đó <b>thắng</b> và là số ghi vào phiếu chi. Dòng cam = quá hạn.</div>`;
+    /* v11.27: tích kỳ ⇒ điền sẵn số dự tính vào ô NH báo (xem dienDuTinh). Gắn TRƯỚC handler tính tổng
+       để tổng đọc được số vừa điền trong cùng lượt. */
+    hop.querySelectorAll('.ky-tick').forEach(el => el.addEventListener('change', () => dienDuTinh(el.closest('tr'), el.checked)));
+    hop.querySelectorAll('.ky-tick, .ky-laithuc, .ky-gocthuc, [name="chiPhanVay"]').forEach(el => {
+      el.addEventListener('change', () => tinhTongTraVay(modal));
+      el.addEventListener('input', () => tinhTongTraVay(modal));
+    });
+    tinhTongTraVay(modal);
+  }
+  /* v11.27 (Nguyen: "kích vào trả gốc lãi, nếu ko gõ số tiền lấy luôn số tiền dự tính"): TÍCH một kỳ
+     ⇒ ô NH báo đang TRỐNG tự điền số dự tính (data-laidt / data-gocdt), người dùng nhìn thấy số và
+     chỉ sửa khi ngân hàng báo khác. Ô đã có số (NH báo lưu trước, hoặc vừa gõ) thì KHÔNG đè.
+     Bỏ tích ⇒ chỉ xoá số do máy điền (bằng dự tính), số người gõ giữ nguyên. Hàm thuần để bộ kiểm chạy. */
+  function dienDuTinh(tr, tick) {
+    const oL = tr.querySelector('.ky-laithuc'), oG = tr.querySelector('.ky-gocthuc');
+    const dtL = String(Math.round(Number(tr.dataset.laidt) || 0)), dtG = String(Math.round(Number(tr.dataset.gocdt) || 0));
+    if (tick) {
+      if (oL && !oL.disabled && oL.value === '' && tr.dataset.lai !== '1' && Number(dtL) > 0) oL.value = dtL;
+      if (oG && !oG.disabled && oG.value === '' && tr.dataset.goc !== '1' && Number(dtG) > 0) oG.value = dtG;
+    } else {
+      if (oL && oL.value === dtL) oL.value = '';
+      if (oG && oG.value === dtG) oG.value = '';
+    }
+  }
+  /* Số gửi lên máy chủ: chỉ gửi khi KHÁC dự tính. Bằng dự tính ⇒ gửi rỗng ⇒ CSDL giữ NULL = "dự
+     tính" (laiPhaiTra vẫn ra đúng số đó). Không thế thì số máy điền hộ bị ghi thành "ngân hàng báo". */
+  const soKhacDuTinh = (v, dt) => (v !== '' && Math.round(Number(v)) !== Math.round(Number(dt) || 0)) ? v : '';
+  /* Tổng tiền phiếu chi = cộng các kỳ đã tích theo phần đã chọn. Số NH báo thắng số dự tính — đúng
+     luật laiPhaiTra()/gocPhaiTra() ở máy chủ; ở đây chỉ để NGƯỜI DÙNG NHÌN TRƯỚC, backend tính lại
+     và ghi theo số của nó. */
+  function tinhTongTraVay(modal) {
+    const hop = modal.querySelector('#chiKyVay'); if (!hop) return;
+    const phan = (modal.querySelector('[name="chiPhanVay"]:checked') || {}).value || 'cahai';
+    let lai = 0, goc = 0, soKy = 0;
+    hop.querySelectorAll('tr[data-ky]').forEach(tr => {
+      if (!tr.querySelector('.ky-tick').checked) return;
+      soKy++;
+      /* v11.26: số dự tính đọc từ data-laidt / data-gocdt của hàng — KHÔNG đếm cột (cột STT tự chèn
+         làm lệch chỉ số), KHÔNG bóc chữ "8.383.562" ra số. Số NH báo gõ tay thì thắng. */
+      if (phan !== 'goc' && tr.dataset.lai !== '1') {
+        const t = tr.querySelector('.ky-laithuc').value;
+        lai += Math.round(t !== '' ? Number(t) : Number(tr.dataset.laidt || 0));
+      }
+      if (phan !== 'lai' && tr.dataset.goc !== '1') {
+        const t = tr.querySelector('.ky-gocthuc').value;
+        goc += Math.round(t !== '' ? Number(t) : Number(tr.dataset.gocdt || 0));
+      }
+    });
+    const o = modal.querySelector('#chiTongVay');
+    if (o) o.innerHTML = soKy ? `Đã tích <b>${soKy}</b> kỳ · lãi <b>${fmtNumber(Math.round(lai))}</b> + gốc <b>${fmtNumber(Math.round(goc))}</b> = <b style="color:#1a73e8;">${fmtNumber(Math.round(lai + goc))}</b> đ` : 'Chưa tích kỳ nào.';
+    const oTien = modal.querySelector('[name="soTien"]');
+    if (oTien && modal.querySelector('#chiLoai').value === 'TraNoVay') oTien.value = Math.round((lai + goc) * 100) / 100;
+  }
+
   async function formPhieuThu(row, perm) {
     const isEdit = !!row;
     // Danh sách phiếu bán hàng để gán phiếu thu vào 1 phiếu bán hàng (không bắt buộc).
@@ -512,7 +646,18 @@ window.ModuleCongNo = (function () {
               <option value="KhachHang" ${!isEdit || !['Khac', 'NhaCungCap'].includes(row.LoaiDoiTuong) ? 'selected' : ''}>Khách hàng (giảm công nợ phải thu)</option>
               <option value="NhaCungCap" ${isEdit && row.LoaiDoiTuong === 'NhaCungCap' ? 'selected' : ''}>Nhà cung cấp hoàn tiền (tăng nợ phải trả)</option>
               <option value="Khac" ${isEdit && row.LoaiDoiTuong === 'Khac' ? 'selected' : ''}>Khác (không vào công nợ)</option>
+              ${/* v11.19: THU TỪ VAY. Hình thức quyết tiền về đâu: Tiền mặt → két, Chuyển khoản → TK,
+                   Chuyển thẳng + NCC → trả thẳng nhà cung cấp (không qua quỹ). */''}
+              <option value="VayNganHang" ${isEdit && row.LoaiDoiTuong === 'VayNganHang' ? 'selected' : ''}>🏦 Vay ngân hàng (thu từ vay / giải ngân)</option>
             </select></div>
+          ${/* v11.20 (Nguyen: "sao ko làm hàng ngang, 1 bên trống 1 bên kéo mãi"): ô này TRÙM CẢ HAI CỘT
+               của .form-grid — không thì khối "tạo khoản vay mới" (có lưới 2 cột riêng) bị nhét vào
+               nửa trái, cột phải bỏ trống. dongBoVay() đặt display='' giữ nguyên grid-column. */''}
+          <div class="form-row" id="thuOVay" style="display:none;grid-column:1 / -1;"><label>Khoản vay</label>
+            <select name="khoanVayId" id="thuVayCo" ${isEdit ? 'disabled' : ''}><option value="">-- đang tải --</option></select>
+            ${isEdit ? '<div class="empty-hint" style="margin-top:2px;">Phiếu đã lưu — không đổi khoản vay ở đây.</div>'
+              : `<label style="font-weight:400;margin-top:4px;display:block;"><input type="checkbox" id="thuVayTaoMoi"> Tạo khoản vay <b>mới</b> ngay trên phiếu này</label>${khoiVayMoiHtml()}`}
+          </div>
           <div class="form-row" id="thuOKH"><label>Khách hàng (chọn từ danh mục)</label>
             <select name="khachHangId" id="thuKH"><option value="">-- không chọn --</option>${opt(dm.khachHang, 'KhachHangID', 'TenKhachHang', isEdit ? row.KhachHangID : '')}</select></div>
           <div class="form-row" id="thuONcc" style="display:none;"><label>Nhà cung cấp *</label>
@@ -599,13 +744,49 @@ window.ModuleCongNo = (function () {
     const oNcc = modal.querySelector('#thuONcc');
     const oPhieuBH = modal.querySelector('#thuPhieuBH').closest('.form-row');
     const tenTT = modal.querySelector('#thuTenTT');
+    /* v11.19: nhánh VAY NGÂN HÀNG — ẩn khách/NCC/phiếu BH, hiện ô khoản vay; tên đối tượng = tên
+       khoản vay (tự điền khi chọn). Danh sách khoản vay tải LƯỜI — chỉ khi chọn loại này. */
+    const oVay = modal.querySelector('#thuOVay');
+    const selVay = modal.querySelector('#thuVayCo');
+    const chkVayMoi = modal.querySelector('#thuVayTaoMoi');
+    const khoiVayMoi = modal.querySelector('#thuVayMoi');
+    let daTaiVay = false;
+    async function dongBoVay() {
+      const la = selLoai.value === 'VayNganHang';
+      oVay.style.display = la ? '' : 'none';
+      if (!la) { selVay.value = ''; if (chkVayMoi) { chkVayMoi.checked = false; } if (khoiVayMoi) khoiVayMoi.style.display = 'none'; return; }
+      if (!daTaiVay) {
+        daTaiVay = true;
+        const ds = await dsKhoanVay(true);
+        selVay.innerHTML = optVay(ds, isEdit ? row.KhoanVayID : '');
+        if (!ds.length && chkVayMoi) { chkVayMoi.checked = true; khoiVayMoi.style.display = ''; }
+      }
+    }
+    if (chkVayMoi) chkVayMoi.addEventListener('change', () => {
+      khoiVayMoi.style.display = chkVayMoi.checked ? '' : 'none';
+      if (chkVayMoi.checked) selVay.value = '';
+    });
+    selVay.addEventListener('change', () => {
+      const v = (__dsVay || []).find(x => String(x.KhoanVayID) === selVay.value);
+      if (v) { modal.querySelector('#thuTen').value = v.TenKhoanVay; if (chkVayMoi) { chkVayMoi.checked = false; khoiVayMoi.style.display = 'none'; } }
+    });
     function dongBoLoaiThu() {
       const l = selLoai.value;
       const laNcc = l === 'NhaCungCap';
-      oKH.style.display = laNcc ? 'none' : '';
+      const laVay = l === 'VayNganHang';
+      oKH.style.display = (laNcc || laVay) ? 'none' : '';
       oNcc.style.display = laNcc ? '' : 'none';
       // Gán phiếu bán hàng chỉ có nghĩa với khoản thu CỦA KHÁCH.
-      if (oPhieuBH) oPhieuBH.style.display = laNcc ? 'none' : '';
+      if (oPhieuBH) oPhieuBH.style.display = (laNcc || laVay) ? 'none' : '';
+      dongBoVay();
+      if (laVay) {
+        modal.querySelector('#thuKH').value = '';
+        modal.querySelector('#thuPhieuBH').value = '';
+        modal.querySelector('#thuNcc').value = '';
+        tenTT.innerHTML = 'Tên đối tượng = <b>tên khoản vay</b> (tự điền khi chọn / tạo mới). Tiền về đâu do <b>Hình thức</b> quyết: '
+          + '<b>Tiền mặt</b> → két · <b>Chuyển khoản</b> → tài khoản đã chọn · <b>Chuyển thẳng</b> → trả thẳng NCC, không qua quỹ.';
+        return;
+      }
       if (laNcc) {
         modal.querySelector('#thuKH').value = '';
         modal.querySelector('#thuPhieuBH').value = '';
@@ -639,6 +820,28 @@ window.ModuleCongNo = (function () {
         // v6.54: đối tượng nhận tiền khi chuyển thẳng (backend tự sinh phiếu chi tương ứng)
         ctNccId: fd.get('ctNccId') || null, ctTaiKhoanChiId: fd.get('ctTaiKhoanChiId') || null
       };
+      /* v11.19: thu từ vay — chọn khoản có sẵn HOẶC khai khoản mới (backend tạo + sinh lịch). */
+      if (payload.loaiDoiTuong === 'VayNganHang' && !isEdit) {
+        const taoMoi = !!(chkVayMoi && chkVayMoi.checked);
+        if (!taoMoi && !fd.get('khoanVayId')) { toast('Thu từ vay thì phải chọn khoản vay, hoặc tích "Tạo khoản vay mới".', 'error'); return; }
+        if (taoMoi) {
+          const ten = String(fd.get('vm_ten') || '').trim();
+          if (!ten) { toast('Khoản vay mới phải có tên.', 'error'); return; }
+          if (!fd.get('vm_daohan')) { toast('Khoản vay mới phải có hạn trả (ngày đáo hạn).', 'error'); return; }
+          if (String(fd.get('vm_laisuat') || '').trim() === '') { toast('Khoản vay mới phải có lãi suất %/năm.', 'error'); return; }
+          payload.vayMoi = {
+            tenKhoanVay: ten, soHopDong: fd.get('vm_sohd') || null,
+            soTienVay: fd.get('vm_sotien') || null, ngayGiaiNgan: fd.get('vm_ngayvay') || payload.ngay,
+            ngayDaoHan: fd.get('vm_daohan'), laiSuatNam: fd.get('vm_laisuat'),
+            kyTraLaiThang: fd.get('vm_kythang') || 1, ngayTraTrongThang: fd.get('vm_ngaytrong') || null,
+            kieuTraGoc: fd.get('vm_kieugoc') || 'cuoiky', nhacTruocNgay: fd.get('vm_nhac') || 5,
+            congThucLai: fd.get('vm_congthuc') || null
+          };
+          if (!payload.tenDoiTuong) payload.tenDoiTuong = ten;
+        } else {
+          payload.khoanVayId = fd.get('khoanVayId');
+        }
+      }
       if (payload.hinhThuc === HT_CHUYEN_THANG && !payload.ctNccId && !payload.ctTaiKhoanChiId) {
         toast('Chọn "Chuyển thẳng" thì phải chọn Nhà cung cấp hoặc Loại chi phí nhận tiền.', 'error');
         return;
@@ -731,7 +934,21 @@ window.ModuleCongNo = (function () {
               <option value="NhaGiaCong" ${loai === 'NhaGiaCong' ? 'selected' : ''}>Nhà gia công / in thêu</option>
               <option value="NhanVien" ${loai === 'NhanVien' ? 'selected' : ''}>Nhân viên</option>
               <option value="Khac" ${loai === 'Khac' ? 'selected' : ''}>Khác</option>
+              ${/* v11.19: TRẢ NỢ VAY — tích kỳ lãi/gốc, backend sinh MỘT phiếu chi cho các kỳ đã tích. */''}
+              <option value="TraNoVay" ${loai === 'TraNoVay' ? 'selected' : ''}>🏦 Trả nợ vay ngân hàng (lãi / gốc theo kỳ)</option>
             </select></div>
+          ${/* v11.20: trùm cả hai cột — bảng kỳ 9 cột cần trọn bề ngang form, cùng lý do với #thuOVay. */''}
+          <div class="form-row" id="oVayChi" style="display:none;grid-column:1 / -1;"><label>Khoản vay</label>
+            <select name="khoanVayId" id="chiVay" ${isEdit ? 'disabled' : ''}><option value="">-- đang tải --</option></select>
+            ${isEdit ? '<div class="empty-hint" style="margin-top:2px;color:#b06000;">Phiếu trả nợ vay <b>không sửa ở đây</b> — vào khoản vay bấm "Bỏ đánh dấu đã trả" rồi lập lại.</div>' : ''}
+            <div id="chiKyVay" style="margin-top:6px;"></div>
+            <div id="chiTongVay" class="empty-hint" style="margin-top:4px;font-size:13px;"></div>
+            ${/* v11.25: LÃI và GỐC là hai phiếu chi riêng. Ô "Tài khoản chi" ở trên áp cho phiếu LÃI
+                 (chi phí); phần GỐC chọn riêng ở đây — để trống = không vào chi phí KD. */''}
+            <div style="margin-top:6px;"><label style="font-size:12.5px;">Tài khoản chi cho phần <b>GỐC</b> (tuỳ chọn — gốc không phải chi phí)</label>
+              <select name="taiKhoanGocId" class="o-ky"><option value="">-- không vào chi phí --</option>${tkTheoPhieu('Chi').map(t => `<option value="${t.TaiKhoanID}">${escapeHtml(t.MaTK + ' - ' + t.TenTK)}</option>`).join('')}</select>
+              <div class="empty-hint" style="margin-top:2px;">Lưu xong hệ thống lập <b>hai phiếu chi</b>: phiếu <b>lãi</b> theo ô "Tài khoản chi" ở trên (chi phí lãi vay), phiếu <b>gốc</b> theo ô này. Chọn "Chỉ lãi" hoặc "Chỉ gốc" thì một phiếu.</div></div>
+          </div>
           <div class="form-row" id="oNCC"><label>Nhà cung cấp</label>
             <select name="nccId" id="chiNCC"><option value="">-- không chọn --</option>${opt(dm.ncc, 'NCC_ID', 'TenNCC', isEdit ? row.NCC_ID : '')}</select>
             <div class="empty-hint" style="margin-top:2px;">Chọn NCC thì tiền này mới trừ vào <b>công nợ nhà cung cấp</b>.</div></div>
@@ -781,10 +998,42 @@ window.ModuleCongNo = (function () {
     /* Ẩn ô nào thì XÓA giá trị ô đó — nếu chỉ display:none, FormData vẫn gửi id đã chọn trước đó và
        tiền trả nhà gia công lại bị trừ vào công nợ NCC (backend cũng đã NULL hóa theo loại, đây là
        lớp chặn thứ 2 để người dùng thấy đúng ngay trên form). */
+    /* v11.19: nhánh TRẢ NỢ VAY — danh sách khoản vay tải LƯỜI, số tiền do bảng kỳ tính (khoá ô). */
+    const oVayChi = modal.querySelector('#oVayChi');
+    const selVayChi = modal.querySelector('#chiVay');
+    let daTaiVayChi = false;
+    async function dongBoVayChi(la) {
+      oVayChi.style.display = la ? '' : 'none';
+      const oTien = modal.querySelector('[name="soTien"]');
+      if (oTien) oTien.readOnly = !!la;
+      if (!la) { selVayChi.value = ''; return; }
+      if (!daTaiVayChi) {
+        daTaiVayChi = true;
+        selVayChi.innerHTML = optVay(await dsKhoanVay(true), '');
+        if (isEdit) { modal.querySelector('#chiKyVay').innerHTML = ''; }
+      }
+    }
+    selVayChi.addEventListener('change', () => {
+      const v = (__dsVay || []).find(x => String(x.KhoanVayID) === selVayChi.value);
+      if (v) {
+        modal.querySelector('#chiTen').value = v.TenKhoanVay;
+        /* v11.26: trả nợ ngân hàng gần như luôn là CHUYỂN KHOẢN từ đúng tài khoản đã khai cho khoản
+           vay — mặc định sẵn, khỏi để "Tiền mặt" rồi trừ nhầm két. Người dùng vẫn đổi được. */
+        const selHT = modal.querySelector('#chiHT');
+        if (selHT && v.TaiKhoanNHID) {
+          selHT.value = 'Chuyển khoản';
+          selHT.dispatchEvent(new Event('change'));
+          const selNH = modal.querySelector('#chiNH');
+          if (selNH) selNH.value = String(v.TaiKhoanNHID);
+        }
+      }
+      veKyVay(modal, selVayChi.value);
+    });
     const dongBoO = () => {
       const l = modal.querySelector('#chiLoai').value;
       const oNCC = modal.querySelector('#oNCC'), oNGC = modal.querySelector('#oNGC');
       const oNV = modal.querySelector('#oNV'), oLoaiNV = modal.querySelector('#oLoaiNV'), oTL = modal.querySelector('#oTruLuong');
+      dongBoVayChi(l === 'TraNoVay');
       oNCC.style.display = l === 'NhaCungCap' ? '' : 'none';
       oNGC.style.display = l === 'NhaGiaCong' ? '' : 'none';
       if (l !== 'NhaCungCap') oNCC.querySelector('select').value = '';
@@ -848,6 +1097,41 @@ window.ModuleCongNo = (function () {
         const nv = (dm.nhanVien || []).find(x => String(x.NhanVienID) === String(payload.nhanVienId));
         if (!confirm(`Tạm ứng ${fmtNumber(Number(payload.soTien) || 0)}đ cho ${nv ? nv.HoTen : 'nhân viên này'}.\n\n`
           + `Số này sẽ TRỪ vào bảng lương tháng ${payload.truLuongThang}/${payload.truLuongNam}. Đồng ý?`)) return;
+      }
+      /* v11.19: TRẢ NỢ VAY đi route riêng — backend tính tiền từ các kỳ đã tích (số NH báo thắng
+         số ước), sinh MỘT phiếu chi và đánh dấu kỳ trong một giao dịch. Không POST /phieuchi. */
+      if (payload.loaiDoiTuong === 'TraNoVay') {
+        if (isEdit) { toast('Phiếu trả nợ vay không sửa ở đây — vào khoản vay bấm "Bỏ đánh dấu đã trả" rồi lập lại.', 'error'); return; }
+        const vayId = fd.get('khoanVayId');
+        if (!vayId) { toast('Chọn khoản vay.', 'error'); return; }
+        const kyIds = [], laiThucTe = {}, gocThucTe = {};
+        modal.querySelectorAll('#chiKyVay tr[data-ky]').forEach(tr => {
+          if (!tr.querySelector('.ky-tick').checked) return;
+          kyIds.push(tr.dataset.ky);
+          /* v11.27: số BẰNG dự tính (máy điền hộ) không gửi — giữ nghĩa "NH báo" cho số thật sự khác. */
+          const l = soKhacDuTinh(tr.querySelector('.ky-laithuc').value, tr.dataset.laidt);
+          const g = soKhacDuTinh(tr.querySelector('.ky-gocthuc').value, tr.dataset.gocdt);
+          if (l !== '') laiThucTe[tr.dataset.ky] = l;
+          if (g !== '') gocThucTe[tr.dataset.ky] = g;
+        });
+        if (!kyIds.length) { toast('Tích ít nhất một kỳ để trả.', 'error'); return; }
+        const phan = (modal.querySelector('[name="chiPhanVay"]:checked') || {}).value || 'cahai';
+        try {
+          const kq = await apiPost(`/api/khoanvay/${vayId}/tra`, {
+            kyIds, phan, hinhThuc: payload.hinhThuc, taiKhoanNHID: payload.taiKhoanNHID,
+            taiKhoanId: payload.taiKhoanId, taiKhoanGocId: fd.get('taiKhoanGocId') || null,   // v11.25: phiếu gốc riêng
+            ngayTra: payload.ngay, dienGiai: payload.dienGiai, laiThucTe, gocThucTe
+          });
+          closeModal();
+          const d = (kq && kq.data) || {};
+          const dsPhieu = Array.isArray(d.phieu) && d.phieu.length
+            ? d.phieu.map(p => `${p.soPhieu} (${p.phan === 'lai' ? 'lãi' : p.phan === 'goc' ? 'gốc' : 'lãi+gốc'} ${fmtTien(p.soTien)})`).join(' + ')
+            : `${d.soPhieu || ''} ${fmtTien(d.soTien || 0)} đ`;
+          toast(`Đã lập ${(d.phieu || []).length > 1 ? 'HAI phiếu chi' : 'phiếu chi'} ${dsPhieu} cho ${d.soKy || kyIds.length} kỳ.`
+            + (d.trangThai === 'Đã tất toán' ? ' 🎉 Khoản vay đã TẤT TOÁN.' : ''), 'success', 6000);
+          renderPhieuChi(perm);
+        } catch (err) { toast(err.message, 'error'); }
+        return;
       }
       try {
         if (isEdit) await apiPut('/api/congno/phieuchi/' + row.PhieuChiID, payload);
@@ -935,6 +1219,75 @@ window.ModuleCongNo = (function () {
      thế modal" của common.js chỉ áp dụng trong 600ms sau khi đóng — API chậm hơn là sổ cũ bị đẩy
      vào ngăn xếp, sổ mới mở chồng lên, đóng sổ mới lại lòi ra sổ cũ với kỳ cũ. Bấm Lọc vài lần là
      chạm trần 8 modal. */
+  /* ================================================================================================
+     v11.05 — MỘT HÀM DỰNG BẢNG CÔNG NỢ, HAI NƠI DÙNG.
+
+     Nguyen 21/12/2026: *"ảnh phiếu bán hàng có sẵn rồi sao phải dựng lại ảnh cno. dùng chức năng
+     chụp màn hình bảng thể hiện công nợ rồi gửi"*.
+
+     🔴 ANH NÓI ĐÚNG, VÀ ĐÂY LÀ LỖI CỦA v10.96. Ảnh phiếu bán hàng gửi Zalo KHÔNG dựng lại gì — nó
+     gọi `ModuleKhoHang.htmlPhieuBanHangDayDu()` rồi chụp. Còn ảnh công nợ thì v10.96 dựng một bảng
+     HTML THỨ HAI nằm trong module.zalo.js. Hậu quả thấy ngay trong vòng một ngày: màn này tô nền
+     vàng dòng gửi mẫu và có câu chú thích, bảng kia thì không — phải đi vá riêng ở v11.04. Đó đúng
+     là cái §0.2 cấm: "một nghiệp vụ = một luồng".
+
+     Nay bảng nằm ở ĐÂY (nơi nó vốn thuộc về). Modal sổ công nợ gọi nó, ảnh gửi Zalo gọi nó. Sửa một
+     chỗ là cả hai cùng đổi — không bao giờ lệch nữa.
+
+     `opt.choAnh = true` ⇒ dựng cho ẢNH:
+       · bỏ khung cuộn (ảnh không cuộn được — cuộn là mất phần dưới),
+       · số phiếu in CHỮ THƯỜNG chứ không phải link xanh (ảnh tĩnh, link xanh gạch chân trong ảnh
+         gửi khách đọc như một liên kết hỏng).
+     ================================================================================================ */
+  function bangCongNoHtml(d, khach, opt) {
+    const o = opt || {};
+    const coKy = !!(d.tuNgay || d.denNgay);
+    /* v11.05 — "KỲ THẬT" = có mốc BẮT ĐẦU. Bản ẢNH chỉ có "đến ngày" nên không có dư đầu kỳ để
+       nói: hiện "Dư cuối kỳ" cạnh "Còn nợ hiện tại" với HAI SỐ GIỐNG HỆT NHAU, cộng dòng
+       "DƯ ĐẦU KỲ 0" ô ngày trống, chỉ làm tờ gửi khách rối. MÀN HÌNH giữ nguyên: ở đó lọc được
+       từ-ngày thật, và v8.87 cố ý hiện cả hai số vì khi đó chúng KHÁC nhau. */
+    const coKyThat = coKy && !(o.choAnh && !d.tuNgay);
+    const rows = d.rows || [];
+    const dongSo = coKyThat
+      ? `Dư cuối kỳ: <b style="color:#c0392b;font-size:16px;">${fmtNumber(d.duCuoiKy)}</b> đ
+         <span style="color:#5f6368;margin-left:14px;">Còn nợ hiện tại: <b>${fmtNumber(d.conNo)}</b> đ</span>`
+      : `Còn nợ: <b style="color:#c0392b;font-size:16px;">${fmtNumber(d.conNo)}</b> đ`;
+    const oSo = (r) => (o.choAnh ? `<b>${escapeHtml(r.SoPhieu || '')}</b>` : oSoPhieu(r));
+    const bang = `
+      <table><thead><tr><th>Ngày</th><th>Loại</th><th>Số phiếu</th><th>Phát sinh</th><th>Thanh toán</th><th>Còn nợ lũy kế</th><th>Diễn giải</th></tr></thead>
+      ${/* v7.59: dòng phiếu GỬI MẪU được đánh dấu — lúc đối chiếu nợ với khách, đây thường là khoản
+           khách nói "cái này là mẫu anh mượn". Tiền KHÔNG đổi: phiếu gửi mẫu vẫn ghi nợ đủ, khách
+           trả mẫu thì Phiếu nhập lại ghi âm để triệt tiêu.
+           v11.05: `print-color-adjust` để nền vàng còn sống khi KHÁCH IN ảnh ra giấy — nhãn
+           `nhanGuiMau` là chữ có viền nên dù nền rớt vẫn đọc được (bài học v9.10). */''}
+      <tbody>${rows.map(r => `<tr ${Number(r.LaHangMau) === 1 ? 'style="background:#fffbe6;-webkit-print-color-adjust:exact;print-color-adjust:exact;"' : ''}>
+        <td>${fmtDate(r.Ngay)}</td>
+        <td>${escapeHtml(r.Loai)}${nhanGuiMau(r)}</td>
+        <td>${oSo(r)}</td>
+        <td style="text-align:right;">${Number(r.PhatSinh) ? fmtNumber(r.PhatSinh) : ''}</td>
+        <td style="text-align:right;">${Number(r.ThanhToan) ? fmtNumber(r.ThanhToan) : ''}</td>
+        <td style="text-align:right;"><b>${fmtNumber(r.LuyKe)}</b></td><td>${escapeHtml(r.DienGiai || '')}</td></tr>`).join('')
+        || `<tr><td colspan="7" class="empty-hint">${coKy ? 'Không có phát sinh nào trong kỳ' : 'Chưa có phát sinh nào'}</td></tr>`}
+        ${/* v8.87: DƯ ĐẦU KỲ nằm DƯỚI CÙNG vì bảng xếp mới-nhất-trên-đầu. Đặt nó lên đầu bảng cho
+             "giống sổ kế toán" là sai thứ tự đọc: cột lũy kế ở đây chạy từ dưới lên.
+             data-tong BẮT BUỘC: không có nó, themCotStt() của common.js đánh số thứ tự cho
+             "DƯ ĐẦU KỲ" như một chứng từ. */''}
+        ${/* v11.05: bản ẢNH chỉ có "đến ngày", KHÔNG có mốc bắt đầu ⇒ dòng "DƯ ĐẦU KỲ 0" với ô
+             ngày trống chỉ là nhiễu trên tờ gửi khách. Màn hình GIỮ NGUYÊN: ở đó người dùng lọc
+             được từ-ngày thật, và v8.87 cố ý hiện cả dư đầu kỳ lẫn còn nợ hiện tại. */''}
+        ${coKyThat ? `<tr data-tong style="font-weight:700;background:#f1f3f4;">
+          <td>${d.tuNgay ? fmtDate(d.tuNgay) : ''}</td><td colspan="4">DƯ ĐẦU KỲ</td>
+          <td style="text-align:right;">${fmtNumber(d.duDauKy)}</td><td></td></tr>` : ''}
+        </tbody></table>`;
+    return `
+      ${o.choAnh ? `<div style="font-weight:700;font-size:16px;margin-bottom:4px;">Sổ công nợ: ${escapeHtml(khach || '')}</div>` : ''}
+      ${o.choAnh ? `<div style="margin-bottom:8px;">${dongSo}</div>` : ''}
+      ${o.choAnh ? bang : `<div style="max-height:60vh;overflow:auto;">${bang}</div>`}
+      ${coKyThat ? `<div class="empty-hint" style="text-align:left;">Cột <b>Còn nợ lũy kế</b> đọc <b>từ dưới lên</b>: bắt đầu từ dòng <b>DƯ ĐẦU KỲ</b> ở cuối bảng, cộng dần lên đến dòng trên cùng là <b>dư cuối kỳ (${fmtNumber(d.duCuoiKy)} đ)</b>.</div>` : ''}
+      ${rows.some(r => Number(r.LaHangMau) === 1)
+        ? '<div class="empty-hint" style="text-align:left;">Dòng nền vàng là <b>phiếu gửi mẫu / cho mượn</b> — vẫn ghi nợ đủ như bán. Khách trả mẫu thì lập <b>Phiếu nhập lại</b> để trừ lại khoản này (Phiếu nhập kho không trừ công nợ).</div>' : ''}`;
+  }
+
   async function soChiTietKH(khach, ky, dongTruoc) {
     ky = ky || {};
     let d;
@@ -968,34 +1321,9 @@ window.ModuleCongNo = (function () {
         ${coKy ? '<button type="button" class="btn small secondary" id="btnBoKy">✖ Bỏ lọc</button>' : ''}
         <span style="font-size:12px;color:#5f6368;margin-left:6px;">${escapeHtml(moTaKy)}</span>
       </div>
-      <div style="max-height:60vh;overflow:auto;">
-      <table><thead><tr><th>Ngày</th><th>Loại</th><th>Số phiếu</th><th>Phát sinh</th><th>Thanh toán</th><th>Còn nợ lũy kế</th><th>Diễn giải</th></tr></thead>
-      ${/* v6.52: SỐ PHIẾU BÁN HÀNG bấm được -> mở chi tiết phiếu. Chỉ dòng có PhieuBHID mới bấm được;
-           phiếu thu / điều chỉnh không có màn chi tiết riêng nên để chữ thường, không giả vờ bấm được. */''}
-      ${/* v7.59: dòng phiếu GỬI MẪU được đánh dấu — lúc đối chiếu nợ với khách, đây thường là khoản
-           khách nói "cái này là mẫu anh mượn". Tiền KHÔNG đổi: phiếu gửi mẫu vẫn ghi nợ đủ, khách
-           trả mẫu thì Phiếu nhập lại ghi âm để triệt tiêu. */''}
-      <tbody>${(d.rows || []).map(r => `<tr ${Number(r.LaHangMau) === 1 ? 'style="background:#fffbe6;"' : ''}>
-        <td>${fmtDate(r.Ngay)}</td>
-        ${/* v9.10: dùng chung nhanGuiMau() với bản in + sổ chi tiết — trước đây badge viết tay riêng
-             ở đây nên bản in không có gì, đúng kiểu "sửa một màn quên bản in". */''}
-        <td>${escapeHtml(r.Loai)}${nhanGuiMau(r)}</td>
-        <td>${oSoPhieu(r)}</td>
-        <td style="text-align:right;">${Number(r.PhatSinh) ? fmtNumber(r.PhatSinh) : ''}</td>
-        <td style="text-align:right;">${Number(r.ThanhToan) ? fmtNumber(r.ThanhToan) : ''}</td>
-        <td style="text-align:right;"><b>${fmtNumber(r.LuyKe)}</b></td><td>${escapeHtml(r.DienGiai || '')}</td></tr>`).join('')
-        || `<tr><td colspan="7" class="empty-hint">${coKy ? 'Không có phát sinh nào trong kỳ' : 'Chưa có phát sinh nào'}</td></tr>`}
-        ${/* v8.87: DƯ ĐẦU KỲ nằm DƯỚI CÙNG vì bảng xếp mới-nhất-trên-đầu. Đặt nó lên đầu bảng cho
-             "giống sổ kế toán" là sai thứ tự đọc: cột lũy kế ở đây chạy từ dưới lên. */''}
-        ${/* data-tong: BẮT BUỘC. Không có nó, themCotStt() của common.js coi đây là một dòng dữ liệu
-             và đánh số thứ tự cho "DƯ ĐẦU KỲ" như một chứng từ. */''}
-        ${coKy ? `<tr data-tong style="font-weight:700;background:#f1f3f4;">
-          <td>${d.tuNgay ? fmtDate(d.tuNgay) : ''}</td><td colspan="4">DƯ ĐẦU KỲ</td>
-          <td style="text-align:right;">${fmtNumber(d.duDauKy)}</td><td></td></tr>` : ''}
-        </tbody></table></div>
-      ${coKy ? `<div class="empty-hint" style="text-align:left;">Cột <b>Còn nợ lũy kế</b> đọc <b>từ dưới lên</b>: bắt đầu từ dòng <b>DƯ ĐẦU KỲ</b> ở cuối bảng, cộng dần lên đến dòng trên cùng là <b>dư cuối kỳ (${fmtNumber(d.duCuoiKy)} đ)</b>.</div>` : ''}
-      ${(d.rows || []).some(r => Number(r.LaHangMau) === 1)
-        ? '<div class="empty-hint" style="text-align:left;">Dòng nền vàng là <b>phiếu gửi mẫu / cho mượn</b> — vẫn ghi nợ đủ như bán. Khách trả mẫu thì lập <b>Phiếu nhập lại</b> để trừ lại khoản này (Phiếu nhập kho không trừ công nợ).</div>' : ''}
+      ${/* v11.05: bảng + hai dòng chú thích nay do bangCongNoHtml() dựng — ẢNH gửi Zalo gọi
+           CHÍNH hàm này, nên màn và ảnh không bao giờ lệch nhau nữa (§0.2). */''}
+      ${bangCongNoHtml(d, khach)}
       ${/* v6.47: xuất riêng sổ của khách này. v7.34: thêm khối kỳ + nút xuất mẫu sổ kế toán.
            v8.87: truyền kỳ đang lọc xuống để hai khối ngày trong cửa sổ này không lệch nhau. */''}
       ${khoiXuatSoHtml({ tu: d.tuNgay || '', den: d.denNgay || '' })}
@@ -1500,6 +1828,29 @@ window.ModuleCongNo = (function () {
      Sửa/Hủy/Xóa của chính màn hình nó — gọi chéo sang là kéo theo cả mớ nút mà người xem sổ công nợ
      có thể không có quyền dùng. Ở đây chỉ cần XEM.
      `quayLai` để đóng popup phiếu thì về lại đúng sổ đang xem (app chỉ cho 1 modal cùng lúc). */
+  /* v10.96 (Nguyen 21/12/2026: "quản lý công nợ, khi click vào phiếu bán hàng ra màn hình để sửa phiếu").
+
+     GIỮ popup XEM ở trên và THÊM nút sang màn sửa — không thay hẳn. Lý do: popup này có khối
+     CK NPP / VAT / đã thu theo mẫu Word mà màn sửa KHÔNG hiện (xem ghi chú v8.77 ngay trên).
+     Bấm thẳng vào màn sửa là mất đúng mấy số mà người xem sổ công nợ cần nhìn.
+
+     Luật "ai được sửa" hỏi thẳng ModuleKhoHang.quyenSuaPhieuBanHang() — KHÔNG chép sang đây, vì
+     chép là hai nơi giữ một luật (§0.2). Người chỉ có quyền Công nợ không thấy nút: route sửa phiếu
+     gác quyền KHOHANG nên có hiện cũng chỉ ra 403 (đúng cái bẫy v8.77 đã ghi).
+
+     Máy chủ/trình duyệt còn bản module.khohang.js CŨ (chưa có hàm) ⇒ KHÔNG hiện nút, popup y như
+     trước, không ném lỗi, không để trắng màn (§0.1-4).
+     Phiếu "Đã hủy" cũng không hiện nút — sửa phiếu đã huỷ là vô nghĩa. */
+  function nutSuaPhieuBH(h) {
+    const mk = window.ModuleKhoHang;
+    if (!mk || typeof mk.moSuaPhieuBanHang !== 'function' || typeof mk.quyenSuaPhieuBanHang !== 'function') return '';
+    if (String((h && h.TrangThai) || '') === 'Đã hủy') return '';
+    let q = null;
+    try { q = mk.quyenSuaPhieuBanHang(currentUser); } catch (e) { q = null; }
+    if (!q || !q.canEdit) return '';
+    return '<button type="button" class="btn" id="btnSuaPBH" title="Mở màn sửa phiếu bán hàng">✏️ Sửa phiếu</button>';
+  }
+
   async function xemPhieuBanHangTuCongNo(phieuId, quayLai) {
     let d;
     /* v8.77 — ĐỔI NGUỒN: trước đây gọi /api/banhang/phieu/:id, route đó gate KHOHANG/view nên người
@@ -1540,8 +1891,17 @@ window.ModuleCongNo = (function () {
         <div style="font-size:15px;margin-top:4px;">Tổng thanh toán: <b style="color:#c0392b;">${fmtNumber(h.TongThanhToan)}</b> đ
           · Đã thu: <b>${fmtNumber(h.DaThu)}</b> đ</div>
       </div>
-      <div class="modal-actions"><button type="button" class="btn secondary" id="btnDongPBH">Đóng</button></div>`);
+      <div class="modal-actions">
+        ${nutSuaPhieuBH(h)}
+        <button type="button" class="btn secondary" id="btnDongPBH">Đóng</button></div>`);
     m.querySelector('#btnDongPBH').addEventListener('click', () => { closeModal(); if (quayLai) quayLai(); });
+    /* v10.96: sang màn SỬA. App chỉ cho MỘT modal cùng lúc nên phải đóng popup này trước — nghĩa là
+       sửa xong KHÔNG tự về lại sổ đang xem (`quayLai` bỏ qua có chủ đích, không phải quên). */
+    const bSua = m.querySelector('#btnSuaPBH');
+    if (bSua) bSua.addEventListener('click', async () => {
+      try { closeModal(); await window.ModuleKhoHang.moSuaPhieuBanHang(currentUser, phieuId); }
+      catch (e) { toast(e.message, 'error'); }
+    });
   }
 
   /* ============================== 4. CÔNG NỢ NHÀ CUNG CẤP ============================== */
@@ -2133,5 +2493,275 @@ window.ModuleCongNo = (function () {
      Chuỗi hàm này (soChiTietKH -> oSoPhieu/noiDaySoPhieu -> xemChungTu) KHÔNG dùng `dm`, `container`
      hay `currentUser`, nên gọi được khi render() của phân hệ Công nợ chưa từng chạy. Thêm gì vào
      popup mà cần `dm` thì phải nạp danh mục trước, kẻo dashboard gọi ra popup rỗng. */
-  return { render, getTabs, soChiTietKH };
+  /* v11.04: `nhanGuiMau` nay là NĂM nơi gọi — thêm ảnh công nợ gửi Zalo (module.zalo.js).
+     Nhãn "Gửi mẫu" là thứ khách hay cãi nhất khi đối chiếu nợ; ảnh gửi khách mà thiếu nhãn trong
+     khi sổ trên màn có là hai bên nhìn hai thứ khác nhau. */
+  /* v11.05: `bangCongNoHtml` export để màn Zalo CHỤP ĐÚNG BẢNG NÀY, không dựng bản thứ hai. */
+  /* ==============================================================================================
+     v11.21 — TAB "KHOẢN VAY NGÂN HÀNG" (Nguyen 22/12/2026: "vậy theo dõi các khoản vay ở đâu").
+
+     Màn này CHỈ ĐỌC + sửa thông tin phụ. Tiền KHÔNG lập ở đây:
+       · giải ngân  → Phiếu thu, loại "Vay ngân hàng"   (v11.19)
+       · trả nợ     → Phiếu chi, loại "Trả nợ vay"      (v11.19)
+     Ở đây xem được: dư nợ gốc, lãi đã trả / còn phải trả, kỳ tới hạn, lịch từng kỳ, các lần giải
+     ngân (bấm số phiếu là mở chứng từ), gõ SỐ NGÂN HÀNG BÁO cho kỳ chưa trả, bỏ đánh dấu đã trả
+     (xoá luôn phiếu chi đi kèm), in lịch. Mọi con số do máy chủ tính (routes/khoanvay.js) — form chỉ vẽ.
+     ============================================================================================== */
+  const quaHan = (iso) => iso && String(iso).slice(0, 10) < homNayISO();
+  function oKyToiHan(v) {
+    const k = v.kyToiHan;
+    if (!k) return v.TrangThai === 'Đang vay' ? '<span class="badge ok">đã trả hết</span>' : '<span class="empty-hint" style="padding:0;">—</span>';
+    const qh = quaHan(k.NgayDenHan);
+    return `<div style="${qh ? 'color:#c62828;font-weight:700;' : ''}">${fmtDate(k.NgayDenHan)}${qh ? ' ⚠ quá hạn' : ''}</div>
+      <div style="font-size:11.5px;color:#5f6368;">kỳ ${k.Ky}: lãi ${fmtTien(k.Lai)}${Number(k.Goc) > 0 ? ' + gốc ' + fmtTien(k.Goc) : ''}</div>`;
+  }
+  async function renderKhoanVay(perm) {
+    const body = document.getElementById('cnBody');
+    let res;
+    try { res = await apiGet('/api/khoanvay'); }
+    catch (e) { body.innerHTML = `<div class="empty-hint" style="color:#c62828;">${escapeHtml(e.message)}</div>`; return; }
+    const ds = res.data || [];
+    const dangVay = ds.filter(v => v.TrangThai === 'Đang vay');
+    const tongDuNo = dangVay.reduce((s, v) => s + (Number(v.duNoGoc) || 0), 0);
+    const laiCon = dangVay.reduce((s, v) => s + (Number(v.laiPhaiTra) || 0) - (Number(v.laiDaTra) || 0), 0);
+    const soQuaHan = dangVay.filter(v => v.kyToiHan && quaHan(v.kyToiHan.NgayDenHan)).length;
+    /* v11.23 (Nguyen: "khi click vào các ô ra chi tiết"): thẻ nào cũng bấm được — mở bảng liệt kê
+       khoản nào góp vào con số đó (cùng kiểu thẻ sổ quỹ .act-quy). */
+    const the = (khoa, nhan, so, mau, phu) => `<div class="act-the" data-the="${khoa}" title="Bấm để xem từng khoản" style="flex:1;min-width:200px;cursor:pointer;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:${mau};">
+      <div style="font-size:12px;color:#5f6368;">${nhan}</div><div style="font-size:20px;font-weight:700;">${so}</div>${phu ? `<div style="font-size:11.5px;color:#5f6368;">${phu}</div>` : ''}</div>`;
+    body.innerHTML = `
+      <div class="toolbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${searchBoxHtml()}
+        ${perm.canCreate ? '<button class="btn" id="btnThemVay" title="Khai khoản vay ĐÃ giải ngân từ trước khi có phần mềm. Vay mới thì lập ở Phiếu thu → Vay ngân hàng, khoản vay tự sinh.">+ Khai khoản vay cũ</button>' : ''}
+        <span class="empty-hint" style="padding:0;margin-left:auto;">Giải ngân: <b>Phiếu thu → 🏦 Vay ngân hàng</b> · Trả nợ: <b>Phiếu chi → 🏦 Trả nợ vay</b>. Nhắc hẹn tự vào chuông 🔔 trước ngày đến hạn.</span>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        ${the('dangvay', 'Đang vay', dangVay.length + ' khoản', '#e8f0fe', ds.length - dangVay.length ? (ds.length - dangVay.length) + ' khoản đã tất toán / huỷ' : '')}
+        ${the('duno', 'Dư nợ gốc', fmtTien(tongDuNo) + ' đ', '#fff8e1', 'số vay − gốc đã trả')}
+        ${the('laicon', 'Lãi còn phải trả', fmtTien(laiCon) + ' đ', '#f1f3f4', 'theo lịch, số NH báo thắng số ước')}
+        ${the('quahan', 'Kỳ quá hạn', soQuaHan ? soQuaHan + ' khoản' : 'không', soQuaHan ? '#fdecea' : '#e6f4ea', soQuaHan ? 'cần lập phiếu chi trả nợ' : '')}
+      </div>
+      <table><thead><tr><th>Khoản vay</th><th>Ngân hàng / TK</th><th>Số vay</th><th>Đã giải ngân</th><th>Dư nợ gốc</th>
+        <th>Lãi đã trả / phải trả</th><th>Kỳ tới hạn</th><th>Lãi suất · kỳ</th><th>Đáo hạn</th><th>Trạng thái</th><th style="width:110px">Thao tác</th></tr></thead>
+      <tbody>${ds.map(v => `<tr class="act-hang-vay" data-id="${v.KhoanVayID}" style="cursor:pointer;" title="Bấm để xem chi tiết">
+        <td><a href="javascript:void(0)" class="act-xem-vay" data-id="${v.KhoanVayID}"><b>${escapeHtml(v.TenKhoanVay)}</b></a>${v.SoHopDong ? `<div style="font-size:11px;color:#5f6368;">HĐ ${escapeHtml(v.SoHopDong)}</div>` : ''}</td>
+        <td>${escapeHtml(v.TenNganHang || '')}${v.SoTaiKhoan ? `<div style="font-size:11px;color:#5f6368;">${escapeHtml(v.SoTaiKhoan)}</div>` : ''}</td>
+        <td style="text-align:right;">${fmtTien(v.SoTienVay)}</td>
+        <td style="text-align:right;${Number(v.daGiaiNgan) < Number(v.SoTienVay) ? 'color:#b06000;' : ''}">${fmtTien(v.daGiaiNgan)}${Number(v.daGiaiNgan) < Number(v.SoTienVay) ? `<div style="font-size:11px;">còn ${fmtTien(Number(v.SoTienVay) - Number(v.daGiaiNgan))}</div>` : ''}</td>
+        <td style="text-align:right;"><b>${fmtTien(v.duNoGoc)}</b></td>
+        <td style="text-align:right;">${fmtTien(v.laiDaTra)} / ${fmtTien(v.laiPhaiTra)}</td>
+        <td>${oKyToiHan(v)}</td>
+        <td>${Number(v.LaiSuatNam)}%/năm · ${v.KyTraLaiThang} th${v.KieuTraGoc === 'chiadeu' ? ' · gốc chia đều' : ' · gốc cuối kỳ'}</td>
+        <td>${fmtDate(v.NgayDaoHan)}</td>
+        <td>${v.TrangThai === 'Đang vay' ? '<span class="badge warn">Đang vay</span>' : `<span class="badge">${escapeHtml(v.TrangThai)}</span>`}</td>
+        <td><button class="btn small secondary act-xem-vay" data-id="${v.KhoanVayID}">Xem lịch</button></td>
+      </tr>`).join('') || '<tr><td colspan="11" class="empty-hint">Chưa có khoản vay nào. Lập <b>Phiếu thu → 🏦 Vay ngân hàng</b> (tự tạo khoản vay), hoặc bấm "+ Khai khoản vay cũ".</td></tr>'}</tbody></table>`;
+    wireTableSearch(body);
+    body.querySelectorAll('.act-xem-vay').forEach(a => a.addEventListener('click', (e) => { e.stopPropagation(); xemKhoanVay(a.dataset.id, perm); }));
+    /* v11.23: bấm BẤT KỲ ô nào trên hàng cũng mở chi tiết (không chỉ tên). Nút/link trong hàng đã
+       stopPropagation ở trên nên không mở hai lần. */
+    body.querySelectorAll('tr.act-hang-vay').forEach(tr => tr.addEventListener('click', () => xemKhoanVay(tr.dataset.id, perm)));
+    body.querySelectorAll('.act-the').forEach(t => t.addEventListener('click', () => xemTheKhoanVay(t.dataset.the, ds, perm)));
+    const bt = body.querySelector('#btnThemVay');
+    if (bt) bt.addEventListener('click', () => formKhoanVayCu(perm));
+  }
+
+  /* v11.23 — bấm một THẺ tóm tắt: liệt kê khoản nào góp vào con số đó, bấm tiếp là vào chi tiết khoản. */
+  function xemTheKhoanVay(khoa, ds, perm) {
+    const dangVay = ds.filter(v => v.TrangThai === 'Đang vay');
+    let tieuDe = '', cot = [], dong = [], tong = null;
+    const lk = (v) => `<a href="javascript:void(0)" class="act-xem-vay" data-id="${v.KhoanVayID}"><b>${escapeHtml(v.TenKhoanVay)}</b></a>${v.TenNganHang ? `<div style="font-size:11px;color:#5f6368;">${escapeHtml(v.TenNganHang)}</div>` : ''}`;
+    if (khoa === 'dangvay') {
+      tieuDe = 'Các khoản đang vay'; cot = ['Khoản vay', 'Số vay', 'Dư nợ gốc', 'Đáo hạn', 'Kỳ tới hạn'];
+      dong = dangVay.map(v => [lk(v), fmtTien(v.SoTienVay), fmtTien(v.duNoGoc), fmtDate(v.NgayDaoHan), oKyToiHan(v)]);
+      const khac = ds.filter(v => v.TrangThai !== 'Đang vay');
+      if (khac.length) dong.push(...khac.map(v => [lk(v) + ` <span class="badge">${escapeHtml(v.TrangThai)}</span>`, fmtTien(v.SoTienVay), fmtTien(v.duNoGoc), fmtDate(v.NgayDaoHan), '—']));
+    } else if (khoa === 'duno') {
+      tieuDe = 'Dư nợ gốc theo khoản'; cot = ['Khoản vay', 'Số vay', 'Gốc đã trả', 'Dư nợ gốc'];
+      dong = dangVay.map(v => [lk(v), fmtTien(v.SoTienVay), fmtTien(v.gocDaTra), `<b>${fmtTien(v.duNoGoc)}</b>`]);
+      tong = ['TỔNG', fmtTien(dangVay.reduce((s, v) => s + Number(v.SoTienVay || 0), 0)), fmtTien(dangVay.reduce((s, v) => s + Number(v.gocDaTra || 0), 0)), `<b>${fmtTien(dangVay.reduce((s, v) => s + Number(v.duNoGoc || 0), 0))}</b>`];
+    } else if (khoa === 'laicon') {
+      tieuDe = 'Lãi còn phải trả theo khoản'; cot = ['Khoản vay', 'Lãi phải trả (cả lịch)', 'Lãi đã trả', 'Còn phải trả'];
+      dong = dangVay.map(v => [lk(v), fmtTien(v.laiPhaiTra), fmtTien(v.laiDaTra), `<b>${fmtTien(Number(v.laiPhaiTra || 0) - Number(v.laiDaTra || 0))}</b>`]);
+      tong = ['TỔNG', fmtTien(dangVay.reduce((s, v) => s + Number(v.laiPhaiTra || 0), 0)), fmtTien(dangVay.reduce((s, v) => s + Number(v.laiDaTra || 0), 0)), `<b>${fmtTien(dangVay.reduce((s, v) => s + Number(v.laiPhaiTra || 0) - Number(v.laiDaTra || 0), 0))}</b>`];
+    } else {
+      tieuDe = 'Kỳ đã quá hạn'; cot = ['Khoản vay', 'Kỳ', 'Đến hạn', 'Quá', 'Lãi', 'Gốc'];
+      dong = dangVay.filter(v => v.kyToiHan && quaHan(v.kyToiHan.NgayDenHan)).map(v => {
+        const k = v.kyToiHan, ngay = Math.round((new Date(homNayISO()) - new Date(k.NgayDenHan)) / 86400000);
+        return [lk(v), 'kỳ ' + k.Ky, fmtDate(k.NgayDenHan), `<b style="color:#c62828;">${ngay} ngày</b>`, fmtTien(k.Lai), fmtTien(k.Goc)];
+      });
+    }
+    const modal = openModal(`<h3>${tieuDe}</h3>
+      <table data-khongtim><thead><tr>${cot.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+      <tbody>${dong.map(r => `<tr>${r.map((c, i) => `<td${i > 0 && /^[\d.,<b>—]/.test(String(c)) ? ' style="text-align:right;"' : ''}>${c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cot.length}" class="empty-hint">Không có khoản nào.</td></tr>`}</tbody>
+      ${tong ? `<tfoot><tr style="font-weight:700;background:#f1f3f4;">${tong.map((c, i) => `<td${i > 0 ? ' style="text-align:right;"' : ''}>${c}</td>`).join('')}</tr></tfoot>` : ''}</table>
+      ${khoa === 'quahan' ? '<div class="empty-hint" style="margin-top:6px;">Lập <b>Phiếu chi → 🏦 Trả nợ vay</b>, chọn khoản, tích đúng kỳ này.</div>' : ''}
+      <div class="modal-actions"><button type="button" class="btn secondary" id="theDong">Đóng</button></div>`);
+    modal.querySelector('#theDong').addEventListener('click', closeModal);
+    modal.querySelectorAll('.act-xem-vay').forEach(a => a.addEventListener('click', () => xemKhoanVay(a.dataset.id, perm)));
+  }
+
+  /* Chi tiết một khoản vay: thông tin, các lần giải ngân, lịch từng kỳ (gõ số NH báo), in. */
+  async function xemKhoanVay(id, perm) {
+    let d;
+    try { d = (await apiGet('/api/khoanvay/' + id)).data; } catch (e) { toast(e.message, 'error'); return; }
+    const v = d.vay, t = d.tomTat;
+    const suaDuoc = perm.canEdit, xoaDuoc = perm.canDelete;
+    /* v11.24: đọc cờ LaiXong/GocXong/KyXong máy chủ gắn (congThucLai.kyXong) — "xong" = đã trả HOẶC
+       không có gì phải trả. Kỳ gốc = 0 hiện "– gốc" xám, không phải "✗ gốc" như còn nợ. */
+    const ttLai = (k) => Number(k.DaTraLai) === 1 ? '<span style="color:#137333;">✓ lãi</span>'
+      : (k.LaiXong ? '<span style="color:#9aa0a6;" title="Kỳ này không có lãi phải trả">– lãi</span>' : '<span style="color:#c62828;">✗ lãi</span>');
+    const ttGoc = (k) => Number(k.DaTraGoc) === 1 ? ' <span style="color:#137333;">✓ gốc</span>'
+      : (k.GocXong ? ' <span style="color:#9aa0a6;" title="Kỳ này không có gốc phải trả">– gốc</span>' : ' <span style="color:#c62828;">✗ gốc</span>');
+    const pcKy = (k) => {
+      const ids = [...new Set([k.PhieuChiLaiID, k.PhieuChiGocID, k.PhieuChiID].filter(Boolean))];
+      return ids.map(pc => `<a href="javascript:void(0)" class="act-ct-xem" data-loai="PC" data-id="${pc}">PC#${pc}</a>`
+        + (xoaDuoc ? ` <button class="btn small danger act-bo-tra" data-pc="${pc}" title="Bỏ đánh dấu đã trả — xoá luôn phiếu chi này">↩</button>` : '')).join(' ');
+    };
+    const xong = (k) => !!Number(k.KyXong);
+    const bangLich = `<table style="font-size:12.5px;" data-khongtim><thead><tr><th>Kỳ</th><th>Đến hạn</th><th>Ngày</th><th>Dư nợ đầu kỳ</th>
+        <th>Lãi dự tính</th><th>Lãi NH báo</th><th>Gốc</th><th>Gốc NH báo</th><th>Đã trả</th><th>Phiếu chi</th>${suaDuoc ? '<th></th>' : ''}</tr></thead>
+      <tbody>${(d.ky || []).map(k => `<tr data-ky="${k.KyTraID}" style="${xong(k) ? 'color:#5f6368;' : (quaHan(k.NgayDenHan) ? 'background:#fff3e0;' : '')}">
+        <td>${k.Ky}</td><td>${fmtDate(k.NgayDenHan)}${!xong(k) && quaHan(k.NgayDenHan) ? ' <span style="color:#c62828;font-size:11px;">quá hạn</span>' : ''}</td>
+        <td style="text-align:right;">${k.SoNgay}</td><td style="text-align:right;">${fmtTien(k.DuNoDauKy)}</td>
+        <td style="text-align:right;">${fmtTien(k.LaiDuTinh)}</td>
+        <td>${suaDuoc && Number(k.DaTraLai) !== 1 ? `<input type="number" class="ky-lai" step="0.01" min="0" value="${k.LaiThucTe == null ? '' : k.LaiThucTe}" placeholder="trống = dự tính" style="width:115px;padding:2px 4px;">` : (k.LaiThucTe == null ? '<span class="empty-hint" style="padding:0;">—</span>' : fmtTien(k.LaiThucTe))}</td>
+        <td style="text-align:right;">${fmtTien(k.GocPhaiTra)}</td>
+        <td>${suaDuoc && Number(k.DaTraGoc) !== 1 ? `<input type="number" class="ky-goc" step="0.01" min="0" value="${k.GocThucTe == null ? '' : k.GocThucTe}" placeholder="trống = dự tính" style="width:115px;padding:2px 4px;">` : (k.GocThucTe == null ? '<span class="empty-hint" style="padding:0;">—</span>' : fmtTien(k.GocThucTe))}</td>
+        <td>${ttLai(k)}${ttGoc(k)}${k.NgayTra ? `<div style="font-size:11px;">${fmtDate(k.NgayTra)}</div>` : ''}</td>
+        <td>${pcKy(k) || '<span class="empty-hint" style="padding:0;">—</span>'}</td>
+        ${suaDuoc ? `<td>${!xong(k) ? '<button class="btn small secondary act-luu-ky" title="Lưu số ngân hàng báo cho kỳ này">💾</button>' : ''}</td>` : ''}
+      </tr>`).join('') || '<tr><td colspan="11" class="empty-hint">Chưa có lịch.</td></tr>'}</tbody></table>`;
+    const bangGN = (d.giaiNgan || []).length ? `<table style="font-size:12.5px;" data-khongtim><thead><tr><th>Ngày</th><th>Phiếu thu</th><th>Số tiền</th><th>Hình thức</th><th>Phiếu chi kèm → NCC</th><th>Diễn giải</th></tr></thead>
+      <tbody>${d.giaiNgan.map(g => `<tr><td>${fmtDate(g.Ngay)}</td>
+        <td>${g.PhieuThuID ? `<a href="javascript:void(0)" class="act-ct-xem" data-loai="PT" data-id="${g.PhieuThuID}"><b>${escapeHtml(g.SoPhieu || '')}</b></a>` : '<span class="empty-hint" style="padding:0;">(phiếu chi đơn, bản cũ)</span>'}</td>
+        <td style="text-align:right;">${fmtTien(g.SoTien)}</td><td>${escapeHtml(g.HinhThuc || '')}</td>
+        <td>${g.SoPhieuChi ? `${escapeHtml(g.SoPhieuChi)} → ${escapeHtml(g.TenNhan || '')}` : '<span class="empty-hint" style="padding:0;">— (tiền về quỹ)</span>'}</td>
+        <td>${escapeHtml(g.DienGiai || '')}</td></tr>`).join('')}</tbody></table>`
+      : '<div class="empty-hint">Chưa có lần giải ngân nào. Lập ở <b>Phiếu thu → 🏦 Vay ngân hàng</b>, chọn đúng khoản vay này.</div>';
+    const modal = openModal(`
+      <h3>🏦 ${escapeHtml(v.TenKhoanVay)} <span style="font-weight:400;font-size:13px;color:#5f6368;">${v.SoHopDong ? 'HĐ ' + escapeHtml(v.SoHopDong) + ' · ' : ''}${v.TrangThai === 'Đang vay' ? '<span class="badge warn">Đang vay</span>' : '<span class="badge">' + escapeHtml(v.TrangThai) + '</span>'}</span></h3>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div><b>Số vay</b> ${fmtTien(v.SoTienVay)} đ · đã giải ngân <b>${fmtTien(d.daGiaiNgan)}</b></div>
+        <div><b>Dư nợ gốc</b> <span style="color:#1a73e8;font-weight:700;">${fmtTien(t.duNoGoc)} đ</span></div>
+        <div><b>Lãi</b> đã trả ${fmtTien(t.laiDaTra)} / phải trả ${fmtTien(t.laiPhaiTra)}</div>
+        <div><b>Gốc</b> đã trả ${fmtTien(t.gocDaTra)} / ${fmtTien(t.gocPhaiTra)}</div>
+      </div>
+      <div class="empty-hint" style="margin-bottom:8px;">Vay ${fmtDate(v.NgayGiaiNgan)} → đáo hạn <b>${fmtDate(v.NgayDaoHan)}</b> · ${Number(v.LaiSuatNam)}%/năm · trả lãi mỗi ${v.KyTraLaiThang} tháng, ngày ${v.NgayTraTrongThang} · gốc ${v.KieuTraGoc === 'chiadeu' ? 'chia đều' : 'cuối kỳ'} · nhắc trước ${v.NhacTruocNgay} ngày
+        · công thức <code>${escapeHtml(v.CongThucLai || d.congThucMacDinh)}</code>${v.GhiChu ? '<br>' + escapeHtml(v.GhiChu) : ''}</div>
+      <div class="toolbar" style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${suaDuoc ? '<button class="btn small secondary" id="kvSua">✏️ Sửa thông tin</button>' : ''}
+        <button class="btn small secondary" id="kvIn">🖨️ In lịch</button>
+        ${xoaDuoc ? '<button class="btn small danger" id="kvXoa">🗑 Xoá khoản vay</button>' : ''}
+        <span class="empty-hint" style="padding:0;margin-left:auto;">Ô <b>NH báo</b>: ngân hàng thu bao nhiêu gõ bấy nhiêu, bấm 💾 — số đó thắng số dự tính và là số đi vào phiếu chi.</span>
+      </div>
+      <h4 style="margin:10px 0 4px;">Các lần giải ngân</h4>${bangGN}
+      <h4 style="margin:12px 0 4px;">Lịch trả lãi / gốc</h4><div style="overflow:auto;max-height:46vh;" id="kvLich">${bangLich}</div>
+      <div class="modal-actions"><button type="button" class="btn secondary" id="kvDong">Đóng</button></div>`);
+    const quayLai = () => xemKhoanVay(id, perm);
+    modal.querySelector('#kvDong').addEventListener('click', closeModal);
+    noiDaySoPhieu(modal, quayLai);
+    modal.querySelectorAll('.act-luu-ky').forEach(b => b.addEventListener('click', async () => {
+      const tr = b.closest('tr');
+      const lai = tr.querySelector('.ky-lai'), goc = tr.querySelector('.ky-goc');
+      try {
+        await apiPut(`/api/khoanvay/${id}/ky/${tr.dataset.ky}`, { laiThucTe: lai ? lai.value : '', gocThucTe: goc ? goc.value : '' });
+        toast('Đã lưu số ngân hàng báo.', 'success'); quayLai();
+      } catch (e) { toast(e.message, 'error'); }
+    }));
+    modal.querySelectorAll('.act-bo-tra').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Bỏ đánh dấu đã trả và XOÁ phiếu chi PC#' + b.dataset.pc + '? Quỹ sẽ cộng lại số tiền đó.')) return;
+      try { const kq = await apiDelete(`/api/khoanvay/${id}/tra/${b.dataset.pc}`); toast(`Đã gỡ ${kq.data ? kq.data.soKyGo : ''} kỳ và xoá phiếu chi.` + (kq.data && kq.data.trangThai === 'Đang vay' && v.TrangThai !== 'Đang vay' ? ' Khoản vay quay về ĐANG VAY.' : ''), 'success'); quayLai(); }
+      catch (e) { toast(e.message, 'error'); }
+    }));
+    modal.querySelector('#kvIn').addEventListener('click', () => printHtml(`Lich tra no - ${v.TenKhoanVay}`,
+      `<h2 style="text-align:center;">LỊCH TRẢ NỢ VAY</h2><p><b>${escapeHtml(v.TenKhoanVay)}</b>${v.SoHopDong ? ' — HĐ ' + escapeHtml(v.SoHopDong) : ''} · số vay ${fmtTien(v.SoTienVay)} đ · ${Number(v.LaiSuatNam)}%/năm · vay ${fmtDate(v.NgayGiaiNgan)} → ${fmtDate(v.NgayDaoHan)}</p>
+       <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%;font-size:12px;"><thead><tr><th>Kỳ</th><th>Đến hạn</th><th>Ngày</th><th>Dư nợ đầu kỳ</th><th>Lãi phải trả</th><th>Gốc phải trả</th><th>Đã trả</th></tr></thead>
+       <tbody>${(d.ky || []).map(k => `<tr><td>${k.Ky}</td><td>${fmtDate(k.NgayDenHan)}</td><td style="text-align:right;">${k.SoNgay}</td><td style="text-align:right;">${fmtTien(k.DuNoDauKy)}</td>
+         <td style="text-align:right;">${fmtTien(k.LaiThucTe != null ? k.LaiThucTe : k.LaiDuTinh)}</td><td style="text-align:right;">${fmtTien(k.GocThucTe != null ? k.GocThucTe : k.GocPhaiTra)}</td>
+         <td>${Number(k.DaTraLai) === 1 ? 'lãi ✓ ' : ''}${Number(k.DaTraGoc) === 1 ? 'gốc ✓' : ''}</td></tr>`).join('')}</tbody>
+       <tfoot><tr style="font-weight:700;"><td colspan="4" style="text-align:right;">TỔNG</td><td style="text-align:right;">${fmtTien(t.laiPhaiTra)}</td><td style="text-align:right;">${fmtTien(t.gocPhaiTra)}</td><td></td></tr></tfoot></table>`,
+      { khoGiay: 'A4', chieuGiay: 'doc' }));
+    const bSua = modal.querySelector('#kvSua');
+    if (bSua) bSua.addEventListener('click', () => formSuaKhoanVay(v, perm, quayLai));
+    const bXoa = modal.querySelector('#kvXoa');
+    if (bXoa) bXoa.addEventListener('click', async () => {
+      if (!confirm(`Xoá khoản vay "${v.TenKhoanVay}"? Chỉ xoá được khi chưa có phiếu thu/chi nào nối vào.`)) return;
+      try { await apiDelete('/api/khoanvay/' + id); closeModal(); toast('Đã xoá.', 'success'); renderKhoanVay(perm); }
+      catch (e) { toast(e.message, 'error'); }
+    });
+  }
+
+  /* Sửa phần KHÔNG ảnh hưởng số (tên, HĐ, tài khoản, nhắc, trạng thái, ghi chú). Số tiền / ngày /
+     lãi suất chỉ đổi được khi chưa trả kỳ nào — backend chặn và nói rõ. */
+  function formSuaKhoanVay(v, perm, quayLai) {
+    const modal = openModal(`
+      <h3>Sửa khoản vay</h3><form id="fSuaVay"><div class="form-grid">
+        <div class="form-row"><label>Tên khoản vay *</label><input name="tenKhoanVay" required value="${escapeHtml(v.TenKhoanVay)}"></div>
+        <div class="form-row"><label>Số hợp đồng</label><input name="soHopDong" value="${escapeHtml(v.SoHopDong || '')}"></div>
+        <div class="form-row"><label>Tài khoản ngân hàng bị trừ khi trả nợ</label><select name="taiKhoanNHID"><option value="">-- chọn --</option>${dm.nganHang.map(t => `<option value="${t.TaiKhoanNHID}" ${String(v.TaiKhoanNHID) === String(t.TaiKhoanNHID) ? 'selected' : ''}>${escapeHtml(t.TenNganHang + ' — ' + t.SoTaiKhoan)}</option>`).join('')}</select></div>
+        <div class="form-row"><label>Nhắc trước (ngày)</label><input type="number" name="nhacTruocNgay" min="0" value="${v.NhacTruocNgay}"></div>
+        <div class="form-row"><label>Trạng thái</label><select name="trangThai">${['Đang vay', 'Đã tất toán', 'Đã huỷ'].map(s => `<option ${v.TrangThai === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <div class="form-row"><label>Số tiền vay</label><input type="number" name="soTienVay" step="0.01" value="${v.SoTienVay}"></div>
+        <div class="form-row"><label>Ngày vay</label><input type="date" name="ngayGiaiNgan" value="${v.NgayGiaiNgan}"></div>
+        <div class="form-row"><label>Đáo hạn</label><input type="date" name="ngayDaoHan" value="${v.NgayDaoHan}"></div>
+        <div class="form-row"><label>Lãi suất %/năm</label><input type="number" name="laiSuatNam" step="0.01" value="${v.LaiSuatNam}"></div>
+        <div class="form-row"><label>Trả lãi mỗi … tháng</label><input type="number" name="kyTraLaiThang" min="1" value="${v.KyTraLaiThang}"></div>
+        <div class="form-row"><label>Ngày trả trong tháng</label><input type="number" name="ngayTraTrongThang" min="1" max="31" value="${v.NgayTraTrongThang}"></div>
+        <div class="form-row"><label>Trả gốc</label><select name="kieuTraGoc"><option value="cuoiky" ${v.KieuTraGoc !== 'chiadeu' ? 'selected' : ''}>Cuối kỳ</option><option value="chiadeu" ${v.KieuTraGoc === 'chiadeu' ? 'selected' : ''}>Chia đều</option></select></div>
+      </div>
+      <div class="form-row"><label>Công thức lãi</label><input name="congThucLai" value="${escapeHtml(v.CongThucLai || '')}" placeholder="trống = mặc định"></div>
+      <div class="form-row"><label>Ghi chú</label><input name="ghiChu" value="${escapeHtml(v.GhiChu || '')}"></div>
+      <div class="empty-hint">Đổi số tiền / ngày / lãi suất / công thức sẽ <b>sinh lại lịch</b> — chỉ được khi chưa trả kỳ nào.</div>
+      <div class="modal-actions"><button type="button" class="btn secondary" id="svHuy">Hủy</button><button type="submit" class="btn">Lưu</button></div></form>`);
+    modal.querySelector('#svHuy').addEventListener('click', () => quayLai());
+    modal.querySelector('#fSuaVay').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target), p = {};
+      fd.forEach((val, k) => { p[k] = val; });
+      try { const kq = await apiPut('/api/khoanvay/' + v.KhoanVayID, p); toast(kq.data && kq.data.sinhLaiLich ? `Đã lưu và sinh lại lịch (${kq.data.soKy} kỳ).` : 'Đã lưu.', 'success'); quayLai(); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  /* Khai khoản vay CŨ (đã giải ngân trước khi có phần mềm) — có nút "Xem thử lịch" trước khi lưu. */
+  function formKhoanVayCu(perm) {
+    const modal = openModal(`
+      <h3>Khai khoản vay cũ</h3>
+      <div class="empty-hint" style="margin-bottom:6px;">Dành cho khoản <b>đã giải ngân từ trước</b>. Vay mới thì lập ở <b>Phiếu thu → 🏦 Vay ngân hàng</b> để có chứng từ tiền vào.</div>
+      <form id="fVayCu"><div class="form-grid">
+        <div class="form-row"><label>Tên khoản vay *</label><input name="tenKhoanVay" required></div>
+        <div class="form-row"><label>Số hợp đồng</label><input name="soHopDong"></div>
+        <div class="form-row"><label>Số tiền vay *</label><input type="number" name="soTienVay" step="0.01" min="0" required></div>
+        <div class="form-row"><label>Tài khoản ngân hàng</label><select name="taiKhoanNHID"><option value="">-- chọn --</option>${dm.nganHang.map(t => `<option value="${t.TaiKhoanNHID}">${escapeHtml(t.TenNganHang + ' — ' + t.SoTaiKhoan)}</option>`).join('')}</select></div>
+        <div class="form-row"><label>Ngày vay *</label><input type="date" name="ngayGiaiNgan" required></div>
+        <div class="form-row"><label>Đáo hạn *</label><input type="date" name="ngayDaoHan" required></div>
+        <div class="form-row"><label>Lãi suất %/năm *</label><input type="number" name="laiSuatNam" step="0.01" min="0" required></div>
+        <div class="form-row"><label>Trả lãi mỗi … tháng</label><input type="number" name="kyTraLaiThang" min="1" value="1"></div>
+        <div class="form-row"><label>Ngày trả trong tháng</label><input type="number" name="ngayTraTrongThang" min="1" max="31" placeholder="trống = theo ngày vay"></div>
+        <div class="form-row"><label>Trả gốc</label><select name="kieuTraGoc"><option value="cuoiky">Cuối kỳ</option><option value="chiadeu">Chia đều</option></select></div>
+        <div class="form-row"><label>Nhắc trước (ngày)</label><input type="number" name="nhacTruocNgay" min="0" value="5"></div>
+      </div>
+      <div class="form-row"><label>Công thức lãi (trống = <code>DuNo * LaiSuat / 100 / 365 * SoNgay</code>)</label><input name="congThucLai" placeholder="Biến: DuNo, SoTienVay, LaiSuat, SoNgay, SoThang"></div>
+      <div class="form-row"><label>Ghi chú</label><input name="ghiChu"></div>
+      <div id="vcThu" class="empty-hint"></div>
+      <div class="modal-actions"><button type="button" class="btn secondary" id="vcHuy">Hủy</button><button type="button" class="btn secondary" id="vcXemThu">👁 Xem thử lịch</button><button type="submit" class="btn">Lưu</button></div></form>`);
+    modal.querySelector('#vcHuy').addEventListener('click', closeModal);
+    const doc = () => { const fd = new FormData(modal.querySelector('#fVayCu')), p = {}; fd.forEach((val, k) => { p[k] = val; }); return p; };
+    modal.querySelector('#vcXemThu').addEventListener('click', async () => {
+      try {
+        const kq = (await apiPost('/api/khoanvay/thu-cong-thuc', doc())).data;
+        modal.querySelector('#vcThu').innerHTML = `<b>${kq.lich.length} kỳ</b> · tổng lãi <b>${fmtTien(kq.tongLai)}</b> · tổng gốc <b>${fmtTien(kq.tongGoc)}</b><br>`
+          + kq.lich.slice(0, 6).map(k => `kỳ ${k.Ky} ${fmtDate(k.NgayDenHan)}: lãi ${fmtTien(k.LaiDuTinh)}${Number(k.GocPhaiTra) > 0 ? ' + gốc ' + fmtTien(k.GocPhaiTra) : ''}`).join(' · ')
+          + (kq.lich.length > 6 ? ' · …' : '');
+      } catch (e) { modal.querySelector('#vcThu').innerHTML = `<span style="color:#c62828;">${escapeHtml(e.message)}</span>`; }
+    });
+    modal.querySelector('#fVayCu').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { const kq = await apiPost('/api/khoanvay', doc()); closeModal(); toast(`Đã tạo khoản vay (${kq.data.soKy} kỳ).`, 'success'); renderKhoanVay(perm); }
+      catch (err) { toast(err.message, 'error'); }
+    });
+  }
+
+  return { render, getTabs, soChiTietKH, nhanGuiMau, bangCongNoHtml, soChiTietQuy };   // v11.38: Dashboard bấm thẻ quỹ ⇒ sổ quỹ
 })();

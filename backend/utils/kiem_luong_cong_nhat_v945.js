@@ -276,7 +276,25 @@ const T = (them, cfg, cc) => tinhLuongV945(Object.assign({}, goc, them), cfg || 
   kiem('v9.72 chuyen can: co mat 30 => nghi 1 => van 300k (chua dat bac 0)', CCN({ soNgayCoMat: 30 }).thuong === 300000);
   kiem('v9.72 chuyen can: co mat 28 => nghi 3 => 0 (qua moi bac)', CCN({ soNgayCoMat: 28 }).thuong === 0);
   kiem('v9.72 chuyen can: thang 30 ngay, 1 le chung, co mat 29 => nghi 0 => 500k', CCN({ soNgayThang: 30, soNgayLeThang: 1, soNgayCoMat: 29 }).thuong === 500000);
-  kiem('v9.72 chuyen can: khong co soNgayCoMat => dung ROUND(ngay di lam) (TV 0 + CT 27 => nghi 4 => 0)', CCN({}).thuong === 0 && CCN({ congChinhThuc: 31 }).thuong === 500000);
+  kiem('v9.72 chuyen can: khong co soNgayCoMat => lui ve ngay di lam (TV 0 + CT 27 => nghi 4 => 0)', CCN({}).thuong === 0 && CCN({ congChinhThuc: 31 }).thuong === 500000);
+  /* 🔴 v10.73 (Nguyen 7/12/2026: "Thuong chuyen can dua theo SO CONG, co the ban dang lay SO NGAY CHAM").
+     Dung the that: `soNgayCoMat` DEM DONG cham cong nen mot ngay NUA BUOI van tinh tron 1 ngay co mat
+     => nghi ra THIEU => thuong CAO HON thuc te. Nay uu tien `soCongCoMat` = TONG CONG.
+     Bon phep duoi day la bon cho de sai nhat. */
+  console.log('\n  --- v10.73: chuyen can theo SO CONG, khong phai so ngay cham ---');
+  kiem('🔴 thang 31: 29 ngay du + 2 ngay NUA BUOI = 30 cong => nghi 1 => 300k (truoc day: dem 31 dong => nghi 0 => 500k)',
+    (() => { const x = CCN({ soNgayCoMat: 31, soCongCoMat: 30 }); return x.thuong === 300000 && x.soNgayNghi === 1; })());
+  kiem('di du 31 ngay tron (31 cong) => nghi 0 => 500k (khong lam thiet nguoi di du)',
+    (() => { const x = CCN({ soNgayCoMat: 31, soCongCoMat: 31 }); return x.thuong === 500000 && x.soNgayNghi === 0; })());
+  kiem('nua ngay le: 28 du + 1 nua buoi = 28,5 cong => nghi 2,5 => 0 (qua bac 2)',
+    (() => { const x = CCN({ soNgayCoMat: 29, soCongCoMat: 28.5 }); return x.soNgayNghi === 2.5 && x.thuong === 0; })());
+  kiem('🔴 KHONG co soCongCoMat (may chu chua copy payroll.js moi) => lui ve soNgayCoMat, GIU hanh vi cu',
+    CCN({ soNgayCoMat: 31 }).thuong === 500000);
+  kiem('so thuc khong lam hong bac: 30 − 0 − 28,5 ra dung 1,5 (khong phai 1,4999999)',
+    CCN({ soNgayThang: 30, soCongCoMat: 28.5 }).soNgayNghi === 1.5);
+  /* Phep cho chinh ham `ngayChuyenCanThang` (nam trong routes/payroll.js, can mock CSDL de nap) dat o
+     `kiem_nghi_phep_le_chuyen_can.js` — file do da co san co che nap payroll that. KHONG require thang
+     o day: nap hong la bo kiem nay do oan, ma bo kiem luon do thi khong ai doc nua (CLAUDE.md §2). */
   kiem('v9.55 bac cu (SoCong) van chay luat cu: 28 cong => 300k; soNgayNghi null', (() => { const x = T({ KieuThuong: 'ChuyenCan', bacChuyenCan: [{ SoCong: 28, TienThuong: 300000 }, { SoCong: 30, TienThuong: 500000 }], congChinhThuc: 28, soNgayThang: 31 }); return x.thuong === 300000 && x.soNgayNghi === null; })());
   kiem('KPI: chua cham => thuong 0 + co chuaDanhGiaKPI (khong bia 100 diem)', (() => { const x = T({ diemKPI: null }); return x.thuong === 0 && x.chuaDanhGiaKPI === true; })());
   kiem('KPI 50 diem => nua quy', T({ diemKPI: 50 }).thuong === 1350000);

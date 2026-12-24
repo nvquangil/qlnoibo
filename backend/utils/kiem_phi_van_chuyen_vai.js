@@ -234,6 +234,44 @@ kiem('🔴 DA GOP vao CAI_DAT_DAY_DU.sql',
        mm ? mm[1] : '(khong thay)');
 });
 
+/* ================================================================================================
+   MUC 9 — v10.80: HIEN SAN CUOC VAN CHUYEN CUA NCC VAO FORM NHAP KHO VAI
+
+   Nguyen 8/12/2026: *"cho cuoc van chuyen neu danh muc ncc da dien cuoc van chuyen thi hien thi ra
+   luon co the sua duoc hoac danh tay"*.
+
+   🔴 Nghiep vu DA CO tu v9.36 (o trong => may chu tu ap don gia NCC). v10.80 chi them phan NHIN
+   THAY. Phep kiem quan trong nhat o day: man hinh KHONG duoc tu tinh lai luat "lech don vi thi
+   khong ap" — phai goi lai route, route goi lai phiVCTheoNCC. Hai ban luat la hien mot dang, ghi
+   mot neo (CLAUDE.md §0.2).
+   ============================================================================================== */
+console.log('\n=== 9. v10.80: dien san cuoc VC theo NCC vao form nhap ===');
+kiem('khovai.js co route GET /ncc/:nccId/phivc (chi DOC)',
+  /router\.get\('\/ncc\/:nccId\/phivc'/.test(khovai));
+kiem('🔴 route do GOI LAI phiVCTheoNCC — khong tu viet lai luat lech don vi',
+  /const kq = phiVCTheoNCC\(rn, req\.query\.donViTinhGia\);/.test(khovai));
+kiem('chua chay migration_v888 => tra coCot:false, KHONG nem loi ra man',
+  /coCotPhiVCNhaCungCap\(pool\)\)\) return res\.json\(\{ success: true, data: \{ donGia: 0, lyDo: '', coCot: false \} \}\)/.test(khovai));
+kiem('man hinh co ham dien san dungchung cho ca form Tao va Sua',
+  /async function dienPhiVCTheoNCC\(modal\)/.test(feKho));
+kiem('🔴 CHI dien o TRONG hoac o chinh minh da dien — khong de so go tay / ban chup cua cay da nhap',
+  /if \(o\.value === '' \|\| o\.dataset\.tuNcc === '1'\) \{ o\.value = so; o\.dataset\.tuNcc = '1'; \}/.test(feKho));
+kiem('doi NCC hoac doi "Don gia tinh theo" deu nap lai',
+  /\['\[name="nccId"\]', '\[name="donViTinhGia"\]'\]\.forEach/.test(feKho)
+  && (feKho.match(/dienPhiVCTheoNCC\(modal\)/g) || []).length >= 4);
+kiem('them dong cay moi cung duoc dien san',
+  /insertAdjacentHTML\('beforeend', rowTemplate\(\)\);[\s\S]{0,120}dienPhiVCTheoNCC\(modal\)/.test(feKho));
+kiem('🔴 man hinh KHONG tu so sanh PhiVanChuyenDVT (do la luat cua backend)',
+  !/PhiVanChuyenDVT/.test(feKho));
+kiem('loi mang KHONG chan nhap kho — lui ve hanh vi cu',
+  /catch \(e\) \{ d = \{ donGia: 0, lyDo: '', coCot: true \}; \}/.test(feKho));
+kiem('co o ghi chu noi ro dang lay cuoc cua NCC nao / vi sao khong ap duoc',
+  /id="phivcGhiChu"/.test(feKho) && /theo danh mục NCC/.test(feKho));
+{
+  const mk = html.match(/module\.khovai\.js\?v=([\d.]+)/);
+  kiem('index.html bump module.khovai.js?v >= 10.80', !!mk && parseFloat(mk[1]) >= 10.80, mk ? mk[1] : '(khong thay)');
+}
+
 function ketLuan() {
   console.log('\n' + '='.repeat(70));
   console.log(sai === 0 ? `✅ ${dat} phep DAT, 0 sai` : `❌ ${sai} SAI / ${dat + sai} phep`);

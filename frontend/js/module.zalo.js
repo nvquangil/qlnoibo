@@ -154,6 +154,24 @@ window.ModuleZalo = (function () {
       .zl-anhphieu table{border-collapse:collapse;width:100%;margin-top:10px;table-layout:fixed;}
       .zl-anhphieu th,.zl-anhphieu td{border:1px solid #999;padding:3px 4px;font-size:11.5px;text-align:left;word-wrap:break-word;overflow-wrap:anywhere;}
       .zl-anhphieu th{background:#f0f2f5;}
+      /* v10.46 - BANG DAU PHIEU PHAI THOAT table-layout:fixed (Nguyen 2/12: "anh gui vao tin nhan bi loi cot").
+         table-layout:fixed o tren la de TEN HANG dai trong bang chi tiet xuong dong thay vi keo gian bang.
+         Nhung .phieu-form th (style.css) khai width:1% + white-space:nowrap - meo "co dung be rong chu"
+         CHI chay voi table-layout:auto. Dinh fixed thi 1% la 1% THAT cua 794px ~ 7px, nowrap het tac dung noi,
+         nhan "So phieu / Khach hang / Dia chi..." bi cat con mot net. Ban in khong dinh vi khong co fixed.
+         => tra rieng bang dau phieu ve auto, de anh giong het ban in.
+         !!! KHOI NAY NAM TRONG TEMPLATE LITERAL: tuyet doi KHONG dat dau backtick trong comment
+             (backtick dong chuoi lai, chu tieng Viet thanh ma JS => ca file khong parse duoc,
+              man Zalo bao "Chua nap module.zalo.js"). Da tra gia 2/12. */
+      .zl-anhphieu table.phieu-form{table-layout:auto;}
+      .zl-anhphieu .phieu-form th{width:auto;white-space:nowrap;}
+      /* Hop dung anh LUON rong 794px, nhung no nam trong trang that nen van an @media cua style.css:
+         cua so hep (laptop nho / ban /m) co luat "th,td {display:block}" lam anh gui khach xep doc va
+         mat vien. Huy luat do trong hop dung anh - be rong anh khong lien quan gi toi be rong cua so. */
+      @media (max-width:760px){
+        .zl-anhphieu .phieu-form th,.zl-anhphieu .phieu-form td{display:table-cell;width:auto;border:1px solid #999;}
+        .zl-anhphieu .phieu-form th{width:1%;white-space:nowrap;}
+      }
       .zl-anhphieu h2{margin:0 0 4px;font-size:17px;} .zl-anhphieu h3{margin:18px 0 4px;}
       .zl-anhphieu .p-letterhead{text-align:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px;}
       .zl-anhphieu .p-company{font-size:16px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;}
@@ -606,7 +624,7 @@ window.ModuleZalo = (function () {
           <div class="ten">${laGhim(h) ? '<span class="zl-im" title="Ghim trên Zalo">📌</span> ' : ''}${esc(h.TenHienThi || (h.LaNhom ? 'Nhóm ' + h.ThreadID : 'Người dùng ' + h.ThreadID))}${tatTBHtml(h)}${laLuuTru(h) ? ' <span class="zl-im" title="Đã lưu trữ trên Zalo">🗄️</span>' : ''}</div>
           ${h.TenZalo && chuanTen(h.TenZalo) !== chuanTen(h.TenHienThi) ? `<div class="tz" title="Tên Zalo của người này (tên trên là biệt danh bạn đặt)">Zalo: ${esc(h.TenZalo)}</div>` : ''}
           <div class="cuoi">${esc(chuTinCuoi(h.TinCuoi))}</div>
-          ${nhanZaloHtml(h)}${h.KhachHangID ? `<div class="kh">🏷️ ${esc(h.TenKhachHang)}</div>` : ''}
+          ${nhanZaloHtml(h)}${h.KhachHangID ? `<div class="kh">🏷️ ${esc(h.TenKhachHang)}${h.KhachSuyRa ? ' <span style="opacity:.7;font-weight:400;">(theo nhóm cùng tên)</span>' : ''}</div>` : ''}
         </div>
         <div style="text-align:right;font-size:11px;color:#5f6368;flex:none;">${esc(gioNgan(h.TinCuoiLuc))}${Number(h.ChuaDoc) > 0 ? `<div class="zl-badge" style="margin-top:3px;${tatTB(h) ? 'background:#9aa0a6;' : ''}">${Number(h.ChuaDoc)}</div>` : ''}</div>
       </div>`).join('') + linkLuuTru;
@@ -1149,12 +1167,18 @@ window.ModuleZalo = (function () {
     });
     const luu = async (id) => {
       const r = await apiPost(API + '/hoithoai/' + encodeURIComponent(tid) + '/khach', { khachHangId: id, sdtZalo: goiY.sdtZalo || null });
-      ht.KhachHangID = r.data ? r.data.KhachHangID : null; ht.TenKhachHang = r.data ? r.data.TenKhachHang : null;
-      ds.forEach(h => { if (h.ThreadID === tid) { h.KhachHangID = ht.KhachHangID; h.TenKhachHang = ht.TenKhachHang; } });
+      /* v10.67: bỏ gắn ở nhóm mà NGƯỜI KHÁC đã gắn thì máy chủ trả `suyRa` — nhóm vẫn còn khách đó.
+         Hiện lại đúng sự thật ngay (đừng để trống rồi tải lại thấy hiện nguyên) và nói rõ bằng toast. */
+      const sr = r.suyRa || null;
+      ht.KhachHangID = r.data ? r.data.KhachHangID : (sr ? sr.KhachHangID : null);
+      ht.TenKhachHang = r.data ? r.data.TenKhachHang : (sr ? sr.TenKhachHang : null);
+      ht.KhachSuyRa = !r.data && !!sr;
+      ds.forEach(h => { if (h.ThreadID === tid) { h.KhachHangID = ht.KhachHangID; h.TenKhachHang = ht.TenKhachHang; h.KhachSuyRa = ht.KhachSuyRa; } });
       congNoTheoThread.delete(tid);   // v10.43: khách đổi ⇒ công nợ cũ vô nghĩa
       closeModal(); veTrai(); veGiua(); donCho = []; taiDonCho().then(vePhai).catch(() => {}); vePhai();
       taiCongNo(true);
-      toast(id ? 'Đã gắn khách ' + ht.TenKhachHang + '.' : 'Đã bỏ gắn.', 'success');
+      if (id) toast('Đã gắn khách ' + ht.TenKhachHang + '.', 'success');
+      else toast(r.canhBao || 'Đã bỏ gắn.', r.canhBao ? 'error' : 'success');
     };
     m.querySelectorAll('.zl-gy').forEach(b => b.addEventListener('click', () => luu(Number(b.dataset.id)).catch(e => toast(e.message, 'error'))));
     m.querySelector('#zlKhHuy').onclick = () => closeModal();
@@ -1254,8 +1278,8 @@ window.ModuleZalo = (function () {
     if (!ht || !tenKhachCua(ht)) return '';
     const c = congNoTheoThread.get(ht.ThreadID);
     const than = `<span class="zl-congno">${c ? chuCongNo(c.d) : '<span style="color:#9aa0a6;">đang tính…</span>'}</span> <a href="#" class="zl-congno-lai" title="Tính lại công nợ" style="font-size:12px;text-decoration:none;">↻</a>`;
-    return kieu === 'dau' ? ` · 💰 Nợ: ${than} · <a href="#" class="zl-congno-gui" style="font-size:12px;" title="Xuất file công nợ (tổng hợp / chi tiết, đến ngày) gửi thẳng cho khách">📊 gửi file</a>` : `<div style="font-size:13px;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">💰 Công nợ hiện tại: ${than}
-      <span style="flex:1;"></span><button type="button" class="btn small secondary zl-congno-gui" title="Xuất file Excel công nợ (tổng hợp / chi tiết, đến ngày) và gửi thẳng cho khách qua Zalo">📊 Gửi file công nợ</button></div>`;
+    return kieu === 'dau' ? ` · 💰 Nợ: ${than} · <a href="#" class="zl-congno-gui" style="font-size:12px;" title="Chụp ảnh sổ công nợ (tổng hợp / chi tiết, đến ngày) gửi thẳng cho khách qua Zalo">📸 gửi ảnh công nợ</a>` : `<div style="font-size:13px;margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">💰 Công nợ hiện tại: ${than}
+      <span style="flex:1;"></span><button type="button" class="btn small secondary zl-congno-gui" title="Chụp ảnh sổ công nợ (tổng hợp / chi tiết, đến ngày) và gửi thẳng cho khách qua Zalo">📸 Gửi ảnh công nợ</button></div>`;
   }
   function ganCongNoLai(o) {
     o.querySelectorAll('.zl-congno-lai').forEach(a => a.addEventListener('click', (e) => { e.preventDefault(); taiCongNo(true); }));
@@ -1264,31 +1288,58 @@ window.ModuleZalo = (function () {
   /* v10.43 (Nguyen 1/12: "Từ hộp thoại Zalo có chỗ xuất file công nợ đến ngày. Lựa chọn chi tiết hay tổng hợp rồi gửi
      file luôn không phải lưu ra"): hộp chọn đến ngày + kiểu + lời nhắn → máy chủ dựng Excel (congno.js) và gửi thẳng
      vào hội thoại; có thêm nút tải về xem trước (không bắt buộc). */
+  /* ================================================================================================
+     v11.05 — ẢNH CÔNG NỢ = CHỤP ĐÚNG BẢNG CỦA MÀN CÔNG NỢ, KHÔNG DỰNG LẠI.
+
+     Nguyen 21/12/2026: *"ảnh phiếu bán hàng có sẵn rồi sao phải dựng lại ảnh cno. dùng chức năng
+     chụp màn hình bảng thể hiện công nợ rồi gửi"*.
+
+     🔴 ĐÚNG. v10.96 dựng một bảng HTML THỨ HAI ngay tại đây (~70 dòng) trong khi màn Công nợ đã có
+     bảng của nó. Hậu quả lộ ra trong vòng một ngày: màn tô nền vàng dòng gửi mẫu + có câu chú
+     thích, bảng kia thì không — phải đi vá riêng ở v11.04. Nay bỏ hẳn, đi đúng đường mà ẢNH PHIẾU
+     BÁN HÀNG vẫn đi: gọi hàm dựng của phân hệ sở hữu nó rồi chụp.
+         ảnh phiếu BH : ModuleKhoHang.htmlPhieuBanHangDayDu() → guiAnhTuHtml()
+         ảnh công nợ  : ModuleCongNo.bangCongNoHtml()        → guiAnhTuHtml()
+
+     Máy còn bản module.congno.js cũ (chưa export) ⇒ nói THẲNG phải copy lại file nào, không dựng
+     tạm một bảng khác — dựng tạm là lại đẻ ra đúng cái vừa bỏ (§0.1-4 + §0.2).
+     ================================================================================================ */
+  function htmlCongNoKhach(d) {
+    const mcn = window.ModuleCongNo;
+    if (!mcn || typeof mcn.bangCongNoHtml !== 'function') {
+      throw new Error('module.congno.js chưa có bangCongNoHtml — copy lại frontend\\js\\module.congno.js (v11.05) rồi Ctrl+F5.');
+    }
+    return mcn.bangCongNoHtml(d, d.ten, { choAnh: true });
+  }
+
   function moGuiCongNo() {
     if (!ht || !tenKhachCua(ht)) { toast('Gắn khách hàng cho hội thoại này trước.', 'error'); return; }
     const hThread = ht;
     const d0 = new Date(); const pad = (n) => String(n).padStart(2, '0');
     const homNay = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`;
     const kh = tenKhachCua(ht);
-    const m = openModal(`<h3>📊 Gửi file công nợ — ${esc(kh)}</h3>
+    const m = openModal(`<h3>📊 Gửi ảnh công nợ — ${esc(kh)}</h3>
       <div class="form-row"><label>Tính đến ngày</label><input type="date" id="zlCnNgay" value="${homNay}" max="${homNay}"></div>
-      <div class="form-row"><label>Kiểu file</label>
-        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="tonghop" checked> <b>Tổng hợp</b> — một trang: tổng bán, đã thu, hàng trả, điều chỉnh, <b>còn nợ đến ngày</b> + diễn biến theo tháng</label>
-        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="chitiet"> <b>Chi tiết</b> — sổ chi tiết công nợ (từng chứng từ, luỹ kế) + từng dòng hàng của phiếu bán + từng phiếu thu</label></div>
+      ${/* v11.05: ẢNH luôn là SỔ CÔNG NỢ (chụp đúng bảng của màn Công nợ). Hai lựa chọn dưới đây
+           nay CHỈ áp cho file Excel tải về — để nhãn "Kiểu ảnh" là nói dối người dùng. */''}
+      <div class="empty-hint" style="text-align:left;margin-bottom:4px;">📸 <b>Ảnh gửi khách</b> là <b>sổ công nợ</b> — đúng bảng anh đang xem ở phân hệ Công nợ (từng chứng từ, luỹ kế, dòng gửi mẫu).</div>
+      <div class="form-row"><label>Kiểu file Excel</label>
+        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="tonghop" checked> <b>Tổng hợp</b> — một trang: tổng bán, đã thu, hàng trả, điều chỉnh, <b>còn nợ đến ngày</b> + diễn biến theo tháng <i>(chỉ ảnh hưởng file Excel)</i></label>
+        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="chitiet"> <b>Chi tiết</b> — sổ chi tiết công nợ (từng chứng từ, luỹ kế) + từng dòng hàng của phiếu bán + từng phiếu thu <i>(chỉ ảnh hưởng file Excel)</i></label></div>
       <div class="form-row"><label>Lời nhắn gửi kèm</label><textarea id="zlCnChu" style="width:100%;min-height:90px;"></textarea></div>
       <div class="empty-hint" style="text-align:left;">Số liệu lấy từ đúng sổ công nợ của phân hệ Công nợ (Bán + điều chỉnh − đã thu − hàng trả lại). File gửi vào ${ht.LaNhom ? '<b>NHÓM</b> — mọi người trong nhóm đều tải được' : 'hội thoại với khách'}.</div>
       <div class="modal-actions">
         <button type="button" class="btn secondary" id="zlCnHuy">Đóng</button>
-        <a class="btn secondary" id="zlCnTai" href="#" target="_blank" rel="noopener" title="Tải file về máy để xem trước (không bắt buộc)">⬇️ Tải về xem</a>
+        <a class="btn secondary" id="zlCnTai" href="#" target="_blank" rel="noopener" title="Tải file về máy để xem trước (không bắt buộc)">⬇️ Tải Excel (mình xem)</a>
         <span style="flex:1;"></span>
-        <button type="button" class="btn" id="zlCnGui">📨 Gửi cho khách qua Zalo</button></div>`);
+        <button type="button" class="btn" id="zlCnGui">📨 Gửi ảnh cho khách qua Zalo</button></div>`);
     const oNgay = m.querySelector('#zlCnNgay'), oChu = m.querySelector('#zlCnChu'), aTai = m.querySelector('#zlCnTai');
     const kieu = () => (m.querySelector('input[name="zlCnKieu"]:checked') || {}).value || 'tonghop';
     const ddmmyyyy = (s) => { const x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return x ? `${x[3]}/${x[2]}/${x[1]}` : ''; };
     let chuTuSoan = false;
     const capNhat = () => {
       const ng = oNgay.value || homNay;
-      if (!chuTuSoan) oChu.value = `Em gửi anh/chị bảng công nợ ${kieu() === 'tonghop' ? 'tổng hợp' : 'chi tiết'} tính đến ngày ${ddmmyyyy(ng)}. Anh/chị kiểm tra giúp em ạ.`;
+      if (!chuTuSoan) oChu.value = `Em gửi anh/chị sổ công nợ tính đến ngày ${ddmmyyyy(ng)}. Anh/chị kiểm tra giúp em ạ.`;
       aTai.href = API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID) + '/congno/excel?denNgay=' + encodeURIComponent(ng) + '&kieu=' + kieu();
     };
     oChu.addEventListener('input', () => { chuTuSoan = true; });
@@ -1296,15 +1347,24 @@ window.ModuleZalo = (function () {
     m.querySelectorAll('input[name="zlCnKieu"]').forEach(r => r.addEventListener('change', capNhat));
     capNhat();
     m.querySelector('#zlCnHuy').onclick = () => closeModal();
+    /* v10.96 — GỬI ẢNH, KHÔNG gửi Excel nữa (Nguyen 21/12/2026 chốt "thay hẳn Excel bằng ảnh").
+       Đường đi y hệt ảnh phiếu bán hàng: lấy số liệu → dựng HTML → guiAnhTuHtml() chụp và gửi.
+       POST /congno/gui (gửi Excel) CỐ Ý GIỮ LẠI ở máy chủ: nút ⬇️ bên cạnh vẫn tải Excel cho mình
+       xem, và nếu anh đổi ý thì lùi lại chỉ là đổi một lời gọi ở đây. */
     m.querySelector('#zlCnGui').onclick = async () => {
-      const b = m.querySelector('#zlCnGui'); b.disabled = true; b.textContent = 'Đang dựng file và gửi…';
+      const b = m.querySelector('#zlCnGui'); b.disabled = true; b.textContent = 'Đang dựng ảnh và gửi…';
       try {
-        const r = (await apiPost(API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID) + '/congno/gui', { denNgay: oNgay.value || homNay, kieu: kieu(), noiDung: oChu.value.trim() })).data || {};
+        const ng = oNgay.value || homNay;
+        const d = (await apiGet(API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID)
+          + '/congno/du-lieu?denNgay=' + encodeURIComponent(ng) + '&kieu=' + kieu())).data;
+        if (!d) throw new Error('Không lấy được số liệu công nợ của khách này.');
+        const tenFile = 'SoCongNo_'
+          + boDau(String(d.ten || '')).replace(/[^\w]+/g, '_') + '_' + String(ng).replace(/-/g, '') + '.png';
+        await guiAnhTuHtml(htmlCongNoKhach(d), tenFile, oChu.value.trim());
         closeModal();
-        if (r.tin && !tin.some(x => Number(x.ID) === Number(r.tin.ID)) && ht === hThread) { tin.push(r.tin); veTin(true); }
-        toast(`Đã gửi ${r.tenFile || 'file công nợ'} cho khách — còn nợ đến ${ddmmyyyy(r.denNgay) || 'hôm nay'}: ${fmtTien(r.conNo)} đ (${r.soChungTu || 0} chứng từ).`, 'success');
+        toast(`Đã gửi ảnh công nợ cho khách — còn nợ đến ${ddmmyyyy(ng)}: ${fmtTien(d.conNo)} đ (${d.soChungTu || 0} chứng từ).`, 'success');
         doiXem('chat');
-      } catch (e) { b.disabled = false; b.textContent = '📨 Gửi cho khách qua Zalo'; toast(e.message, 'error'); }
+      } catch (e) { b.disabled = false; b.textContent = '📨 Gửi ảnh cho khách qua Zalo'; toast(e.message, 'error'); }
     };
   }
 

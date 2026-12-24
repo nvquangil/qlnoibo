@@ -71,6 +71,92 @@ window.ModulePayroll = (function () {
   let thChon = new Set();   // NhanVienID đang được tick
   let thLoc = 'tatca';      // bộ lọc hình thức: tatca | CK | TM | chua
   const TEN_HT = { CK: 'Chuyển khoản', TM: 'Tiền mặt' };
+  /* ================================================================================================
+     🔴 v10.71 — CHỐT LƯƠNG TỪNG BẢNG (Nguyen 7/12/2026: *"chốt lương từng tháng với từng bảng lương
+     để tháng sau có thay đổi cách tính thì không ảnh hưởng đến tháng đã thanh toán"*).
+
+     MỘT khối dùng chung cho SÁU tab (Khoán may · GC/In thêu · Là–đóng gói · Trải vải cắt · CTV ·
+     Tổng hợp) — mỗi tab chỉ thêm ĐÚNG MỘT DÒNG gọi ganKhoiChot() sau khi đã vẽ xong.
+     Không chép sáu lần cái nút giống nhau (CLAUDE.md §0.2); thêm bảng lương mới sau này cũng chỉ
+     một dòng.
+
+     Vì sao phải nói to là "ảnh chụp": sáu bảng này vốn TÍNH LẠI mỗi lần mở. Người xem một bảng đã
+     chốt phải biết ngay là mình đang nhìn số ĐÃ ĐÔNG BĂNG, không phải số tính theo đơn giá hôm nay —
+     nếu không, sửa đơn giá xong mở lại thấy số không đổi lại tưởng phần mềm hỏng.
+     ================================================================================================ */
+  const TEN_BANG_CHOT = {
+    KhoanMay: 'Lương khoán may', GCInThe: 'Lương GC / In thêu', LaDongGoi: 'Lương là / đóng gói',
+    TraiVaiCat: 'Lương trải vải cắt', CTV: 'Lương CTV thiết kế', TongHop: 'Lương tổng hợp'
+  };
+  async function ganKhoiChot(root, loai, d, veLai) {
+    if (!root || !TEN_BANG_CHOT[loai]) return;
+    const hop = document.createElement('div');
+    hop.className = 'cl-bar';
+    hop.style.cssText = 'font-size:13px;margin:0 0 6px;padding:5px 8px;border-radius:6px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+    const noi = root.querySelector('.toolbar') || root;
+    noi.insertBefore(hop, noi.firstChild);
+
+    const chot = (d && d.chot && d.chot.daChot) ? d.chot : null;
+    let tt = null;
+    /* Đã chốt thì máy chủ đã nói rồi (d.chot), khỏi hỏi lại. Chưa chốt mới phải hỏi — để biết máy chủ
+       đã chạy migration_v927 chưa, và để lỡ tab mở từ trước lúc người khác chốt thì vẫn đúng. */
+    if (!chot) { try { tt = (await apiGet(`/api/payroll/chotluong?nam=${selNam}&thang=${selThang}`)).data; } catch (e) { tt = null; } }
+    if (!chot && tt && tt.coCot === false) {
+      hop.style.background = '#fef7e0';
+      hop.innerHTML = `<span>⚠️ Chưa chốt lương được: máy chủ chưa chạy <b>migration_v927.sql</b>.</span>`;
+      return;
+    }
+    const cuaLoai = (!chot && tt && tt.trangThai) ? tt.trangThai[loai] : null;
+    const daChot = !!chot || !!(cuaLoai && cuaLoai.daChot);
+    const luc = chot ? chot.ChotLuc : (cuaLoai ? cuaLoai.ChotLuc : null);
+    const boi = (cuaLoai && cuaLoai.ChotBoi) || null;
+
+    if (daChot) {
+      hop.style.background = '#e6f4ea';
+      hop.innerHTML = `<b style="color:#137333;">● ĐÃ CHỐT ${escapeHtml(TEN_BANG_CHOT[loai])} tháng ${selThang}/${selNam}</b>
+        <span style="color:#5f6368;">Số dưới đây là <b>ảnh chụp lúc chốt</b> — không đổi theo đơn giá hiện tại.${luc ? ' Chốt lúc ' + escapeHtml(luc) : ''}${boi ? ' — ' + escapeHtml(boi) : ''}</span>
+        <button type="button" class="btn small secondary" id="clBoChot">🔓 Bỏ chốt</button>`;
+      const b = hop.querySelector('#clBoChot');
+      if (b) b.addEventListener('click', () => moBoChot(loai, veLai));
+    } else {
+      hop.style.background = '#f1f3f4';
+      hop.innerHTML = `<span style="color:#b06000;font-weight:600;">● Nháp</span>
+        <span style="color:#5f6368;">Chưa chốt — bảng này <b>tính lại mỗi lần mở</b>, nên sửa đơn giá / sản lượng là số ở đây đổi theo.</span>
+        <button type="button" class="btn small" id="clChot">🔒 Chốt tháng ${selThang}/${selNam}</button>`;
+      const b = hop.querySelector('#clChot');
+      if (b) b.addEventListener('click', () => chotBang(loai, veLai));
+    }
+  }
+  async function chotBang(loai, veLai) {
+    if (!confirm(`Chốt ${TEN_BANG_CHOT[loai]} tháng ${selThang}/${selNam}?\n\n`
+      + '• Số ĐANG HIỆN sẽ được chụp lại và dùng mãi cho tháng này.\n'
+      + '• Dữ liệu nguồn của tháng (sản lượng, tiến độ, chấm công) sẽ KHOÁ, không sửa được nữa.\n'
+      + '• Muốn sửa thì phải Bỏ chốt (bắt buộc ghi lý do).\n\n'
+      + 'Hãy đối chiếu với tờ lương đã trả TRƯỚC khi bấm OK.')) return;
+    try {
+      await apiPost('/api/payroll/chotluong', { nam: selNam, thang: selThang, loai });
+      toast(`Đã chốt ${TEN_BANG_CHOT[loai]} tháng ${selThang}/${selNam}.`, 'success');
+      if (veLai) veLai();
+    } catch (e) { toast('Không chốt được: ' + e.message, 'error'); }
+  }
+  function moBoChot(loai, veLai) {
+    const m = openModal(`<h3>Bỏ chốt ${escapeHtml(TEN_BANG_CHOT[loai])} — tháng ${selThang}/${selNam}</h3>
+      <div class="empty-hint" style="text-align:left;">Bỏ chốt là bảng quay lại <b>tính theo đơn giá hiện tại</b>, và nguồn của tháng mở khoá trở lại. Ảnh chụp cũ vẫn giữ cho tới khi chốt lại.</div>
+      <div class="form-row"><label>Lý do bỏ chốt (bắt buộc — lưu vào ghi chú của bảng lương)</label>
+        <input type="text" id="clLyDo" maxlength="200" style="width:100%;" placeholder="vd: sót sản lượng ngày 28, phải tính lại"></div>
+      <div class="modal-actions"><button type="button" class="btn secondary" id="clHuy">Hủy</button><button type="button" class="btn danger" id="clOk">🔓 Bỏ chốt</button></div>`);
+    m.querySelector('#clHuy').addEventListener('click', closeModal);
+    m.querySelector('#clOk').addEventListener('click', async () => {
+      const lyDo = m.querySelector('#clLyDo').value.trim();
+      if (!lyDo) { toast('Phải ghi lý do.', 'error'); return; }
+      try {
+        await apiPut('/api/payroll/chotluong/bochot', { nam: selNam, thang: selThang, loai, lyDo });
+        closeModal(); toast('Đã bỏ chốt — bảng về Nháp.', 'success');
+        if (veLai) veLai();
+      } catch (e) { toast('Không bỏ chốt được: ' + e.message, 'error'); }
+    });
+  }
+
   async function renderLuongTongHop() {
     container.innerHTML = '<div class="empty-hint">Đang tải...</div>';
     let d;
@@ -105,7 +191,7 @@ window.ModulePayroll = (function () {
        đề bảng dính ngay dưới. KHÔNG tự viết position:sticky, KHÔNG bọc bảng trong overflow:auto. */
     container.innerHTML = `<div class="toolbar" style="display:block;">
       ${periodBar(null,
-        `<select id="thLoc" style="flex:0 0 auto;width:170px !important;font-size:13px;padding:3px 4px;" title="Lọc theo hình thức trả lương">
+        `<select id="thLoc" class="o-ky" style="${CO_KY}" title="Lọc theo hình thức trả lương">
            <option value="tatca"${thLoc === 'tatca' ? ' selected' : ''}>Tất cả (${rows.length})</option>
            <option value="CK"${thLoc === 'CK' ? ' selected' : ''}>Chuyển khoản (${rows.length - num(d.soTienMat) - num(d.soChuaKhaiHinhThuc)})</option>
            <option value="TM"${thLoc === 'TM' ? ' selected' : ''}>Tiền mặt (${num(d.soTienMat)})</option>
@@ -119,6 +205,10 @@ window.ModulePayroll = (function () {
       <div id="thTomTat" style="font-size:13px;margin-bottom:6px;"></div>
       ${!d.coBangCongNhat ? `<div style="color:#c0392b;font-size:13px;margin-bottom:6px;">⚠️ Tháng ${selThang}/${selNam} <b>chưa tính bảng lương công nhật</b> — cột "Lương công nhật" đang là 0 cho mọi người. Vào tab <b>Lương công nhật</b> bấm Tính lương trước khi xuất file chuyển khoản.</div>` : ''}
       ${d.soCanhBao ? `<div style="color:#c0392b;font-size:13px;margin-bottom:6px;">⚠️ <b>${num(d.soCanhBao)} người thiếu thông tin chuyển khoản</b> (xem cột Ghi chú). Vẫn xuất được nếu anh tick — ngân hàng sẽ trả về những dòng đó. Bấm ô <b>Số tài khoản</b> của dòng để bổ sung ngay.</div>` : ''}
+      ${/* v10.46 — BẢO HIỂM trừ qua DÒNG LƯƠNG CÔNG NHẬT (BH = mức đóng trên hợp đồng × tỷ lệ ở
+           Cấu hình lương). Người chỉ có lương khoán mà không có dòng đó, hoặc chưa khai mức đóng,
+           trước nay được trả ĐỦ và không ai biết là quên trừ — nay réo lên. */''}
+      ${num(d.soCanhBaoBH) ? `<div style="color:#b06000;font-size:13px;margin-bottom:6px;">🛡️ <b>${num(d.soCanhBaoBH)} người chưa bị trừ bảo hiểm</b> (xem cột Ghi chú). Tiền BH chỉ trừ qua dòng <b>lương công nhật</b>: cần hợp đồng còn <b>Hiệu lực</b> và đã khai ô <b>Mức đóng BHXH</b> (Nhân sự › Hợp đồng lao động); tỷ lệ % khai ở <b>⚙️ Cấu hình lương</b>.</div>` : ''}
       ${!String((d.ck || {}).soThamChieu || '').trim() || !String((d.ck || {}).taiKhoanCongTy || '').trim()
         ? `<div style="color:#b06000;font-size:13px;margin-bottom:6px;">⚠️ Chưa khai <b>Số tham chiếu</b> hoặc <b>Tài khoản chuyển tiền của công ty</b> — file CK vẫn xuất được nhưng hai ô đó sẽ TRỐNG. Bấm <b>⚙️ Cấu hình chuyển khoản</b>.</div>` : ''}
       </div>
@@ -132,8 +222,13 @@ window.ModulePayroll = (function () {
       </tr></thead>
       <tbody>${hien.map((r, i) => `<tr${r.CanhBaoCK ? ' style="background:#fff4f4;"' : ''}>
         <td style="text-align:center;"><input type="checkbox" class="th-ck" data-id="${r.NhanVienID}"${thChon.has(Number(r.NhanVienID)) ? ' checked' : ''}></td>
-        <td style="text-align:center;">${i + 1}</td><td>${escapeHtml(r.MaNhanVien || '')}</td><td>${escapeHtml(r.HoTen || '')}</td>
-        <td style="text-align:right;">${money(r.CongNhat)}</td><td style="text-align:right;">${money(r.KhoanMay)}</td>
+        <td style="text-align:center;">${i + 1}</td><td>${escapeHtml(r.MaNhanVien || '')}</td>
+        ${/* v10.46 — bấm vào TÊN để ra phiếu lương tổng hợp của người đó (cùng kiểu .cn-nv / .lm-nv
+             của các tab khác). Đặt ở ô Họ tên chứ không bắt cả dòng: dòng đã có ô tick và link
+             "Số tài khoản", bắt cả dòng là bấm đâu cũng bật cửa sổ. */''}
+        <td><a href="#" class="th-nv" data-id="${r.NhanVienID}" title="Bấm để xem / in phiếu lương tổng hợp của người này">${escapeHtml(r.HoTen || '')}</a></td>
+        <td style="text-align:right;${r.CongNhat < 0 ? 'color:#c0392b;' : ''}"${r.CongNhat < 0
+          ? ` title="${r.ChiCoKhoanTru ? 'Âm vì tháng này không có công — đây chính là tiền bảo hiểm phải trừ, đã bù sang cột TỔNG' : 'Âm vì tạm ứng / khoản trừ nhiều hơn lương công nhật'}"` : ''}>${money(r.CongNhat)}</td><td style="text-align:right;">${money(r.KhoanMay)}</td>
         <td style="text-align:right;">${money(r.LaDongGoi)}</td><td style="text-align:right;">${money(r.TraiVaiCat)}</td>
         <td style="text-align:right;font-weight:700;">${money(r.Tong)}</td>
         <td style="font-size:12px;${r.HinhThucTraLuong === 'TM' ? 'color:#b06000;' : (r.HinhThucTraLuong === 'CK' ? 'color:#1a73e8;' : 'color:#9aa0a6;')}">${escapeHtml(TEN_HT[r.HinhThucTraLuong] || '— chưa khai')}</td>
@@ -142,7 +237,10 @@ window.ModulePayroll = (function () {
           r.TenChuTaiKhoan && String(r.TenChuTaiKhoan).trim() !== String(r.HoTen || '').trim()
             ? `<div style="font-size:11px;color:#5f6368;" title="Tên chủ tài khoản — in vào cột D của file CK">TK: ${escapeHtml(r.TenChuTaiKhoan)}</div>` : ''}</td>
         <td>${escapeHtml(r.TenNganHang || '')}${r.MaNganHang ? `<div style="font-size:11px;color:#5f6368;">mã ${escapeHtml(r.MaNganHang)}</div>` : ''}</td>
-        <td style="color:#c0392b;font-size:12px;">${escapeHtml(r.CanhBaoCK || '')}</td>
+        <td style="color:#c0392b;font-size:12px;">${escapeHtml(r.CanhBaoCK || '')}${
+          /* v10.46 — cảnh báo BẢO HIỂM để riêng màu cam: đây là việc của NHÂN SỰ (khai hợp đồng /
+             mức đóng), khác hẳn cảnh báo đỏ về thiếu thông tin chuyển khoản của kế toán. */
+          r.CanhBaoBH ? `<div style="color:#b06000;">🛡️ ${escapeHtml(r.CanhBaoBH)}</div>` : ''}</td>
       </tr>`).join('') || `<tr><td colspan="13" class="empty-hint">${rows.length ? 'Không có ai thuộc nhóm đang lọc.' : `Tháng ${selThang}/${selNam} chưa có khoản lương nào.`}</td></tr>`}</tbody>
       ${hien.length ? `<tfoot><tr data-tong style="font-weight:700;background:#f1f3f4;">
         <td colspan="4" style="text-align:right;">${dangLoc ? 'TỔNG ĐANG LỌC' : 'TỔNG CỘNG'} (${hien.length} người)</td>
@@ -154,6 +252,7 @@ window.ModulePayroll = (function () {
         Thưởng theo sản phẩm (SL × đơn giá) đã nằm trong lương công nhật, không cộng thêm lần nữa.
         ${Number(d.soNguoiKhongCoKhoanNao) ? `<br>Đã bỏ <b>${num(d.soNguoiKhongCoKhoanNao)}</b> người không có khoản nào trong tháng (cả bốn cột đều 0 đ) — không phải trả nên không liệt kê.` : ''}</p>`;
     wirePeriod(container, renderLuongTongHop);
+    ganKhoiChot(container, 'TongHop', d, renderLuongTongHop);   // v10.71
     themOTimTuDong(container);
     /* Ô tìm sinh ra NGAY TRÊN bảng ⇒ kéo vào khối cố định để cả cụm cùng đứng yên (như v10.02). */
     const tbTH = container.querySelector('table');
@@ -216,6 +315,12 @@ window.ModulePayroll = (function () {
       if (r) moSuaThongTinNH(r);
     }));
 
+    /* ---------- v10.46: bấm TÊN ⇒ phiếu lương tổng hợp của người đó ---------- */
+    container.querySelectorAll('.th-nv').forEach(a => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      moPhieuLuongTongHop(Number(a.dataset.id));
+    }));
+
     /* ---------- v10.11: đặt hình thức trả lương cho những người đang tick ---------- */
     const bHT = container.querySelector('#btnHinhThuc');
     if (bHT) bHT.addEventListener('click', () => {
@@ -244,6 +349,33 @@ window.ModulePayroll = (function () {
       downloadFile(`/api/payroll/tonghop/ck-techcombank?${q}&ids=${ids.join(',')}`,
         `CK_Techcombank_T${selThang}_${selNam}.xlsx`);
     });
+  }
+
+  /* ================================================================================================
+     v10.46 — PHIẾU LƯƠNG TỔNG HỢP của một người (Nguyen 2/12: *"click vào từng người để ra phiếu
+     lương"*). Gọi máy chủ chứ KHÔNG dựng từ dòng đang có trên bảng: dòng bảng không mang các khoản
+     TRỪ (BH / thuế / tạm ứng) — không có chúng thì phiếu chỉ ra được một con số thực lĩnh trần,
+     không nói được trừ cái gì. Thân phiếu vẽ bằng `phieuLuongTongHopHtml` ở common.js, dùng CHUNG
+     với MYPAY › Lương của tôi để hai nơi không bao giờ lệch nhau.
+     ============================================================================================== */
+  async function moPhieuLuongTongHop(nvId) {
+    let p;
+    try { p = (await apiGet(`/api/payroll/tonghop/nhanvien/${nvId}?nam=${selNam}&thang=${selThang}`)).data.phieu; }
+    catch (e) { toast(e.message, 'error'); return; }
+    if (!p) { toast('Không lấy được phiếu lương của người này.', 'error'); return; }
+    const than = phieuLuongTongHopHtml(p);
+    const modal = openModal(`<h3>Phiếu lương tổng hợp — ${escapeHtml(p.HoTen || '')}</h3>
+      <div style="max-height:62vh;overflow:auto;">${than}</div>
+      <div class="modal-actions">
+        <button type="button" class="btn secondary" id="btnInPhieuTH">🖨️ In phiếu lương</button>
+        <button type="button" class="btn" id="btnDongPhieuTH">Đóng</button>
+      </div>`);
+    modal.querySelector('#btnDongPhieuTH').addEventListener('click', closeModal);
+    /* Bản IN là bản phát cho người lao động ⇒ ẩn cảnh báo nội bộ (chưa khai mức đóng BHXH / hợp
+       đồng hết hiệu lực) — đó là việc của nhân sự, không phải thứ đưa vào tay công nhân. */
+    modal.querySelector('#btnInPhieuTH').addEventListener('click', () => printHtml(
+      `Phieu luong tong hop - ${p.HoTen || ''} - T${selThang}/${selNam}`,
+      phieuLuongTongHopHtml(p, { anCanhBao: true })));
   }
 
   /* Đặt hình thức trả lương cho NHIỀU người cùng lúc — đây chính là "tạo nhóm" của Nguyen, làm bằng
@@ -475,6 +607,7 @@ window.ModulePayroll = (function () {
       <tbody>${chuaMR.map(r => `<tr><td>${anhCTVHtml(r.Anh)}</td><td>${escapeHtml(r.TenCTV)}</td><td><b>${escapeHtml(r.MaDH)}</b></td><td>${escapeHtml(r.TenSanPham || '')}</td><td>${fmtDate(r.NgayDat)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       <p style="color:#5f6368;font-size:12px;margin-top:8px;">Tính theo <b>mã rập</b> do bộ phận Kỹ thuật cập nhật (sơ đồ / tiến độ kỹ thuật của lệnh gắn CTV). Mỗi mã rập chỉ tính <b>một lần</b> — lệnh sau dùng lại mã rập cũ thì không tính. Tháng = tháng Ngày đặt của lệnh có mã rập lần đầu; đơn giá lấy từ <b>Danh mục → Cộng tác viên thiết kế</b> lúc xem. Không vào bảng lương công nhật — chi cho CTV bằng phiếu chi ở Công nợ.</p>`;
     wirePeriod(container, renderLuongCTV);
+    ganKhoiChot(container, 'CTV', d, renderLuongCTV);   // v10.71
     themOTimTuDong(container);
     const inBody = (dsTH, dsRows, tieuDe) => `<h2 style="text-align:center;">${escapeHtml(tieuDe)} — Tháng ${selThang}/${selNam}</h2>
       <table style="width:100%;border-collapse:collapse;" border="1" cellpadding="6"><thead><tr><th style="width:38px;">STT</th><th>Cộng tác viên</th><th>Số mã rập</th><th>Đơn giá / mã rập</th><th>Thành tiền</th></tr></thead>
@@ -494,6 +627,25 @@ window.ModulePayroll = (function () {
 
   const money = (v) => (v == null || v === '' ? '0' : fmtNumber(Number(v)));
   const num = (v) => Number(v) || 0;
+  /* ================================================================================================
+     🔴 v11.16 — WIDTH PHẢI NẰM INLINE, KHÔNG CHỈ Ở style.css.
+
+     Nguyen báo tới lượt thứ năm. Nguyên nhân cuối cùng là LỖI CỦA TÔI Ở v11.11:
+       v8.03 : style="flex:0 0 auto;width:92px !important;..."   ← giữ hẹp KỂ CẢ khi CSS cũ
+       v11.11: class="o-ky" style="font-size:13px;padding:3px 4px;"  ← KHÔNG còn width nào
+
+     Tôi dời width từ inline sang một lớp trong style.css. Máy nào có .js MỚI (đã có `o-ky`) nhưng
+     còn giữ style.css CŨ (chưa có quy tắc `o-ky`) thì KHÔNG CÒN GÌ giữ ô hẹp — tức bản "sửa" của
+     tôi làm hỏng nặng hơn trước. Đúng cảnh báo §0.1-4: mọi bản phải chạy được cả khi máy chủ/trình
+     duyệt mới nạp được MỘT phần file.
+
+     Nay đặt CẢ HAI: `width:auto` inline (ăn ngay, không cần style.css mới) + quy tắc theo ID trong
+     style.css (ăn cả khi .js còn cũ). Chỉ cần MỘT trong hai file tươi là đúng.
+     `auto` chứ không phải số cố định: trình duyệt tự đo theo lựa chọn dài nhất ("Năm 2024" 90px,
+     "Tháng 10" 85px) — gõ cứng một con số là lần sau thêm chữ dài hơn sẽ bị CẮT (select không có
+     dấu ba chấm).
+     ================================================================================================ */
+  const CO_KY = 'width:auto;flex:0 0 auto;min-width:0;font-size:13px;padding:3px 4px;';
   // Bo chon ky (nam + thang) dung chung.
   function periodBar(onChange, extra) {
     const years = []; for (let y = now.getFullYear() - 2; y <= now.getFullYear() + 1; y++) years.push(y);
@@ -509,9 +661,14 @@ window.ModulePayroll = (function () {
            phai rut chu, ma Nguyen da bo cach do.
            KHONG dat dau backtick trong comment nay: no nam BEN TRONG template literal, mot dau
            backtick la dong som template -> SyntaxError, ca man hinh dung im. */''}
+      ${/* v11.11: BO 92px, DUNG LOP .o-ky o style.css. width:auto de trinh duyet tu do theo lua chon
+           DAI NHAT ("Thang 12" / "Nam 2026") — dung y "ngan bang chu thoi", va khong bao gio cat chu
+           nhu khi go cung mot con so. Lop do CO !important nen thang luon quy tac @media 900px.
+           Bo inline !important o day vi mot luat chi duoc nam mot cho (§0.2): mypay.js tung hong y
+           het ma khong ai biet, chinh vi ban va nay chi vá rieng man nay. */''}
       <label style="font-weight:600;">Kỳ lương:</label>
-      <select id="pNam" style="flex:0 0 auto;width:92px !important;font-size:13px;padding:3px 4px;">${years.map(y => `<option value="${y}" ${y === selNam ? 'selected' : ''}>Năm ${y}</option>`).join('')}</select>
-      <select id="pThang" style="flex:0 0 auto;width:92px !important;font-size:13px;padding:3px 4px;">${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${m === selThang ? 'selected' : ''}>Tháng ${m}</option>`).join('')}</select>
+      <select id="pNam" class="o-ky" style="${CO_KY}">${years.map(y => `<option value="${y}" ${y === selNam ? 'selected' : ''}>Năm ${y}</option>`).join('')}</select>
+      <select id="pThang" class="o-ky" style="${CO_KY}">${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${m === selThang ? 'selected' : ''}>Tháng ${m}</option>`).join('')}</select>
       ${extra || ''}</div>`;
   }
   function wirePeriod(root, onChange) {
@@ -1351,7 +1508,32 @@ window.ModulePayroll = (function () {
     host.querySelectorAll('.pn-in').forEach(b => b.addEventListener('click', () => {
       const r = rows.find(x => String(x.PhieuNghiID) === String(b.dataset.id));
       /* v9.58 (Nguyen 14/11, ảnh): bỏ đầu trang công ty chung của printHtml — giấy đã có khung "Công ty | CHXHCN" riêng. */
-      if (r) printHtml(`Giay nghi ${r.SoPhieu || ''} - ${r.HoTen || ''}`, buildPhieuNghiBody(r), { noLetterhead: true });
+      /* ================================================================================================
+         v11.04 (Nguyen 21/12/2026: *"giấy nghỉ phép in khổ A5 ngang"*)
+         v11.06 (Nguyen 22/12/2026: *"phiếu nghỉ phép co vào đủ 1 trang A5 ngang"*)
+
+         A5 NGANG còn 210×148mm, trừ hai lề 10mm ⇒ vùng in chỉ 190×128mm ≈ 484px cao. Thân phiếu
+         vốn dựng cho A4 DỌC (277mm cao) nên để nguyên là tràn sang trang hai.
+
+         🔴 CO BẰNG CSS, KHÔNG SỬA THÂN PHIẾU. `buildPhieuNghiBody` là VĂN BẢN NGƯỜI TA KÝ — cắt
+         bớt chữ trong đó là đổi nội dung một giấy tờ nhân sự. Ở đây chỉ thu cỡ chữ và khoảng
+         cách; chữ nghĩa giữ nguyên từng dấu phẩy.
+         Thân phiếu khai style NGAY TRÊN THẺ (inline) nên mọi dòng dưới đây BẮT BUỘC có !important,
+         không thì không đè được.
+
+         `khongSoTrang`: đây là giấy MỘT TRANG, dòng "Trang 1 / 1" là chữ thừa. Bỏ nó còn được
+         thêm 26px dải trống cuối trang mà printHtml vốn chừa riêng cho số trang — chính 26px đó
+         là phần hay làm tràn sang trang hai.
+         ================================================================================================ */
+      const CO_LAI_A5 = 'body{font-size:11px;line-height:1.35;}'
+        + 'table{font-size:11px !important;margin-top:0 !important;}'
+        + 'h2{font-size:16px !important;margin:6px 0 2px !important;}'
+        + 'p{margin:5px 0 !important;}'
+        + 'td{padding:2px 4px !important;}'
+        /* Bốn dấu xuống dòng chừa chỗ ký trong bảng chữ ký: thu lại còn ~2/3 để vẫn đủ chỗ bút. */
+        + 'td br{line-height:1.05;}';
+      if (r) printHtml(`Giay nghi ${r.SoPhieu || ''} - ${r.HoTen || ''}`, buildPhieuNghiBody(r),
+        { noLetterhead: true, khoGiay: 'A5', chieuGiay: 'ngang', khongSoTrang: true, extraStyle: CO_LAI_A5 });
     }));
   }
   /* Bản in: hai chữ ký (trưởng bộ phận trái, người xin nghỉ phải). Tên công ty lấy từ module Nhân sự (một hằng). */
@@ -1791,7 +1973,7 @@ window.ModulePayroll = (function () {
         <th title="Thuế TNCN TÍNH ra. Có trừ vào thực lĩnh hay không là công tắc ở Cấu hình lương.">Thuế TNCN</th><th>Tạm ứng</th><th>Điều chỉnh</th><th>Thực lĩnh</th>
       </tr></thead><tbody>${(d.rows || []).map((r, __i) => `<tr class="cn-nv" data-id="${r.ID}" style="cursor:pointer;"><td style="text-align:center;">${__i + 1}</td>
         <td>${escapeHtml(r.MaNhanVien || '')}</td><td>${escapeHtml(r.HoTen)}${nhanKT(r.KieuThuong) ? ` <span style="font-size:10px;color:#5f6368;">(${nhanKT(r.KieuThuong)})</span>` : ''}</td>
-        <td style="text-align:center;">${r.KieuLuong === 'Ngay' ? 'Ngày' : (r.KieuLuong ? 'Tháng' : '')}</td>
+        <td style="text-align:center;">${r.KieuLuong === 'Ngay' ? 'Ngày' : (r.KieuLuong === 'Khoan' ? 'Khoán' : (r.KieuLuong ? 'Tháng' : ''))}</td>
         <td style="text-align:right;">${r.CongThuViec != null ? num(r.CongThuViec) : ''}</td>
         <td style="text-align:right;">${r.CongChinhThuc != null ? num(r.CongChinhThuc) : num(r.Cong)}</td>
         ${/* v10.42: phép trong quỹ năm có lương — hiện "2 (CL 1)" khi một phần có lương; rê chuột thấy tiền. */''}
@@ -1799,7 +1981,7 @@ window.ModulePayroll = (function () {
         <td style="text-align:right;${num(r.SoNgayMuon) > 0 ? 'color:#c0392b;' : ''}">${r.SoNgayMuon != null ? num(r.SoNgayMuon) : ''}</td>
         ${/* v9.55: không phép — đỏ khi > 0; dòng tính trước migration_v892 thì trống. v9.58: rê chuột thấy ĐÚNG những ngày bị đếm. */''}
         <td style="text-align:right;${num(r.SoKhongPhep) > 0 ? 'color:#c0392b;font-weight:600;' : ''}" title="${(r.ngayKhongPhep || []).length ? 'Không phép: ' + r.ngayKhongPhep.map(ddmm).join(', ') : (r.SoKhongPhep != null ? 'Không có ngày không phép' : '')}">${r.SoKhongPhep != null ? num(r.SoKhongPhep) : ''}</td>
-        <td style="text-align:right;">${r.KieuLuong === 'Ngay' ? money(r.DonGiaNgay) : money(r.LuongCoBan)}</td>
+        <td style="text-align:right;">${r.KieuLuong === 'Ngay' ? money(r.DonGiaNgay) : (r.KieuLuong === 'Khoan' ? '—' : money(r.LuongCoBan))}</td>
         <td style="text-align:right;">${money(r.LuongNgayCong)}</td>
         <td style="text-align:right;">${r.GioOT != null ? num(r.GioOT) : ''}</td><td style="text-align:right;">${money(r.TangCa)}</td>
         <td style="text-align:right;" title="${[r.DiemKPI != null ? 'Điểm KPI ' + num(r.DiemKPI) + '/100' : '', coKT(r.KieuThuong, 'SanPham') ? 'có thưởng theo sản phẩm' : '', coKT(r.KieuThuong, 'ChuyenCan') ? 'có thưởng chuyên cần bậc thang' : ''].filter(Boolean).join(' · ')}">${money(r.Thuong)}${coKT(r.KieuThuong, 'KPI') && r.DiemKPI == null ? ' <span title="Chưa chấm KPI tháng này" style="color:#c0392b;">⚠️</span>' : ''}</td>
@@ -1815,7 +1997,10 @@ window.ModulePayroll = (function () {
           ${perm.canEdit && !daChot && coV890 ? `<a href="#" class="dc-sua" data-id="${r.ID}">${num(r.DieuChinh) ? money(r.DieuChinh) : '±'}</a>` : (num(r.DieuChinh) ? money(r.DieuChinh) : '')}</td>
         ${/* v9.32: thực lĩnh ÂM (ứng nhiều hơn lương) phải đỏ và nói lý do — bị loại khỏi file CK. */''}
         <td style="text-align:right;font-weight:600;${num(r.ThucLinh) < 0 ? 'color:#c0392b;' : ''}"
-            ${num(r.ThucLinh) < 0 ? 'title="Tạm ứng nhiều hơn lương — dòng này KHÔNG vào file chuyển khoản"' : ''}>${money(r.ThucLinh)}${num(r.ThucLinh) < 0 ? ' ⚠️' : ''}</td>
+            ${/* v10.46: ÂM mà KHÔNG có tạm ứng thì không được gọi là "tạm ứng nhiều hơn lương" —
+                 thợ may khoán 0 công, số âm đó chính là tiền bảo hiểm phải trừ. Nói sai lý do là
+                 kế toán đi tìm phiếu tạm ứng không có thật. */''}
+            ${num(r.ThucLinh) < 0 ? `title="${num(r.TamUng) ? 'Tạm ứng nhiều hơn lương' : 'Tháng này không có công — số âm là khoản trừ (bảo hiểm)'} — dòng này KHÔNG vào file chuyển khoản"` : ''}>${money(r.ThucLinh)}${num(r.ThucLinh) < 0 ? ' ⚠️' : ''}</td>
       </tr>`).join('') || `<tr><td colspan="22" class="empty-hint">${d.header ? 'Bảng lương chưa có dòng nào — chưa ai có hợp đồng hiệu lực tháng này (Nhân sự → Hợp đồng lao động).' : 'Chưa có bảng lương tháng này. Bấm "Tính lương" để tạo.'}</td></tr>`}</tbody>
       ${(d.rows || []).length ? `<tfoot><tr style="font-weight:700;background:#f1f3f4;"><td></td><td colspan="18" style="text-align:right;">TỔNG</td><td style="text-align:right;">${money(tongTU)}</td><td style="text-align:right;">${tongDC ? money(tongDC) : ''}</td><td style="text-align:right;">${money(tong)}</td></tr></tfoot>` : ''}
       </table></div>
@@ -1914,7 +2099,7 @@ window.ModulePayroll = (function () {
         <th>Họ tên</th><th>Kiểu</th><th>Công TV</th><th>Công CT</th><th>Phép</th><th>Không phép</th><th>Lương CB / ĐG</th><th>Lương</th><th>Giờ OT</th><th>Tiền OT</th>
         <th>Thưởng</th><th>Xăng xe</th><th>Chức vụ</th><th>Chuyên cần</th><th>BH</th>${coThue ? '<th>Thuế TNCN</th>' : ''}<th>Tạm ứng</th><th>Điều chỉnh</th><th>Thực lĩnh</th>
       </tr></thead><tbody>${rows.map((r, __i) => `<tr><td style="text-align:center;">${__i + 1}</td>
-        <td>${escapeHtml(r.HoTen)}</td><td style="text-align:center;">${r.KieuLuong === 'Ngay' ? 'Ngày' : (r.KieuLuong ? 'Tháng' : '')}</td>
+        <td>${escapeHtml(r.HoTen)}</td><td style="text-align:center;">${r.KieuLuong === 'Ngay' ? 'Ngày' : (r.KieuLuong === 'Khoan' ? 'Khoán' : (r.KieuLuong ? 'Tháng' : ''))}</td>
         ${td(r.CongThuViec != null ? num(r.CongThuViec) : '')}${td(r.CongChinhThuc != null ? num(r.CongChinhThuc) : num(r.Cong))}${td((r.SoPhep != null ? num(r.SoPhep) : '') + (num(r.SoPhepCoLuong) > 0 ? ' (CL ' + num(r.SoPhepCoLuong) + ')' : ''))}${td(r.SoKhongPhep != null ? num(r.SoKhongPhep) : '')}
         ${td(r.KieuLuong === 'Ngay' ? money(r.DonGiaNgay) : money(r.LuongCoBan))}${td(money(r.LuongNgayCong))}
         ${td(r.GioOT != null ? num(r.GioOT) : '')}${td(money(r.TangCa))}${td(money(r.Thuong))}${td(money(r.PcXangXe))}${td(money(r.PcChucVu))}${td(money(r.ChuyenCan))}
@@ -1942,7 +2127,7 @@ window.ModulePayroll = (function () {
     const dong = (nhan, gt, an) => an ? '' : `<tr><td style="width:52%;background:#f5f6f8;"><b>${nhan}</b></td><td style="text-align:right;">${gt}</td></tr>`;
     const coV890 = r.KieuLuong != null;
     return `<h2 style="text-align:center;">PHIẾU LƯƠNG CÔNG NHẬT — Tháng ${selThang}/${selNam}</h2>
-      <p><b>Nhân viên:</b> ${escapeHtml(r.HoTen || '')} (${escapeHtml(r.MaNhanVien || '')})${coV890 ? ` — lương theo <b>${r.KieuLuong === 'Ngay' ? 'ngày' : 'tháng'}</b>` : ''}</p>
+      <p><b>Nhân viên:</b> ${escapeHtml(r.HoTen || '')} (${escapeHtml(r.MaNhanVien || '')})${coV890 ? ` — lương theo <b>${r.KieuLuong === 'Ngay' ? 'ngày' : (r.KieuLuong === 'Khoan' ? 'khoán sản phẩm' : 'tháng')}</b>` : ''}</p>
       <table style="width:100%;border-collapse:collapse;" border="1" cellpadding="6">
         ${coV890
           ? dong('Công thử việc', num(r.CongThuViec), !num(r.CongThuViec)) + dong('Công chính thức (gồm lễ hưởng lương)', num(r.CongChinhThuc))
@@ -1953,7 +2138,12 @@ window.ModulePayroll = (function () {
             + dong('Ngày đi muộn', num(r.SoNgayMuon), !num(r.SoNgayMuon))
             + dong('Ngày nghỉ không phép' + ((r.ngayKhongPhep || []).length ? ' (' + r.ngayKhongPhep.map(ddmm).join(', ') + ')' : ''), num(r.SoKhongPhep), !num(r.SoKhongPhep))   // v9.55 / v9.58 liệt kê ngày
           : dong('Số công trong tháng', num(r.Cong))}
-        ${r.KieuLuong === 'Ngay' ? dong('Đơn giá ngày', money(r.DonGiaNgay)) : dong('Lương cơ bản', money(r.LuongCoBan))}
+        ${/* v10.46 — kiểu Khoán không có lương cơ bản / đơn giá ngày; in "0" vào phiếu lương là
+             làm người nhận tưởng bị thiếu tiền. Nói thẳng tiền may nằm ở đâu. */''}
+        ${r.KieuLuong === 'Ngay' ? dong('Đơn giá ngày', money(r.DonGiaNgay))
+          : (r.KieuLuong === 'Khoan'
+            ? dong('Hình thức', 'Khoán theo sản phẩm — tiền may xem màn <i>Lương khoán may</i>')
+            : dong('Lương cơ bản', money(r.LuongCoBan)))}
         ${dong('Lương theo ngày công', money(r.LuongNgayCong))}
         ${dong('&nbsp;&nbsp;trong đó: lương ngày phép có lương (' + num(r.SoPhepCoLuong) + ' ngày × lương CB ngày)', money(r.LuongPhep), !num(r.LuongPhep))}
         ${dong(`Tăng ca (${num(r.GioOT)} giờ × ${money(r.DonGiaGioOT)})`, money(r.TangCa), !num(r.TangCa))}
@@ -2138,7 +2328,12 @@ window.ModulePayroll = (function () {
         <b>Tự động từ lệnh sản xuất</b> (may mẫu / ảnh / video — sửa ở <b>QLSX › Sản lượng theo lệnh</b>, không sửa ở đây):
         <table style="font-size:13px;margin-top:4px;"><thead><tr><th>Sản phẩm</th><th>Số lệnh</th><th>Số lượng</th><th>Đơn giá HĐ</th><th>Thành tiền</th></tr></thead><tbody>
         ${tuLenh.map(x => `<tr><td>${escapeHtml(x.TenSanPham)}${x.khop ? '' : ' <span style="color:#c0392b;">(không có trong hợp đồng — 0 đ)</span>'}</td><td style="text-align:center;">${num(x.SoLenh)}</td><td style="text-align:right;">${num(x.SoLuong)}</td><td style="text-align:right;">${money(x.DonGia)}</td><td style="text-align:right;">${money(x.ThanhTien)}</td></tr>`).join('')}
-        </tbody><tfoot><tr style="font-weight:700;"><td colspan="4" style="text-align:right;">Cộng tự động</td><td style="text-align:right;">${money(tienTuLenh)}</td></tr></tfoot></table></div>` : '';
+        </tbody><tfoot><tr style="font-weight:700;"><td colspan="4" style="text-align:right;">Cộng tự động</td><td style="text-align:right;">${money(tienTuLenh)}</td></tr></tfoot></table>
+        ${/* v10.70 (Nguyen 7/12): bảng trên GOM theo sản phẩm — không thấy lệnh nào. Danh sách TỪNG LỆNH
+             nạp ngay khi mở hộp, đổ vào #spLenhDS bên dưới. */''}
+        <div style="margin-top:6px;"><b>Lệnh sản xuất của người này trong tháng</b>
+          <div id="spLenhDS" class="empty-hint" style="text-align:left;margin-top:2px;">Đang tải...</div></div>
+        </div>` : '';
     const m = openModal(`<h3>Sản phẩm tháng ${selThang}/${selNam} — ${escapeHtml(r.HoTen || '')}</h3>
       ${khoiTuLenh}
       <datalist id="spDM_${r.NhanVienID}">${dm.map(x => `<option value="${escapeHtml(x.TenSanPham)}">`).join('')}</datalist>
@@ -2151,6 +2346,36 @@ window.ModulePayroll = (function () {
           ? `${dm.length} sản phẩm theo <b>hợp đồng</b> (tên + đơn giá khóa) — chỉ gõ số lượng; để trống là không tính. Thêm sản phẩm vào hợp đồng ở Nhân sự → Hợp đồng.`
           : 'Hợp đồng chưa khai danh mục sản phẩm — nhập tay tên + đơn giá (nên khai ở hợp đồng để in ra điều khoản thưởng).'}</span></div>
       <div class="modal-actions"><button type="button" class="btn secondary" id="spHuy">Hủy</button><button type="button" class="btn" id="spLuu">💾 Lưu</button></div>`);
+    /* v10.70: nạp danh sách TỪNG LỆNH của người này trong tháng. Chỉ xem — muốn sửa thì sang
+       QLSX › Sản lượng theo lệnh (dòng may mẫu thì sửa ở chính lệnh SX). Lỗi mạng ⇒ báo một dòng,
+       KHÔNG làm hỏng phần nhập tay bên dưới (hộp vẫn lưu được như trước). */
+    const oLenhDS = m.querySelector('#spLenhDS');
+    if (oLenhDS) {
+      apiGet(`/api/payroll/kpi/sanluong?nhanVienId=${r.NhanVienID}&nam=${selNam}&thang=${selThang}`)
+        .then(kq => {
+          const ds = (kq && kq.data) || [];
+          if (!ds.length) { oLenhDS.textContent = 'Không có dòng sản lượng nào trong tháng.'; return; }
+          oLenhDS.innerHTML = `<table style="font-size:13px;width:100%;"><thead><tr><th>Ngày</th><th>Lệnh SX</th><th>Sản phẩm của lệnh</th><th>Hạng mục tính thưởng</th><th>SL</th><th>Nguồn</th></tr></thead><tbody>
+            ${ds.map(x => `<tr>
+              <td>${escapeHtml(x.Ngay || '')}</td>
+              <td>${x.MaDH ? escapeHtml(x.MaDH) : (x.MaHangCu ? escapeHtml(x.MaHangCu) + ' <span style="color:#5f6368;">(làm lại mã cũ)</span>' : '<span style="color:#5f6368;">—</span>')}</td>
+              <td>${escapeHtml([x.MaSanPham, x.TenSanPhamLenh].filter(Boolean).join(' — '))}</td>
+              ${/* 🔴 v10.79 (Nguyen 7/12: *"1 mã lệnh sx cùng 1 sp mà đã ghi rồi, tháng sau ghi lại thì
+                   có ghi chú bên cạnh đã cập nhật tháng.."*). `LanKhac` = các THÁNG KHÁC cùng
+                   (lệnh + sản phẩm + người này); `SoDongTrongThang` > 1 = ghi hai lần ngay trong
+                   tháng đang xem. Chỉ GHI CHÚ, không sửa số — tiền vẫn cộng như cũ. */''}
+              <td>${escapeHtml(x.TenSanPham || '')}${(x.LanKhac && x.LanKhac.length)
+                ? `<div style="font-size:11.5px;color:#b06000;">⚠️ đã cập nhật tháng ${x.LanKhac.map(k => `${k.Thang}/${k.Nam} (SL ${num(k.SoLuong)})`).join(' · ')}</div>` : ''}${
+                Number(x.SoDongTrongThang) > 1
+                ? `<div style="font-size:11.5px;color:#c0392b;">🔴 ghi <b>${num(x.SoDongTrongThang)} lần</b> trong chính tháng này cho cùng lệnh + sản phẩm</div>` : ''}</td>
+              <td style="text-align:right;">${num(x.SoLuong)}</td>
+              <td>${x.Nguon === 'MayMau' ? '🧵 May mẫu (tự động từ lệnh)' : 'Ghi tay'}</td></tr>`).join('')}
+            </tbody></table>
+            ${ds.some(x => (x.LanKhac && x.LanKhac.length) || Number(x.SoDongTrongThang) > 1)
+              ? '<div style="font-size:11.5px;color:#b06000;margin-top:2px;">Dòng có ⚠️/🔴 là cùng <b>một lệnh + một sản phẩm</b> được ghi ở nhiều kỳ. Sửa/xoá ở <b>QLSX › Sản lượng theo lệnh</b>.</div>' : ''}`;
+        })
+        .catch(e => { oLenhDS.textContent = 'Không tải được danh sách lệnh: ' + e.message; });
+    }
     const body = m.querySelector('#spBody');
     const tinhLai = () => {
       let tong = tienTuLenh;   // v9.67: cộng sẵn phần tự động từ lệnh SX
@@ -2202,14 +2427,22 @@ window.ModulePayroll = (function () {
     const tongAll = (d.tongHop || []).reduce((s, r) => s + num(r.ThanhTien), 0);
     container.innerHTML = periodBar(null, `${(d.rows || []).length ? `<button class="btn small secondary" id="btnInTongMay">🖨️ In tổng hợp</button> <button class="btn small secondary" id="btnExMay">📊 Xuất Excel</button>` : ''}`) + `
       <h4 style="margin:4px 0;">Tổng hợp theo nhân viên <span style="font-weight:400;font-size:12px;color:#5f6368;">(bấm 1 nhân viên để xem / in chi tiết lương)</span></h4>
-      <table><thead><tr><th style="width:38px;">STT</th><th>Mã NV</th><th>Họ tên</th><th>Tổng SL hoàn thành</th><th>Thành tiền</th></tr></thead>
-      <tbody>${(d.tongHop || []).map((r, __i) => `<tr class="lm-nv" data-nvid="${r.NhanVienID}" style="cursor:pointer;"><td style="text-align:center;">${__i + 1}</td><td>${escapeHtml(r.MaNhanVien || '')}</td><td>${escapeHtml(r.HoTen)}</td><td style="text-align:right;">${num(r.SoLuong)}</td><td style="text-align:right;font-weight:600;">${money(r.ThanhTien)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty-hint">Chưa có dữ liệu khoán may tháng này.</td></tr>`}</tbody>
-      ${(d.tongHop || []).length ? `<tfoot><tr style="font-weight:700;background:#f1f3f4;"><td></td><td colspan="3" style="text-align:right;">TỔNG</td><td style="text-align:right;">${money(tongAll)}</td></tr></tfoot>` : ''}</table>
+      ${/* v11.12 (Nguyen 22/12/2026: "lương khoán may: thêm cột số ngày công").
+           🔴 NGÀY CÔNG = tổng SoCong (nửa buổi 0,5), KHÔNG phải số dòng chấm công — đó là lỗi đã
+           trả giá ở v10.73 (CLAUDE.md §5). Chú giải hiện cả số ngày có mặt để thấy rõ hai số khác nhau.
+           ⚠️ Cột này theo THÁNG DƯƠNG LỊCH của chấm công, còn tiền khoán may theo kỳ suy từ NGÀY QC —
+           hai mốc khác nhau, cố ý. Nói ra ở dòng chú thích cuối bảng, đừng để ai tự suy.
+           v11.12 sửa luôn colspan dòng rỗng: đang là 4 trong khi bảng có 5 cột (lỗi sẵn có). */''}
+      <table><thead><tr><th style="width:38px;">STT</th><th>Mã NV</th><th>Họ tên</th><th>Ngày công</th><th>Tổng SL hoàn thành</th><th>Thành tiền</th></tr></thead>
+      <tbody>${(d.tongHop || []).map((r, __i) => `<tr class="lm-nv" data-nvid="${r.NhanVienID}" style="cursor:pointer;"><td style="text-align:center;">${__i + 1}</td><td>${escapeHtml(r.MaNhanVien || '')}</td><td>${escapeHtml(r.HoTen)}</td><td style="text-align:right;"${r.SoNgayCham != null ? ` title="Có mặt ${r.SoNgayCham} ngày — &quot;mấy ngày&quot; khác &quot;mấy công&quot;: nửa buổi tính 0,5 công."` : ''}>${r.NgayCong == null ? '<span class="empty-hint" style="padding:0;">—</span>' : num(r.NgayCong)}</td><td style="text-align:right;">${num(r.SoLuong)}</td><td style="text-align:right;font-weight:600;">${money(r.ThanhTien)}</td></tr>`).join('') || `<tr><td colspan="6" class="empty-hint">Chưa có dữ liệu khoán may tháng này.</td></tr>`}</tbody>
+      ${(d.tongHop || []).length ? `<tfoot><tr style="font-weight:700;background:#f1f3f4;"><td></td><td colspan="4" style="text-align:right;">TỔNG</td><td style="text-align:right;">${money(tongAll)}</td></tr></tfoot>` : ''}</table>
       <h4 style="margin:16px 0 4px;">Chi tiết theo đơn hàng / công đoạn</h4>
       <div style="overflow:auto;"><table style="font-size:13px;"><thead><tr><th style="width:38px;">STT</th><th>Mã NV</th><th>Họ tên</th><th>Mã ĐH</th><th>Công đoạn</th><th>Ngày</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>
       <tbody>${(d.rows || []).map((r, __i) => `<tr><td style="text-align:center;">${__i + 1}</td><td>${escapeHtml(r.MaNhanVien || '')}</td><td>${escapeHtml(r.HoTen)}</td><td>${escapeHtml(r.MaDH || '')}</td><td>${escapeHtml(r.TenCongDoan || '')}</td><td>${fmtDate(r.NgayGhiNhan)}</td><td style="text-align:right;">${num(r.SoLuong)}</td><td style="text-align:right;">${money(r.DonGia)}</td><td style="text-align:right;">${money(r.ThanhTien)}</td></tr>`).join('') || `<tr><td colspan="8" class="empty-hint">—</td></tr>`}</tbody></table></div>
-      <p style="color:#5f6368;font-size:12px;margin-top:8px;">Lấy số lượng từng nhân viên hoàn thành ở Ghi nhận tiến độ công đoạn May × đơn giá khoán công đoạn may của đơn hàng (ưu tiên đơn giá theo đơn, fallback đơn giá hệ thống). Lọc theo tháng ghi nhận tiến độ.</p>`;
+      <p style="color:#5f6368;font-size:12px;margin-top:8px;">Lấy số lượng từng nhân viên hoàn thành ở Ghi nhận tiến độ công đoạn May × đơn giá khoán công đoạn may của đơn hàng (ưu tiên đơn giá theo đơn, fallback đơn giá hệ thống). Lọc theo tháng ghi nhận tiến độ.<br>
+      <b>Ngày công</b> = tổng số công chấm trong <b>tháng ${selThang}/${selNam}</b> (nửa buổi = 0,5 công), lấy từ Chấm công — chỉ để đối chiếu, <b>không</b> tham gia tính tiền khoán may. ⚠️ Tiền khoán may tính theo <b>kỳ suy từ ngày QC</b>, còn ngày công theo <b>tháng dương lịch</b> — hai mốc khác nhau nên đừng cộng trừ chéo.</p>`;
     wirePeriod(container, renderLuongMay);
+    ganKhoiChot(container, 'KhoanMay', d, renderLuongMay);   // v10.71
     themOTimTuDong(container);   // v9.05: ô tìm cho CẢ bảng tổng hợp NV lẫn bảng chi tiết theo đơn
     const b = container.querySelector('#btnExMay'); if (b) b.addEventListener('click', () => downloadFile(`/api/payroll/luongmay/excel?nam=${selNam}&thang=${selThang}`, `LuongKhoanMay_T${selThang}_${selNam}.xlsx`));
     const bIn = container.querySelector('#btnInTongMay'); if (bIn) bIn.addEventListener('click', () => printHtml(`Tổng hợp lương khoán may T${selThang}/${selNam}`, buildLuongMayTongHopBody(d, tongAll)));
@@ -2313,6 +2546,7 @@ window.ModulePayroll = (function () {
       <tbody>${(d.inThe.rows || []).map((r, __i) => `<tr><td style="text-align:center;">${__i + 1}</td><td>${escapeHtml(r.TenNha)}</td><td>${escapeHtml(r.MaDH || '')}</td><td>${oHangMucInThe(r)}</td><td style="text-align:right;">${num(r.SoLuongGiao)}</td><td style="text-align:right;">${num(r.SoLuongNhan)}</td><td style="text-align:right;">${money(r.DonGia)}</td><td style="text-align:right;">${money(r.ThanhTien)}</td></tr>`).join('') || `<tr><td colspan="8" class="empty-hint">Không có dữ liệu in thêu tháng này.</td></tr>`}</tbody></table></div>
       <p style="color:#5f6368;font-size:12px;margin-top:8px;"><b>SL giao</b> (ghi ở Giao gia công / Giao in thêu) chỉ để đối chiếu với SL nhận — tiền vẫn tính theo <b>SL nhận</b>; dòng giao mà chưa nhận không nằm trong bảng. Lọc theo tháng QC. Gia công = SL nhận × đơn giá hạng mục. In thêu: dòng giao ĐÃ chọn hạng mục thì = SL nhận × đơn giá CỦA hạng mục đó; dòng để trống (dữ liệu cũ) thì = SL nhận × TỔNG đơn giá in thêu của đơn (khai ở Tài liệu kỹ thuật → Đơn giá in thêu). Chọn hạng mục ở công đoạn Giao in thêu (GIT); SL nhận nhập ở Nhận gia công (NGC) / Nhận in thêu (NIT).</p>`;
     wirePeriod(container, renderLuongGcInThe);
+    ganKhoiChot(container, 'GCInThe', d, renderLuongGcInThe);   // v10.71
     themOTimTuDong(container);   // v9.05: ô tìm cho 4 bảng (tổng hợp + chi tiết, gia công + in thêu)
     const bIn = container.querySelector('#btnInGcIt'); if (bIn) bIn.addEventListener('click', () => printHtml(`Tổng hợp lương gia công / in thêu T${selThang}/${selNam}`, buildGcItTongHopBody(d, gcTong, itTong)));
     container.querySelectorAll('.gcit-nha').forEach(tr => tr.addEventListener('click', () => openGcItNhaDetail(tr.dataset.nhaid, tr.dataset.kind, d)));
@@ -2344,6 +2578,7 @@ window.ModulePayroll = (function () {
       <p style="color:#5f6368;font-size:12px;margin-top:8px;">Lương là/đóng gói = SL giao ở công đoạn Là (LA) / Đóng gói (DG) × đơn giá là/đóng gói của đơn (khai ở "Tài liệu may/Đóng gói").
         <b>Chỉ tính lệnh đã ghi tiến độ QC</b>; kỳ lương = tháng <b>muộn hơn</b> giữa ngày ghi đóng gói và ngày QC đầu tiên của lệnh (v9.02) — lệnh chưa QC sẽ tự xuất hiện ở tháng QC.</p>`;
     wirePeriod(container, renderLuongLaDongGoi);
+    ganKhoiChot(container, 'LaDongGoi', d, renderLuongLaDongGoi);   // v10.71
     themOTimTuDong(container);   // v9.05: ô tìm Mã NV / Họ tên / Công đoạn / Mã ĐH / Tên SP / Màu
     const bIn = container.querySelector('#btnInLaDg'); if (bIn) bIn.addEventListener('click', () => printHtml(`Lương là/đóng gói T${selThang}/${selNam}`, buildLaDgBody(d, tongAll)));
     container.querySelectorAll('.ldg-nv').forEach(tr => tr.addEventListener('click', () => openLaDgNVDetail(tr.dataset.nvid, d)));   // v5.91
@@ -2599,6 +2834,7 @@ window.ModulePayroll = (function () {
         <b>Quỹ tháng = mọi sổ cắt GHI trong tháng — không chờ QC</b> (v9.18, bỏ luật chờ-QC v9.02 cho riêng quỹ cắt; các bảng lương khác vẫn chờ QC).
         Cột <b>Ngày cắt</b> = ngày ghi tiến độ của các sơ đồ trong lệnh (nhiều ngày thì hiện khoảng đầu – cuối). Cột <b>Mã rập</b> lấy từ công đoạn <b>Kỹ thuật</b> (bảng Sơ đồ + mã rập gõ lúc ghi tiến độ KT) — trống nghĩa là Kỹ thuật chưa khai mã rập cho lệnh đó.</p>`;
     wirePeriod(container, renderLuongTraiVaiCat);
+    ganKhoiChot(container, 'TraiVaiCat', d, renderLuongTraiVaiCat);   // v10.71
     themOTimTuDong(container);   // v9.05: ô tìm cho bảng lương NV Cắt + bảng bàn cắt theo lệnh SX
     const bc = container.querySelector('#btnCfgCat'); if (bc) bc.addEventListener('click', () => openCauHinhLuongCat(d));
     // v9.19: xuất Excel 3 sheet — dùng downloadFile() chung (báo lỗi bằng toast nếu máy chủ từ chối).

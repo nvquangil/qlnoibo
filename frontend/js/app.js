@@ -26,6 +26,10 @@ const MODULES = [
   { code: 'MYPAY', label: 'Bảng lương của tôi', icon: '🧾', mod: window.ModuleMyPay },
   // v9.61: hợp đồng mua bán + ký điện tử qua link (OTP / chữ ký số), khách ký ở /ky.html (cổng công khai)
   { code: 'HOPDONG', label: 'Hợp đồng mua bán', icon: '📝', mod: window.ModuleHopDong },
+  /* v10.88: PCCC — giám sát cháy/khói qua camera (migration_v930 có dòng Modules 'PCCC'; Admin cấp
+     quyền cho nhóm cần). Popup đỏ + còi khi cháy chạy TOÀN CỤC trong module.pccc.js, không phụ thuộc
+     mục này có hiện hay không — quyền ở đây chỉ quyết định ai vào được trang quản lý camera. */
+  { code: 'PCCC', label: 'PCCC — Giám sát cháy', icon: '🚒', mod: window.ModulePCCC },
   { code: 'DANHMUC', label: 'Danh mục', icon: '📋', mod: window.ModuleDanhMuc },
   { code: 'USERS', label: 'Quản lý User', icon: '👤', mod: window.ModuleUsers },
   /* v9.39 — SAO LƯU CSDL. Nguyen 2026-11-10: *"làm riêng hẳn 1 chức năng backup"*.

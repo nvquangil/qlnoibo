@@ -87,8 +87,9 @@ kiem('migration_v895: cot NhanVienMayMauID + bang SanLuongTheoLenh (FK DonHang C
   const mm = await sl.dongBoMayMau(pool2, 7, 1, '2026-11-05', 3);
   const xoa = daChay.findIndex(x => /DELETE FROM SanLuongTheoLenh WHERE DonHangID = @dh AND Nguon = N'MayMau'/.test(x.s));
   const chen = daChay.findIndex(x => /INSERT INTO SanLuongTheoLenh/.test(x.s));
-  kiem('dongBoMayMau: XOA dong MayMau cu roi CHEN 1 dong (SL 1, Nguon MayMau, ten tu hop dong "May mẫu", ngay = NgayDat)',
-    xoa >= 0 && chen > xoa && daChay[chen].inp.ten === 'May mẫu' && daChay[chen].inp.ngay === '2026-11-05' && daChay[chen].inp.nv === 1 && daChay[chen].inp.dh === 7 && /, 1, CONVERT\(date, @ngay, 23\), N'MayMau'/.test(daChay[chen].s), daChay[chen]);
+  kiem('dongBoMayMau: XOA dong MayMau cu roi CHEN 1 dong (Nguon MayMau, ten tu hop dong "May mẫu", ngay = NgayDat)',
+    xoa >= 0 && chen > xoa && daChay[chen].inp.ten === 'May mẫu' && daChay[chen].inp.ngay === '2026-11-05' && daChay[chen].inp.nv === 1 && daChay[chen].inp.dh === 7 && /, @sl, CONVERT\(date, @ngay, 23\), N'MayMau'/.test(daChay[chen].s), daChay[chen]);
+  kiem('v10.69: khong truyen soLuong -> SL = 1 (hanh vi cu y nguyen)', daChay[chen].inp.sl === 1, daChay[chen].inp);
   kiem('tra ve { ten, donGia 150.000, khop true, kieuThuong SanPham }', mm && mm.ten === 'May mẫu' && mm.donGia === 150000 && mm.khop === true && mm.kieuThuong === 'SanPham', mm);
   kiem('danh dau tinh lai luong CA thang cu (10/2026) lan thang moi (11/2026)', danhDau.some(d => d.ngay === '2026-10-20') && danhDau.some(d => d.ngay === '2026-11-05'), danhDau);
   daChay.length = 0; danhDau.length = 0;
@@ -101,6 +102,22 @@ kiem('migration_v895: cot NhanVienMayMauID + bang SanLuongTheoLenh (FK DonHang C
   kiem('v9.76 dongBoMayMau(..., tenSP "Ảnh"): chen dong ten "Ảnh", donGia 50.000, khop', chenSP && chenSP.inp.ten === 'Ảnh' && mmSP.ten === 'Ảnh' && mmSP.donGia === 50000 && mmSP.khop === true, mmSP);
   const mmLa = await sl.dongBoMayMau(pool2, 7, 1, '2026-11-05', 3, 'Video');
   kiem('v9.76 ten chon KHONG co trong hop dong -> van ghi ten do, khop=false, donGia 0 (bao do o KPI, khong doan)', mmLa.ten === 'Video' && mmLa.khop === false && mmLa.donGia === 0, mmLa);
+  /* 🔴 v10.69 (Nguyen 7/12/2026: "nhan vien may mau them truong so luong, mac dinh 1 nhung mot so lenh
+     co the thay doi"). Hai dieu phai dung:
+       a) So luong KHONG co cot moi tren DonHangSanXuat — no la SanLuongTheoLenh.SoLuong, dung cot ma
+          thuongTheoThang() dang SUM(). Hai noi giu mot con so la som muon lech.
+       b) Chuan hoa PHAI y het frontend (docSLMayMau trong module.qlsx.js): trong / sai / < 1 => 1. */
+  daChay.length = 0;
+  const mm4 = await sl.dongBoMayMau(pool2, 7, 1, '2026-11-05', 3, 'May mẫu', 4);
+  const chen4 = daChay.find(x => /INSERT INTO SanLuongTheoLenh/.test(x.s));
+  kiem('v10.69: soLuong 4 -> chen SL 4, tra soLuong 4 + thanhTien 4 x 150.000 = 600.000',
+    chen4 && chen4.inp.sl === 4 && mm4.soLuong === 4 && mm4.thanhTien === 600000, mm4);
+  kiem('v10.69 slMayMau chuan hoa: 0/-3/"" /"abc"/undefined -> 1; "7"/7.9 -> 7; chan tran 100000',
+    sl.slMayMau(0) === 1 && sl.slMayMau(-3) === 1 && sl.slMayMau('') === 1 && sl.slMayMau('abc') === 1 && sl.slMayMau(undefined) === 1
+    && sl.slMayMau('7') === 7 && sl.slMayMau(7.9) === 7 && sl.slMayMau(99999999) === 100000);
+  kiem('v10.69: KHONG de cot thu hai tren DonHangSanXuat cho so luong may mau',
+    !/MayMauSoLuong/.test(doc('backend', 'utils', 'sanLuongTheoLenh.js'))
+    && !/ADD MayMauSoLuong/i.test(doc('database', 'migration_v927.sql')));
   Module._load = gocLoad;
 
   console.log('\n=== 3. routes/qlsx.js ===');
@@ -108,10 +125,14 @@ kiem('migration_v895: cot NhanVienMayMauID + bang SanLuongTheoLenh (FK DonHang C
   const postOrders = q.slice(q.indexOf("router.post('/orders',"), q.indexOf('async function ghiNhanVienMayMau'));
   const putOrders = q.slice(q.indexOf("router.put('/orders/:maDH',"), q.indexOf("router.delete('/orders/:maDH',"));
   /* v9.76: + tham so mayMauTenSP (ten san pham chon tu danh muc hop dong). */
-  kiem('POST /orders goi ghiNhanVienMayMau(... req.body.nhanVienMayMauId, ngayDat, userId, req.body.mayMauTenSP) SAU khi co donHangId, tra mayMau', /const mayMau = await ghiNhanVienMayMau\(pool, donHangId, req\.body\.nhanVienMayMauId, ngayDat, req\.session\.user\.userId, req\.body\.mayMauTenSP\);/.test(postOrders) && /data: \{ maDH, donHangId, mayMau \}/.test(postOrders));
-  kiem('PUT /orders/:maDH goi ghiNhanVienMayMau voi order.DonHangID + mayMauTenSP, tra mayMau', /await ghiNhanVienMayMau\(pool, order\.DonHangID, req\.body\.nhanVienMayMauId, ngayDat, req\.session\.user\.userId, req\.body\.mayMauTenSP\);/.test(putOrders) && /data: \{ mayMau \}/.test(putOrders));
+  kiem('POST /orders goi ghiNhanVienMayMau(... mayMauTenSP, mayMauSoLuong) SAU khi co donHangId, tra mayMau', /const mayMau = await ghiNhanVienMayMau\(pool, donHangId, req\.body\.nhanVienMayMauId, ngayDat, req\.session\.user\.userId, req\.body\.mayMauTenSP, req\.body\.mayMauSoLuong\);/.test(postOrders) && /data: \{ maDH, donHangId, mayMau \}/.test(postOrders));
+  kiem('PUT /orders/:maDH goi ghiNhanVienMayMau voi order.DonHangID + mayMauTenSP + mayMauSoLuong, tra mayMau', /await ghiNhanVienMayMau\(pool, order\.DonHangID, req\.body\.nhanVienMayMauId, ngayDat, req\.session\.user\.userId, req\.body\.mayMauTenSP, req\.body\.mayMauSoLuong\);/.test(putOrders) && /data: \{ mayMau \}/.test(putOrders));
   const hamMM = q.slice(q.indexOf('async function ghiNhanVienMayMau'), q.indexOf("router.put('/orders/:maDH',"));
-  kiem('ghiNhanVienMayMau: undefined -> khong dung; do cot truoc; UPDATE cot (+ MayMauTenSP gac cot v902); doc NgayDat that tu CSDL roi dongBoMayMau(..., tenSP)', /if \(nhanVienMayMauId === undefined\) return undefined;/.test(hamMM) && /coCotMayMau\(pool\)/.test(hamMM) && /UPDATE DonHangSanXuat SET NhanVienMayMauID = @nv\$\{coTenSP \? ', MayMauTenSP = @sp' : ''\} WHERE DonHangID = @id/.test(hamMM) && /sanLuongLenh\.dongBoMayMau\(pool, donHangId, nv, \(ngay && ngay\.NgayDat\) \|\| ngayDat, userId, coTenSP \? tenSP : null\)/.test(hamMM));
+  kiem('ghiNhanVienMayMau: undefined -> khong dung; do cot truoc; UPDATE cot (+ MayMauTenSP gac cot v902); doc NgayDat that tu CSDL roi dongBoMayMau(..., tenSP, soLuong)', /if \(nhanVienMayMauId === undefined\) return undefined;/.test(hamMM) && /coCotMayMau\(pool\)/.test(hamMM) && /UPDATE DonHangSanXuat SET NhanVienMayMauID = @nv\$\{coTenSP \? ', MayMauTenSP = @sp' : ''\} WHERE DonHangID = @id/.test(hamMM) && /sanLuongLenh\.dongBoMayMau\(pool, donHangId, nv, \(ngay && ngay\.NgayDat\) \|\| ngayDat, userId, coTenSP \? tenSP : null, mayMauSoLuong\)/.test(hamMM));
+  kiem('v10.69: getOrderByMaDH doc NGUOC SL tu SanLuongTheoLenh (Nguon=MayMau) -> MayMauSoLuong; chua co bang thi NULL',
+    /slmm\.SoLuong FROM SanLuongTheoLenh slmm WHERE slmm\.DonHangID = d\.DonHangID AND slmm\.Nguon = N'MayMau'\) AS MayMauSoLuong/.test(q)
+    && /CAST\(NULL AS DECIMAL\(14,2\)\) AS MayMauSoLuong/.test(q)
+    && /const coBangSL = coMayMau && await sanLuongLenh\.coBang\(pool\);/.test(q));
   kiem("v9.76 route GET /maymau/sanpham gac QLSX/orders view (KHONG phai sanluong — MacDinhCho 0), tra theoSanPham", /router\.get\('\/maymau\/sanpham', requireAuth, requirePermission\('QLSX', 'view'\), requireChucNang\('QLSX', 'orders', 'view'\)/.test(q) && /theoSanPham: coKieu\(hd\.kieuThuong, 'SanPham'\)/.test(hamMM));
   kiem('getOrderByMaDH tra TenNhanVienMayMau (join dieu kien theo cot)', /nvmm\.HoTen AS TenNhanVienMayMau/.test(q) && /LEFT JOIN NhanVien nvmm ON nvmm\.NhanVienID = d\.NhanVienMayMauID/.test(q));
   ['get /sanluong/lenh', 'get /sanluong/hopdong', 'get /sanluong', 'post /sanluong', 'put /sanluong/:id', 'delete /sanluong/:id'].forEach(r => {
@@ -151,11 +172,31 @@ kiem('migration_v895: cot NhanVienMayMauID + bang SanLuongTheoLenh (FK DonHang C
   const p = boComment(doc('backend', 'routes', 'payroll.js'));
   kiem('tinhBangLuongThang: spMap = nhap tay + thuongTheoThang (CONG, khong ghi de)', /\(await sanLuongTheoLenh\.thuongTheoThang\(pool, nam, thang\)\)\s*\.forEach\(\(o, nvId\) => spMap\.set\(nvId, \(spMap\.get\(nvId\) \|\| 0\) \+ \(Number\(o\.tien\) \|\| 0\)\)\);/.test(p));
   kiem('GET /kpi gan r.sanPhamTuLenh + r.tienTuLenh', /r\.sanPhamTuLenh = o \? o\.dong : \[\]; r\.tienTuLenh = o \? o\.tien : 0;/.test(p));
+  /* 🔴 v10.70 (Nguyen 7/12/2026: "Danh gia KPI: san pham khi mo ra hien list danh sach lenh lien quan
+     den nguoi duoc gan vao"): route rieng, nap LUC MO hop — khong nhet vao GET /kpi (ca bang ~47 nguoi). */
+  kiem('v10.70: GET /kpi/sanluong gac Y HET GET /kpi (PAYROLL view + ChucNang kpi), goi dongChiTietThang',
+    /router\.get\('\/kpi\/sanluong', requireAuth, requirePermission\('PAYROLL', 'view'\), requireChucNang\('PAYROLL', 'kpi'\)/.test(p)
+    && /sanLuongTheoLenh\.dongChiTietThang\(pool, nv, nam, thang\)/.test(p)
+    && /if \(!nam \|\| !thang \|\| !nv\) return res\.status\(400\)/.test(p.slice(p.indexOf("router.get('/kpi/sanluong'"))));
+  kiem('v10.70: dongChiTietThang dung LEFT JOIN DonHangSanXuat (JOIN thuong NUOT MAT dong "lam lai ma cu" v9.81) + gac cot MaHangCu',
+    (() => { const u = boComment(doc('backend', 'utils', 'sanLuongTheoLenh.js'));
+      return /async function dongChiTietThang\(pool, nhanVienId, nam, thang\)/.test(u)
+        && /LEFT JOIN DonHangSanXuat d ON d\.DonHangID = s\.DonHangID/.test(u.slice(u.indexOf('async function dongChiTietThang')))
+        && /const coMaCu = await coCotMaHangCu\(pool\);/.test(u)
+        && /dongChiTietThang/.test((doc('backend', 'utils', 'sanLuongTheoLenh.js').match(/module\.exports[^\n]*/) || [''])[0]); })());
   kiem('PUT /kpi/sanpham van chi ghi ThuongSanPhamThang (khong dung bang moi)', /DELETE FROM ThuongSanPhamThang WHERE NhanVienID=@nv AND Nam=@n AND Thang=@t/.test(p));
 
   console.log('\n=== 5. giao dien ===');
   const fq = boComment(doc('frontend', 'js', 'module.qlsx.js'));
-  kiem('form Chi dinh SX + form Sua: o chon #inpNhanVienMayMau / #inpNhanVienMayMauEdit (FK, chon trong danh sach NV) + o SP (v9.76)', /oNhanVienMayMauHtml\('inpNhanVienMayMau', null\)/.test(fq) && /oNhanVienMayMauHtml\('inpNhanVienMayMauEdit', detail\.NhanVienMayMauID, detail\.MayMauTenSP\)/.test(fq) && /<option value="">-- Không chỉ định --<\/option>/.test(fq) && /<select id="\$\{id\}SP" data-chon=/.test(fq));
+  kiem('form Chi dinh SX + form Sua: o chon #inpNhanVienMayMau / #inpNhanVienMayMauEdit (FK, chon trong danh sach NV) + o SP (v9.76) + o SL (v10.69)', /oNhanVienMayMauHtml\('inpNhanVienMayMau', null, null, 1\)/.test(fq) && /oNhanVienMayMauHtml\('inpNhanVienMayMauEdit', detail\.NhanVienMayMauID, detail\.MayMauTenSP, detail\.MayMauSoLuong\)/.test(fq) && /<option value="">-- Không chỉ định --<\/option>/.test(fq) && /<select id="\$\{id\}SP" data-chon=/.test(fq));
+  kiem('v10.69: o SL la <input type="number" id="${id}SL" min="1"> mac dinh 1; form cu khong co so thi hien 1',
+    /<input type="number" id="\$\{id\}SL" value="\$\{sl\}" min="1" step="1"/.test(fq)
+    && /const sl = Number\(slChon\) >= 1 \? Math\.floor\(Number\(slChon\)\) : 1;/.test(fq));
+  kiem('v10.69: docSLMayMau chuan hoa Y HET backend (trong/sai/<1 -> 1) va duoc CA HAI form dung',
+    /function docSLMayMau\(root, id\)/.test(fq) && /return Number\.isFinite\(n\) && n >= 1 \? n : 1;/.test(fq)
+    && (fq.match(/mayMauSoLuong: docSLMayMau\(/g) || []).length === 2);
+  kiem('v10.69: form tinh nham "SL x don gia = tong" ngay truoc khi bam Luu (khong doi toast sau khi luu)',
+    /const veTien = \(\) =>/.test(fq) && /Thưởng tạm tính:/.test(fq) && /oSL\.addEventListener\('input', veTien\)/.test(fq) && /selSP\.addEventListener\('change', veTien\)/.test(fq));
   kiem('payload tao + sua gui nhanVienMayMauId + mayMauTenSP (rong = null); wireMayMauSP nap /api/qlsx/maymau/sanpham theo NV + ngay dat', /nhanVienMayMauId: document\.getElementById\('inpNhanVienMayMau'\)\.value \|\| null/.test(fq) && /nhanVienMayMauId: modal\.querySelector\('#inpNhanVienMayMauEdit'\)\.value \|\| null/.test(fq)
     && /mayMauTenSP: document\.getElementById\('inpNhanVienMayMauSP'\)\.value \|\| null/.test(fq) && /mayMauTenSP: modal\.querySelector\('#inpNhanVienMayMauEditSP'\)\.value \|\| null/.test(fq)
     && /wireMayMauSP\(modal, 'inpNhanVienMayMauEdit', modal\.querySelector\('input\[name="ngayDat"\]'\)\)/.test(fq) && /wireMayMauSP\(area, 'inpNhanVienMayMau', area\.querySelector\('input\[name="ngayDat"\]'\)\)/.test(fq) && /\/api\/qlsx\/maymau\/sanpham\?nhanVienId=/.test(fq)
@@ -167,6 +208,14 @@ kiem('migration_v895: cot NhanVienMayMauID + bang SanLuongTheoLenh (FK DonHang C
   kiem('ban in lenh co dong "May mẫu" (2 bo cuc)', (fq.match(/<b>May mẫu:<\/b> \$\{escapeHtml\(o\.TenNhanVienMayMau\)\}/g) || []).length >= 2);
   const fp = boComment(doc('frontend', 'js', 'module.payroll.js'));
   kiem('module.payroll: tongSP cong tienTuLenh; bang + modal hien phan tu lenh (chi xem); tinhLai cong san', /\+ num\(r\.tienTuLenh\)/.test(fp) && /const tuLenhHtml = \(r\) =>/.test(fp) && /Tự động từ lệnh sản xuất/.test(fp) && /let tong = tienTuLenh;/.test(fp));
+  kiem('v10.70: hop San pham o Danh gia KPI co khoi #spLenhDS, nap /api/payroll/kpi/sanluong NGAY khi mo, hien ma lenh + ngay + SL',
+    /id="spLenhDS"/.test(fp) && /\/api\/payroll\/kpi\/sanluong\?nhanVienId=\$\{r\.NhanVienID\}&nam=\$\{selNam\}&thang=\$\{selThang\}/.test(fp)
+    && /Lệnh sản xuất của người này trong tháng/.test(fp));
+  kiem('v10.70: loi mang chi bao MOT DONG trong khoi do — KHONG lam hong phan nhap tay ben duoi',
+    /oLenhDS\.textContent = 'Không tải được danh sách lệnh: ' \+ e\.message;/.test(fp)
+    && /oLenhDS\.textContent = 'Không có dòng sản lượng nào trong tháng\.';/.test(fp));
+  kiem('v10.70: dong "lam lai ma cu" (khong co lenh) van hien — khong de o trong',
+    /\(làm lại mã cũ\)/.test(fp));
   kiem('module.hrm: goi y ten SP khop san luong theo lenh', /Sản lượng theo lệnh/.test(doc('frontend', 'js', 'module.hrm.js')));
   const fm = boComment(doc('frontend', 'js', 'module.mypay.js'));
   kiem('module.mypay: muc "Sản lượng theo lệnh của tôi" chi ve khi theoSanPham; form chon SP theo hop dong; goi route cuatoi', /if \(!sl\.theoSanPham\) return '';/.test(fm) && /function moFormSanLuongCuaToi\(r, sl\)/.test(fm) && /\/api\/qlsx\/sanluong\/cuatoi\?nam=/.test(fm) && /apiPost\('\/api\/qlsx\/sanluong\/cuatoi', payload\)/.test(fm) && /\/api\/qlsx\/sanluong\/cuatoi\/lenh\?q=/.test(fm));

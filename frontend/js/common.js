@@ -102,6 +102,72 @@ function cacDongThuongPhieuLuong(r) {
   return kieu.map(k => ({ nhan: nhanCua(k), tien: Number(k === 'SanPham' ? r.ThuongSP : k === 'ChuyenCan' ? r.ThuongCC : r.ThuongKPI) || 0 }));
 }
 
+/* ==================================================================================================
+   v10.46 — PHIẾU LƯƠNG TỔNG HỢP của MỘT người (Nguyen 2/12: *"Lương tổng hợp, click vào từng người
+   để ra phiếu lương"*).
+
+   Ở ĐÂY vì dùng chung HAI màn: PAYROLL › Lương tổng hợp (kế toán bấm vào tên) và MYPAY › Lương của
+   tôi (người lao động tự xem). Phiếu lương công nhật trước nay bị CHÉP hai bản ở hai file và phải
+   đồng bộ bằng tay — không lặp lại chuyện đó cho phiếu tổng hợp.
+
+   Vào: object `phieu` do `GET /api/payroll/tonghop/nhanvien/:id` hoặc `/tonghop/cuatoi` trả về.
+   `tuyChon.anCanhBao` = true ⇒ không in dòng cảnh báo nội bộ (bản in phát cho người lao động).
+   MỘT TRANG: bốn khoản thu nhập − các khoản trừ = TỔNG THỰC NHẬN (đúng cột TỔNG PHẢI TRẢ của bảng).
+   ================================================================================================== */
+function phieuLuongTongHopHtml(phieu, tuyChon) {
+  const p = phieu || {}, o = tuyChon || {};
+  const money = (v) => (v == null || v === '' ? '0' : fmtNumber(Number(v)));
+  const so = (v) => Number(v) || 0;
+  const dong = (nhan, gt, an, dam) => an ? '' :
+    `<tr><td style="width:62%;background:#f5f6f8;">${dam ? '<b>' + nhan + '</b>' : nhan}</td>`
+    + `<td style="text-align:right;${dam ? 'font-weight:700;' : ''}">${gt}</td></tr>`;
+
+  const thuNhap = so(p.ThuNhapCongNhat) + so(p.KhoanMay) + so(p.LaDongGoi) + so(p.TraiVaiCat)
+    + so(p.DieuChinh) + so(p.LamTron);
+  const khoanTru = so(p.TongBH) + so(p.ThueTru) + so(p.TamUng);
+  /* Nhãn BH nói RÕ căn cứ: tiền BH tính trên MỨC ĐÓNG của hợp đồng, KHÔNG trên lương tháng này —
+     không ghi ra thì người đọc lấy tiền BH chia cho lương rồi tưởng phần mềm tính sai. */
+  const nhanBH = 'Bảo hiểm (BHXH + BHYT + BHTN)'
+    + (so(p.tyLeBH) ? ` — ${String(p.tyLeBH).replace('.', ',')}%` : '')
+    + (so(p.MucDongBH) ? ` × mức đóng ${money(p.MucDongBH)} đ` : '');
+
+  return `<h2 style="text-align:center;margin:0 0 4px;">PHIẾU LƯƠNG TỔNG HỢP</h2>
+    <p style="text-align:center;margin:0 0 10px;">Tháng ${so(p.thang)}/${so(p.nam)}</p>
+    <p><b>Nhân viên:</b> ${escapeHtml(p.HoTen || '')}${p.MaNhanVien ? ' (' + escapeHtml(p.MaNhanVien) + ')' : ''}</p>
+    ${!o.anCanhBao && p.CanhBaoBH ? `<p style="color:#c0392b;margin:0 0 8px;">⚠️ ${escapeHtml(p.CanhBaoBH)}</p>` : ''}
+    ${!p.coBangCongNhat ? `<p style="color:#c0392b;margin:0 0 8px;">⚠️ Tháng này <b>chưa tính bảng lương công nhật</b> — phần công nhật và các khoản trừ đang là 0.</p>` : ''}
+    <table style="width:100%;border-collapse:collapse;" border="1" cellpadding="6">
+      <tr><td colspan="2" style="background:#e8f0fe;"><b>A. THU NHẬP</b></td></tr>
+      ${/* v10.46 — kiểu KHOÁN không có lương theo công: phần công nhật của họ chỉ là chuyên cần +
+           phụ cấp. Gọi nó là "lương công nhật" thì thợ may đọc phiếu sẽ đi hỏi "sao lương công
+           nhật của tôi có 500k". */''}
+      ${dong(p.KieuLuong === 'Khoan' ? 'Chuyên cần + phụ cấp (bảng lương công nhật)' : 'Lương công nhật (trước khấu trừ)',
+        money(p.ThuNhapCongNhat), !p.CoDongCongNhat && !so(p.ThuNhapCongNhat))}
+      ${dong('Khoán may', money(p.KhoanMay), !so(p.KhoanMay))}
+      ${dong('Là / đóng gói', money(p.LaDongGoi), !so(p.LaDongGoi))}
+      ${dong('Trải vải cắt', money(p.TraiVaiCat), !so(p.TraiVaiCat))}
+      ${dong('Điều chỉnh', money(p.DieuChinh), !so(p.DieuChinh))}
+      ${/* Làm tròn thực lĩnh (mặc định tròn nghìn) — hiện ra thì người đọc cộng tay vẫn ra đúng số
+           cuối; giấu đi thì phiếu lệch vài trăm đồng mà không ai giải thích được. */''}
+      ${dong('Làm tròn', money(p.LamTron), !so(p.LamTron))}
+      ${dong('Cộng thu nhập', money(thuNhap), false, true)}
+      <tr><td colspan="2" style="background:#fdecea;"><b>B. CÁC KHOẢN TRỪ</b></td></tr>
+      ${dong(nhanBH, money(p.TongBH), !so(p.TongBH))}
+      ${dong('Thuế TNCN', money(p.ThueTru), !so(p.ThueTru))}
+      ${dong('Tạm ứng', money(p.TamUng), !so(p.TamUng))}
+      ${dong('Cộng các khoản trừ', money(khoanTru), !khoanTru, true)}
+      <tr><td style="background:#f5f6f8;"><b>TỔNG THỰC NHẬN</b></td>
+          <td style="text-align:right;font-weight:700;font-size:16px;">${money(p.Tong)}</td></tr>
+    </table>
+    <p style="margin-top:8px;font-size:13px;">Hình thức trả lương:
+      <b>${p.HinhThucTraLuong === 'CK' ? 'Chuyển khoản' : (p.HinhThucTraLuong === 'TM' ? 'Tiền mặt' : '— chưa khai')}</b>${
+        p.SoTaiKhoanNH ? ` — ${escapeHtml(p.SoTaiKhoanNH)}${p.TenNganHang ? ' (' + escapeHtml(p.TenNganHang) + ')' : ''}` : ''}</p>
+    <table style="width:100%;margin-top:18px;text-align:center;border:0;"><tr>
+      <td style="width:50%;"><b>NGƯỜI LẬP</b><br><i>(Ký, ghi rõ họ tên)</i><br><br><br><br></td>
+      <td style="width:50%;"><b>NGƯỜI NHẬN</b><br><i>(Ký, ghi rõ họ tên)</i><br><br><br><br></td>
+    </tr></table>`;
+}
+
 /* v8.95: + tham số `ms` (thời gian hiện). Mặc định 3.200 ms như cũ; thông báo dài về TIỀN (giá thành
    vừa chốt + kết quả nạp giá vốn) cần lâu hơn. Toast là MỘT phần tử dùng chung — gọi hai lần liên
    tiếp là cái sau đè cái trước, nên nơi gọi phải GỘP nội dung chứ không gọi hai lần. */
@@ -771,12 +837,53 @@ function enhanceOneSelect(sel) {
   input.autocomplete = 'off';
   input.placeholder = 'Gõ để tìm...';
   if (sel.required) sel.required = false;   // <select> ẩn + required sẽ lỗi "not focusable"; validate bằng JS như cũ
+  /* ================================================================================================
+     🔴 v11.17 — Ô MỚI PHẢI THỪA HƯỞNG BỀ RỘNG CỦA <select> GỐC.
+
+     Nguyen báo "ô chọn kỳ chiếm trọn một dòng" SÁU lượt. Năm bản vá trước đều trượt vì tôi nhắm vào
+     thẻ `<select>` — mà hàm này ẨN nó đi (`display:none`) và dựng một `<input class="ss-input">`
+     đứng trước. Ô người dùng NHÌN THẤY là cái input đó, và nó KHÔNG mang id, KHÔNG mang class của
+     select gốc ⇒ mọi quy tắc CSS kiểu `#pNam` / `.o-ky` / `.toolbar select` đều bám vào phần tử
+     đang bị ẩn, không ảnh hưởng gì tới thứ đang hiện. `.ss-input { width:100% }` thắng tuyệt đối.
+
+     Nhận ra ô chọn kỳ bằng CẢ HAI đường: lớp `o-ky` (bản .js mới) HOẶC id quen thuộc (có trong mọi
+     bản .js cũ) — để không lại phụ thuộc đúng một file phải tươi (§0.1-4).
+
+     `size` = số ký tự của lựa chọn DÀI NHẤT: với <input>, `width:auto` đo theo `size` chứ không đo
+     theo nội dung. Không gõ cứng px — thêm lựa chọn dài hơn thì ô tự rộng ra, không cắt chữ.
+     ================================================================================================ */
+  /* ------------------------------------------------------------------------------------------------
+     v11.18 (Nguyen 22/12/2026: *"rà soát lại hết các chức năng có ô nào như vậy sửa lại hết"*).
+
+     Không đi gắn lớp cho ~20 chỗ dựng ô lọc — làm vậy là 20 cơ hội gõ nhầm trong file đang chạy
+     thật, và màn viết sau lại sót. Quyết ngay tại đây bằng NGỮ CẢNH DOM THẬT, nên đúng cho cả màn
+     chưa viết (§0.2).
+
+     RỘNG VỪA ĐỦ CHỮ cho mọi ô chọn, TRỪ bốn chỗ full width là CHỦ Ý:
+       · `.form-row`   — ô của biểu mẫu, xếp thành cột đều nhau (122 ô)
+       · `<td>`/`<th>` — ô nhập trong bảng, phải vừa đúng bề ngang cột (34 ô)
+       · `.lap-table`  — lưới lập phiếu
+       · `tr.hang-loc` — hàng lọc dưới tiêu đề bảng, phải THẲNG CỘT, co lại là lệch hết
+     Lối thoát: thêm `data-rong` vào <select> nào muốn giữ full width.
+     ------------------------------------------------------------------------------------------------ */
+  const GIU_FULL = '.form-row, td, th, .lap-table, tr.hang-loc';
+  let trongONhap = false;
+  try { trongONhap = !!(sel.closest && sel.closest(GIU_FULL)); } catch (e) { trongONhap = false; }
+  const laONgan = sel.classList.contains('o-ky') || (!trongONhap && sel.dataset.rong == null);
+  if (laONgan) {
+    input.classList.add('o-ky');
+    const dai = Array.from(sel.options).reduce((a, o) => Math.max(a, String(o.text || '').length), 0);
+    /* `width:auto` trên <input> đo theo `size`, không đo theo nội dung.
+       Chặn trên 40 để một lựa chọn dài bất thường (tên khách, tên vải) không kéo ô ra cả dòng;
+       chặn dưới 6 để ô rỗng vẫn bấm được. */
+    input.size = Math.max(6, Math.min(40, dai + 1));
+  }
   sel.style.display = 'none';
   sel.parentNode.insertBefore(input, sel);
 
   let panel = null, hi = -1, shown = [];
   function syncText() { const o = sel.options[sel.selectedIndex]; input.value = o ? o.text : ''; input.disabled = sel.disabled; }
-  function reposition() { if (!panel) return; const r = input.getBoundingClientRect(); panel.style.left = r.left + 'px'; panel.style.top = (r.bottom + 2) + 'px'; panel.style.width = Math.max(r.width, 200) + 'px'; }
+  function reposition() { if (!panel) return; __ssDatPanel(panel, input.getBoundingClientRect(), 200); }   // v11.28: lật lên khi dưới hết chỗ
   function close() { if (panel) { panel.remove(); panel = null; window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', reposition); } hi = -1; }
   function build(showAll) {
     const typed = showAll ? '' : input.value.trim().toLowerCase();
@@ -870,9 +977,7 @@ function enhanceOneDatalist(input) {
   }
   function reposition() {
     if (!panel) return;
-    const r = input.getBoundingClientRect();
-    panel.style.left = r.left + 'px'; panel.style.top = (r.bottom + 2) + 'px';
-    panel.style.width = Math.max(r.width, 200) + 'px';
+    __ssDatPanel(panel, input.getBoundingClientRect(), 200);   // v11.28: lật lên khi dưới hết chỗ
   }
   function close() {
     if (panel) {
@@ -1796,6 +1901,29 @@ function __ssCloseDropdown() {
     __ssOpenDropdown = null;
   }
 }
+/* v11.28: ĐẶT bảng gợi ý (.ss-dropdown, position:fixed) cạnh ô nhập — dùng chung cho CẢ BA chỗ dựng
+   .ss-dropdown (enhanceOneSelect, ô số-có-danh-sách, ganGoiY): một luật một hàm (CLAUDE.md §0.2).
+   Nguyen 23/12/2026, form trả nợ vay: *"ko kéo hết xuống đc"* — ô tài khoản nằm sát đáy màn, bảng mở
+   XUỐNG rồi tràn khỏi màn hình, thanh cuộn của nó nằm ngoài tầm nhìn ⇒ không cách nào tới dòng cuối
+   (bảng là position:fixed nên cuộn cửa sổ bật lên cũng không kéo nó lên được). Luật:
+   · dưới đủ 260px ⇒ mở xuống như cũ (không nhảy lung tung);
+   · dưới không đủ mà trên đủ 260px, hoặc dưới chật (<120px) mà trên rộng hơn ⇒ LẬT LÊN TRÊN —
+     neo bằng `bottom` nên không cần biết bảng cao bao nhiêu (reposition chạy TRƯỚC khi đổ nội dung);
+   · bên nào cũng chật ⇒ chọn bên rộng hơn và max-height co lại cho vừa (tối thiểu 60px).
+   Trả về true khi đã lật lên (để bộ kiểm đo). */
+function __ssDatPanel(panel, r, rongMin) {
+  const CAO_MAX = 260, LE = 8;   // 260 = .ss-dropdown{max-height} trong style.css
+  const vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+  const duoi = vh - r.bottom - LE, tren = r.top - LE;
+  const lenTren = duoi < CAO_MAX && tren > duoi && (tren >= CAO_MAX || duoi < 120);
+  const cao = Math.max(60, Math.min(CAO_MAX, lenTren ? tren : duoi));
+  panel.style.left = r.left + 'px';
+  panel.style.width = Math.max(r.width, rongMin) + 'px';
+  panel.style.maxHeight = cao + 'px';
+  if (lenTren) { panel.style.top = 'auto'; panel.style.bottom = (vh - r.top + 2) + 'px'; }
+  else { panel.style.bottom = 'auto'; panel.style.top = (r.bottom + 2) + 'px'; }
+  return lenTren;
+}
 // Bam ra ngoai ca o nhap lan panel goi y -> dong dropdown (gan 1 LAN DUY NHAT tren document, dung
 // chung cho moi instance thay vi moi o nhap tu gan/go rieng mousedown cua minh).
 document.addEventListener('mousedown', (e) => {
@@ -1845,12 +1973,7 @@ function wireSearchableSelect(id, list, valueKey, labelFn, onResolve, anhFn) {
       panel = document.createElement('div');
       panel.className = 'ss-dropdown';
       document.body.appendChild(panel);
-      const reposition = () => {
-        const r = textEl.getBoundingClientRect();
-        panel.style.left = r.left + 'px';
-        panel.style.top = (r.bottom + 2) + 'px';
-        panel.style.width = Math.max(r.width, 260) + 'px';
-      };
+      const reposition = () => { __ssDatPanel(panel, textEl.getBoundingClientRect(), 260); };   // v11.28: lật lên khi dưới hết chỗ
       reposition();
       window.addEventListener('scroll', reposition, true);
       window.addEventListener('resize', reposition);
@@ -1970,6 +2093,80 @@ function boDau(s) {
 
 function searchBoxHtml(id, goiY) {
   return `<input type="text" id="${id || 'dmSearchBox'}" placeholder="${escapeHtml(goiY || '🔍 Gõ để tìm trong mọi cột...')}" autocomplete="off" style="min-width:260px;">`;
+}
+
+/* ================================================================================================
+   v10.50 — Ô TÌM "GÕ ĐẾN ĐÂU LỌC ĐẾN ĐÓ" CHO Ô TÌM PHẢI GỌI MÁY CHỦ
+
+   Nguyen 3/12/2026: *"khi gõ lọc ra lệnh luôn ko cần enter. Bạn nên lưu những cái chung cho mọi
+   chỗ như này"*. Ô tìm lọc trên BẢNG ĐÃ VẼ thì `wireTableSearch` / `themOTim` lo rồi; hàm này
+   dành cho ô tìm phải GỌI MÁY CHỦ (danh sách dài không tải hết về được) — trước v10.50 những ô
+   đó bắt người dùng bấm Enter.
+
+   Gọi máy chủ theo từng phím gõ có đúng BA cái bẫy. Viết tay ở từng màn thì mỗi màn sẽ dính một
+   cái khác nhau, nên đóng cả ba ở MỘT chỗ:
+
+     1. GÕ 8 KÝ TỰ = 8 LƯỢT GỌI. Đợi im phím `cho` mi-li-giây mới gọi (mặc định 320ms).
+
+     2. TRẢ LỜI VỀ KHÔNG ĐÚNG THỨ TỰ. Lượt "đon" gọi trước hoàn toàn có thể về SAU lượt "đon hang"
+        (truy vấn ngắn quét nhiều dòng hơn) ⇒ kết quả CŨ đè lên kết quả MỚI, người dùng thấy danh
+        sách không khớp với chữ đang hiện trong ô tìm và không hiểu vì sao. Mỗi lượt mang một SỐ
+        THỨ TỰ; nơi gọi hỏi `conMoi()` SAU MỖI `await`, sai thì vứt kết quả đó đi.
+
+     3. BỘ GÕ TIẾNG VIỆT. Unikey/bàn phím điện thoại bắn `input` giữa chừng khi chữ chưa thành
+        ("tie" của "tiếng") ⇒ gọi máy chủ bằng chuỗi rác. Bỏ qua trong lúc đang ghép chữ
+        (`compositionstart` → `compositionend`), ghép xong mới gọi.
+
+   DÙNG:
+     ganTimSong('tnTim', (gt, conMoi) => napDsLenh(gt, conMoi));
+     // trong napDsLenh:
+     //   const ds = (await apiGet('...?tim=' + encodeURIComponent(gt))).data;
+     //   if (conMoi && !conMoi()) return;      // ⬅️ BẮT BUỘC, nếu không là dính bẫy số 2
+     //   dsLenh = ds; veBang();
+
+   Enter vẫn chạy NGAY (không đợi hết `cho`) và bị chặn submit — ô tìm nằm trong <form> mà Enter
+   nạp lại cả trang là mất hết thứ đang nhập dở. Esc = xoá ô và nạp lại danh sách đầy đủ.
+
+   Trả { chayNgay(), huy() }. `huy()` khi rời màn để một lượt gọi muộn không vẽ vào DOM đã chết.
+   ================================================================================================ */
+function ganTimSong(o, chay, tuyChon) {
+  const el = typeof o === 'string' ? document.getElementById(o) : o;
+  const rong = { chayNgay: function () {}, huy: function () {} };
+  if (!el || typeof chay !== 'function') return rong;
+  const t = tuyChon || {};
+  const cho = t.cho == null ? 320 : (Number(t.cho) || 0);
+  const toiThieu = Number(t.toiThieu) || 0;
+  let hen = null, luot = 0, cuoi = null, dangGhepChu = false;
+
+  function goiThat(epBuoc) {
+    const gt = String(el.value == null ? '' : el.value).trim();
+    /* Phím mũi tên, Ctrl+C, bấm chuột... không làm đổi chữ — gọi lại máy chủ là phí một lượt. */
+    if (!epBuoc && gt === cuoi) return;
+    /* Ô có `toiThieu` (vd 2 ký tự) nhưng ô TRỐNG vẫn phải gọi: đó là "bỏ lọc, trả danh sách đầy đủ". */
+    if (!epBuoc && gt.length > 0 && gt.length < toiThieu) return;
+    cuoi = gt;
+    const n = ++luot;
+    chay(gt, function () { return n === luot && document.body.contains(el); });
+  }
+  function huyHen() { if (hen) { clearTimeout(hen); hen = null; } }
+  function hoan() {
+    huyHen();
+    hen = setTimeout(function () { hen = null; if (!dangGhepChu) goiThat(false); }, cho);
+  }
+  el.addEventListener('input', hoan);
+  el.addEventListener('compositionstart', function () { dangGhepChu = true; });
+  el.addEventListener('compositionend', function () { dangGhepChu = false; hoan(); });
+  el.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); huyHen(); goiThat(true); return; }
+    if (e.key === 'Escape' && String(el.value || '') !== '') {
+      e.preventDefault(); el.value = ''; huyHen(); goiThat(true);
+    }
+  });
+  return {
+    chayNgay: function () { huyHen(); goiThat(true); },
+    /* Tăng `luot` là mọi lượt đang bay tự coi như cũ ⇒ `conMoi()` của chúng trả false. */
+    huy: function () { huyHen(); luot++; }
+  };
 }
 
 /* ================================================================================================
@@ -2329,6 +2526,63 @@ function phieuHeaderHtml(title, dateVal, soVal) {
 // cua ban v5.5-v5.7). opts.extraStyle (tuy chon): CSS bo sung/ghi de rieng cho 1 loai phieu (vd @page
 // kich thuoc rieng cho in tem A6 - xem printTemHangLoat trong module.khovai.js); opts.noLetterhead
 // (tuy chon): bo qua dau trang cong ty (tem QR khong can dau trang).
+/* ================================================================================================
+   v11.03 — KHỔ GIẤY + CHIỀU GIẤY CHO BẢN IN  (Nguyen 21/12/2026: *"các bản in đều chọn được khổ
+   giấy và chiều của giấy ngang, dọc"*; anh chốt cách làm: *"mỗi màn đặt sẵn + nút đổi khi cần"*).
+
+   🔴 VÌ SAO KHÔNG ĐỂ HỘP IN CỦA TRÌNH DUYỆT LO: printHtml TỰ CHIA TRANG để in được dòng
+   "Trang k / n" (Chrome không đánh số trang bằng CSS được). Đã tự chia trang thì PHẢI tự biết khổ
+   giấy — ba chỗ dưới đây đang khoá cứng A4 dọc:
+       @page{size:...}            · bề ngang iframe để ĐO · chiều cao một trang để CẮT
+   Sửa một chỗ mà quên hai chỗ kia thì giấy xoay nhưng nội dung vẫn cắt theo A4 dọc ⇒ TRÀN TRANG và
+   số trang sai. Nay cả ba lấy từ MỘT nguồn: kichThuocGiay().
+
+   MẶC ĐỊNH A4 DỌC ⇒ mọi bản in đang chạy giữ nguyên từng milimét, không màn nào phải sửa gì.
+   ================================================================================================ */
+const KHO_GIAY = {
+  A4: { ten: 'A4 (210×297)', rong: 210, cao: 297 },
+  A5: { ten: 'A5 (148×210)', rong: 148, cao: 210 },
+  A3: { ten: 'A3 (297×420)', rong: 297, cao: 420 },
+  Letter: { ten: 'Letter (216×279)', rong: 216, cao: 279 }
+};
+/* Trả về { rong, cao } tính bằng mm, ĐÃ xoay nếu chọn giấy ngang. */
+function kichThuocGiay(kho, chieu) {
+  const k = KHO_GIAY[kho] || KHO_GIAY.A4;
+  const ngang = String(chieu || '').toLowerCase() === 'ngang';
+  return ngang ? { rong: k.cao, cao: k.rong } : { rong: k.rong, cao: k.cao };
+}
+
+/* Ô chọn khổ + chiều đặt cạnh nút In. `khoa` để NHỚ lựa chọn riêng cho từng màn: sổ công nợ hay in
+   ngang, phiếu thu hay in dọc — nhớ chung một chỗ là màn này đổi thì màn kia cũng đổi theo.
+   Nhớ bằng localStorage: chỉ là tuỳ chọn hiển thị, mất cũng không sao (lùi về `macDinh` của màn). */
+function oChonKhoGiayHtml(khoa, macDinhKho, macDinhChieu) {
+  const d = docChonKhoGiay(khoa, macDinhKho, macDinhChieu);
+  const ops = Object.keys(KHO_GIAY).map(k =>
+    '<option value="' + k + '"' + (d.kho === k ? ' selected' : '') + '>' + escapeHtml(KHO_GIAY[k].ten) + '</option>').join('');
+  return '<select id="kg_' + escapeHtml(khoa) + '" class="kg-chon" data-khoa="' + escapeHtml(khoa) + '" '
+    + 'title="Khổ giấy khi in" style="padding:2px 4px;font-size:12px;">' + ops + '</select>'
+    + '<select id="kgc_' + escapeHtml(khoa) + '" class="kg-chon" data-khoa="' + escapeHtml(khoa) + '" '
+    + 'title="Chiều giấy khi in" style="padding:2px 4px;font-size:12px;">'
+    + '<option value="doc"' + (d.chieu === 'doc' ? ' selected' : '') + '>Dọc</option>'
+    + '<option value="ngang"' + (d.chieu === 'ngang' ? ' selected' : '') + '>Ngang</option></select>';
+}
+function docChonKhoGiay(khoa, macDinhKho, macDinhChieu) {
+  let kho = macDinhKho || 'A4', chieu = macDinhChieu || 'doc';
+  const oK = document.getElementById('kg_' + khoa), oC = document.getElementById('kgc_' + khoa);
+  if (oK && oC) { kho = oK.value; chieu = oC.value; }
+  else {
+    /* Chưa vẽ ô (hoặc màn không có ô) thì lấy lựa chọn đã nhớ, không có thì mặc định của màn. */
+    try {
+      const luu = JSON.parse(localStorage.getItem('khoGiay_' + khoa) || 'null');
+      if (luu && luu.kho) { kho = luu.kho; chieu = luu.chieu || chieu; }
+    } catch (e) { /* trình duyệt chặn localStorage: dùng mặc định, không được ném lỗi */ }
+  }
+  if (!KHO_GIAY[kho]) kho = 'A4';
+  if (chieu !== 'ngang') chieu = 'doc';
+  try { localStorage.setItem('khoGiay_' + khoa, JSON.stringify({ kho, chieu })); } catch (e) {}
+  return { kho, chieu };
+}
+
 function printHtml(title, bodyHtml, opts) {
   opts = opts || {};
   /* v6.73: iframe phải RỘNG ĐÚNG BẰNG VÙNG IN (A4 210mm − lề 2×10mm = 190mm) thì đo chiều cao nội
@@ -2339,8 +2593,11 @@ function printHtml(title, bodyHtml, opts) {
   iframe.style.position = 'fixed';
   iframe.style.left = '-10000px';
   iframe.style.top = '0';
-  iframe.style.width = '190mm';
-  iframe.style.height = '297mm';
+  /* v11.03: bề ngang iframe = bề ngang giấy trừ hai lề. Sai chỗ này là mọi phép đo chiều cao sai
+     theo, vì bảng co giãn theo bề ngang. */
+  const giay = kichThuocGiay(opts.khoGiay, opts.chieuGiay);
+  iframe.style.width = (giay.rong - 20) + 'mm';
+  iframe.style.height = giay.cao + 'mm';
   iframe.style.border = '0';
   iframe.setAttribute('aria-hidden', 'true');
   document.body.appendChild(iframe);
@@ -2369,7 +2626,7 @@ function printHtml(title, bodyHtml, opts) {
   doc.write(`
     <html><head><title>${escapeHtml(title)}</title>
     <style>
-      @page{size:A4;margin:10mm;}
+      @page{size:${giay.rong}mm ${giay.cao}mm;margin:10mm;}
       body{font-family:Arial,sans-serif;padding:0;margin:0;color:#111;}
       table{border-collapse:collapse;width:100%;margin-top:10px;}
       th,td{border:1px solid #999;padding:6px 8px;font-size:13px;text-align:left;}
@@ -2419,7 +2676,9 @@ function printHtml(title, bodyHtml, opts) {
     if (!b2 || !b2.children.length) return;
 
     const MM = 96 / 25.4;                          // 1mm ở 96dpi
-    const caoTrang = Math.round((297 - 20) * MM);  // A4 297mm trừ lề trên + dưới (10mm mỗi bên)
+    /* v11.03: lấy TỪ CÙNG kichThuocGiay() với @page và bề ngang iframe. Ba chỗ một nguồn — khoá
+       cứng lại ở đây là giấy xoay mà nội dung vẫn cắt theo A4 dọc ⇒ tràn trang, số trang sai. */
+    const caoTrang = Math.round((giay.cao - 20) * MM);   // trừ lề trên + dưới (10mm mỗi bên)
     const caoChan = 26;                            // dải trống DÀNH RIÊNG cho số trang, cuối mỗi trang
     const dung = caoTrang - caoChan;               // chiều cao nội dung thật sự dùng được mỗi trang
 
@@ -3066,4 +3325,46 @@ function openQrScanner(onDecode, opts) {
 
   batDau(0);        // v10.20: luôn bắt đầu từ bậc 1 = ÉP camera sau
   backdrop.querySelector('#btnCancelQr').addEventListener('click', stopAndClose);
+}
+
+/* ==================================================================================================
+   v11.32 — NHẬN ẢNH BẰNG BA CÁCH: kéo-thả vào vùng, dán (Ctrl+V) khi con trỏ đang ở trong `noiDan`, hoặc
+   bấm vùng để chọn file. Viết MỘT lần ở đây (Danh mục mã rập dùng trước; các màn dán ảnh cũ — ảnh màu lệnh,
+   tài liệu kỹ thuật — vẫn chạy mã riêng của chúng, chưa đụng tới).
+   `xuLy(files)` nhận MẢNG File (chỉ file ảnh, theo thứ tự người dùng đưa). Trả về hàm gỡ mọi listener.
+   Dán: chỉ chặn mặc định khi clipboard CÓ ảnh — dán CHỮ vào ô nhập trong vùng vẫn như thường.
+   tuyChon: nhapFile (<input type=file> có sẵn, không có thì tự tạo ẩn), nhieu (mặc định true), bamDeChon
+   (mặc định true), noiDan (phần tử nghe 'paste', mặc định = vung; thường truyền cả modal).
+   ================================================================================================== */
+function ganNhanAnh(vung, xuLy, tuyChon) {
+  tuyChon = tuyChon || {};
+  if (!vung || typeof xuLy !== 'function') return () => {};
+  const chiAnh = (ds) => Array.from(ds || []).filter(f => f && /^image\//i.test(f.type || ''));
+  const dua = (ds) => { const fs = chiAnh(ds); if (fs.length) xuLy(fs); };
+  let input = tuyChon.nhapFile || null;
+  if (!input) {
+    input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+    input.multiple = tuyChon.nhieu !== false; input.hidden = true; vung.appendChild(input);
+  }
+  const onInput = () => { dua(input.files); input.value = ''; };
+  const onClick = (e) => { if (e.target && e.target.closest && e.target.closest('button, a, input, select, textarea, .khong-chon-anh')) return; input.click(); };
+  const onOver = (e) => { e.preventDefault(); vung.classList.add('dang-keo'); };
+  const onLeave = () => vung.classList.remove('dang-keo');
+  const onDrop = (e) => { e.preventDefault(); vung.classList.remove('dang-keo'); dua(e.dataTransfer && e.dataTransfer.files); };
+  const onPaste = (e) => {
+    const items = Array.from((e.clipboardData && e.clipboardData.items) || []);
+    const fs = items.filter(it => it.kind === 'file' && /^image\//i.test(it.type || '')).map(it => it.getAsFile()).filter(Boolean);
+    if (!fs.length) return;   // dán chữ: để nguyên cho ô nhập
+    e.preventDefault(); xuLy(fs);
+  };
+  const noiDan = tuyChon.noiDan || vung;
+  input.addEventListener('change', onInput);
+  if (tuyChon.bamDeChon !== false) vung.addEventListener('click', onClick);
+  vung.addEventListener('dragover', onOver); vung.addEventListener('dragleave', onLeave); vung.addEventListener('drop', onDrop);
+  noiDan.addEventListener('paste', onPaste);
+  return () => {
+    input.removeEventListener('change', onInput); vung.removeEventListener('click', onClick);
+    vung.removeEventListener('dragover', onOver); vung.removeEventListener('dragleave', onLeave); vung.removeEventListener('drop', onDrop);
+    noiDan.removeEventListener('paste', onPaste);
+  };
 }

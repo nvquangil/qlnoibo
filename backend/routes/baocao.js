@@ -49,6 +49,9 @@ const { CT_LOAI, docChungTu } = require('../utils/chungTu');  // v8.77: bấm s�
    ⚠️ "Giá trị tồn kho vải" (CTE `gia` trong baocao TonVai) CÒN sai cùng kiểu nhưng CỐ Ý CHƯA SỬA —
    lý do đầy đủ ở ngay khối ghi chú của CTE đó. */
 const { bieuThucTienCay } = require('../utils/tienVaiNhap');
+/* v11.08: luật đọc của tiền vay — giải ngân vay là 'Chuyển thẳng' CHỈ CÓ VẾ CHI (vế đối ứng là dư nợ
+   ở bảng KhoanVay, không phải phiếu thu). Xem đầu file utils/khoanVay.js. */
+const tienVay = require('../utils/khoanVay');
 
 const router = express.Router();
 
@@ -557,20 +560,27 @@ async function baoCaoTaiChinh(pool, ky) {
   const coCQ = await coCot(pool, 'PhieuThu', 'LaChuyenQuy') && await coCot(pool, 'PhieuChi', 'LaChuyenQuy');
   const cotCQ = coCQ ? 'ISNULL(LaChuyenQuy, 0)' : '0';
   const groupBy = (coTKNH ? 'HinhThuc, TaiKhoanNHID' : 'HinhThuc') + (coCQ ? ', ISNULL(LaChuyenQuy, 0)' : '');
+  /* v11.08: CHỈ PhieuChi mới có cột này (migration_v933) — PhieuThu không bao giờ có, vì vay không
+     phải tiền mình thu. Dò cột y như LaChuyenQuy ở trên: chưa chạy migration thì truyền null ⇒ câu
+     SQL không nhắc tới KhoanVayID một chữ nào ⇒ báo cáo chạy đúng như trước bản này. */
+  /* v11.19: giải ngân nay là CẶP thu–chi ⇒ chỉ trừ phiếu chi giải ngân MỒ CÔI (không có vế thu).
+     Truyền thêm cờ "đã có cột ghép cặp" (migration_v675) để util không gõ cứng cột chưa tồn tại. */
+  const cotVay = (await coCot(pool, 'PhieuChi', 'KhoanVayID'))
+    ? tienVay.sqlCoGiaiNganVay('', await coCot(pool, 'PhieuChi', 'PhieuThuKemID')) : null;
 
   /* ---------- A. QUY ---------- */
   const cfg = (await pool.request().query(
     `SELECT ConfigValue FROM CauHinhHeThong WHERE ConfigKey = 'QUY_TIEN_MAT_DAU_KY'`)).recordset[0];
   const quyTMDauKyGoc = so(cfg && cfg.ConfigValue);   // so du tien mat khai o cau hinh (tinh tu dau)
 
-  const sqlPS = (bang, cotNgay) => `
-    SELECT HinhThuc, ${cot} AS TaiKhoanNHID, ${cotCQ} AS LaChuyenQuy,
+  const sqlPS = (bang, cotNgay, cotVay) => `
+    SELECT HinhThuc, ${cot} AS TaiKhoanNHID, ${cotCQ} AS LaChuyenQuy, ${cotVay || '0'} AS LaGiaiNganVay,
            SUM(CASE WHEN ${cotNgay} <  @tu THEN SoTien ELSE 0 END) AS Truoc,
            SUM(CASE WHEN ${cotNgay} >= @tu AND ${cotNgay} <= @den THEN SoTien ELSE 0 END) AS TrongKy,
            COUNT(CASE WHEN ${cotNgay} >= @tu AND ${cotNgay} <= @den THEN 1 END) AS SoPhieu
-    FROM ${bang} GROUP BY ${groupBy}`;
+    FROM ${bang} GROUP BY ${groupBy}${cotVay ? ', ' + cotVay : ''}`;
   const thu = (await rqKy(pool, ky).query(sqlPS('PhieuThu', 'NgayThu'))).recordset;
-  const chi = (await rqKy(pool, ky).query(sqlPS('PhieuChi', 'NgayChi'))).recordset;
+  const chi = (await rqKy(pool, ky).query(sqlPS('PhieuChi', 'NgayChi', cotVay))).recordset;
   const nh = coNH ? (await pool.request().query(
     'SELECT TaiKhoanNHID, TenNganHang, SoTaiKhoan, ChuTaiKhoan, SoDuDauKy FROM DanhMucTaiKhoanNganHang ORDER BY TenNganHang')).recordset : [];
 
@@ -612,7 +622,26 @@ async function baoCaoTaiChinh(pool, ky) {
   const ctChiKy = cong(chi, x => laChuyenThang(x.HinhThuc), 'TrongKy');
   const ctThuTruoc = cong(thu, x => laChuyenThang(x.HinhThuc), 'Truoc');
   const ctChiTruoc = cong(chi, x => laChuyenThang(x.HinhThuc), 'Truoc');
-  const lechCT = tien((ctThuTruoc + ctThuKy) - (ctChiTruoc + ctChiKy));
+  /* ================================================================================================
+     🔴 v11.08 (Nguyen 22/12/2026: *"tiền vay trả nợ thẳng ncc không về quỹ"*)
+
+     GIẢI NGÂN VAY cũng là 'Chuyển thẳng' (cố ý — xem utils/khoanVay.js), nhưng nó CHỈ CÓ VẾ CHI:
+     vế đối ứng là dư nợ ở bảng KhoanVay, không phải một phiếu thu. Để nguyên thì `lechCT` âm đúng
+     bằng cả khoản vay và màn hình kêu "chưa thành cặp thu–chi … nhiều khả năng lập khi CSDL chưa
+     chạy migration_v675" — sai hẳn bản chất, lại còn to bằng cả tỷ.
+
+     ⛔ KHÔNG chữa bằng cách sinh phiếu thu giả cho đủ cặp: phiếu thu nghĩa là MÌNH ĐÃ NHẬN TIỀN, mà
+     mình không nhận đồng nào. Ghi đúng sự thật rồi dạy PHÉP ĐO ở đây biết trừ ra (§5, bài học v10.68:
+     cần dùng chung thì OR lúc ĐỌC, đừng bóp dữ liệu lúc GHI).
+
+     ⚠️ Hai cột Thu/Chi của `chuyenThang` thì GIỮ NGUYÊN cả phần giải ngân — vì link "xem chi tiết"
+     lọc theo HÌNH THỨC, trừ ở đây mà không trừ bên kia là bấm vào ra tổng khác (đúng cái bẫy đã ghi
+     sẵn mấy dòng dưới). Thay vào đó trả riêng `GiaiNganVay` để màn hình ghi "trong đó giải ngân vay",
+     y như cách `chuyenQuyNoiBo` đang làm ở dòng TỔNG.
+     ================================================================================================ */
+  const gnChiKy = cong(chi, x => laChuyenThang(x.HinhThuc) && tienVay.laGiaiNganVay(x), 'TrongKy');
+  const gnChiTruoc = cong(chi, x => laChuyenThang(x.HinhThuc) && tienVay.laGiaiNganVay(x), 'Truoc');
+  const lechCT = tien((ctThuTruoc + ctThuKy) - (ctChiTruoc + ctChiKy) + (gnChiTruoc + gnChiKy));
   /* ⚠️ Con so nay dem theo HINH THUC phieu, tuc TAT CA tien chuyen thang. No KHONG bang dong
      "Chuyển thẳng (không qua quỹ)" o muc C: dong do chi gom phieu chuyen thang CHUA khai loai tai
      khoan, con phieu da khai (vd chuyen thang tra tien dien) van nam o dung muc chi phi cua no.
@@ -620,7 +649,11 @@ async function baoCaoTaiChinh(pool, ky) {
   const chuyenThang = {
     Thu: tien(ctThuKy), Chi: tien(ctChiKy), Lech: lechCT,
     SoPhieuThu: cong(thu, x => laChuyenThang(x.HinhThuc), 'SoPhieu'),
-    SoPhieuChi: cong(chi, x => laChuyenThang(x.HinhThuc), 'SoPhieu')
+    SoPhieuChi: cong(chi, x => laChuyenThang(x.HinhThuc), 'SoPhieu'),
+    /* v11.08: phần của riêng tiền vay, ĐÃ nằm trong `Chi` ở trên — màn hình ghi "trong đó …",
+       KHÔNG trừ ra lần nữa. Bằng 0 khi chưa chạy migration_v933 hoặc chưa có khoản vay nào. */
+    GiaiNganVay: tien(gnChiKy),
+    SoPhieuGiaiNganVay: cong(chi, x => laChuyenThang(x.HinhThuc) && tienVay.laGiaiNganVay(x), 'SoPhieu')
   };
 
   /* ================================================================================================
@@ -1666,3 +1699,10 @@ router.get('/export', requireAuth, requirePermission('BAOCAO', 'view'), async (r
 });
 
 module.exports = router;
+/* v10.61 — Trợ lý AI rà soát (utils/aiAudit/gomDuLieu.js) TÁI DÙNG đúng ba công thức báo cáo này
+   thay vì chép SQL sang (luật §0.2: một nghiệp vụ một luồng). Gắn thêm thuộc tính lên router, KHÔNG
+   đổi `module.exports` — mọi nơi `require` file này vẫn nhận router y như cũ. */
+router.baoCaoTonHangHoa = baoCaoTonHangHoa;
+router.baoCaoTonVai = baoCaoTonVai;
+router.baoCaoKinhDoanh = baoCaoKinhDoanh;
+router.layKy = layKy;

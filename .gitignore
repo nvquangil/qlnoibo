@@ -31,6 +31,16 @@ package-lock.json.bak
 *.jsonl
 backend/uploads/
 backend/zalo_files/
+# v11.32 (23/12): anh ma rap - tai lieu ky thuat noi bo, phuc vu qua route co dang nhap, khong phai ma nguon.
+backend/marap_files/
+# v10.88 (13/12): anh hien truong xuong tu camera PCCC + nhip tim worker — du lieu that, khong phai ma.
+backend/pccc_alerts/
+backend/kiemvai_anh/
+# v10.88: moi truong Python + model YOLO (.pt vai chuc MB, file nhi phan) + ban export OpenVINO
+services/fire_detector/.venv/
+services/fire_detector/models/
+services/fire_detector/**/*_openvino_model/
+logs/
 backend/backup/
 backend/pm2/
 backend/node/

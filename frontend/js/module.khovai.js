@@ -34,6 +34,7 @@ window.ModuleKhoVai = (function () {
        côi) cho dữ liệu cũ, KHÔNG còn lối vào từ menu. */
     if (perm.canCreate) tabs.push({ key: 'kiemke', label: 'Kiểm kê' });
     tabs.push({ key: 'tem', label: 'In tem theo ngày nhập' });
+    tabs.push({ key: 'kiemvai', label: '🔍 Kiểm vải' });   // v11.48: kiểm vải bằng camera (module.kiemvai.js)
     return tabs;
   }
 
@@ -53,6 +54,11 @@ window.ModuleKhoVai = (function () {
 
     container.innerHTML = `<div id="kvBody"></div>`;
 
+    /* v11.48: Kiểm vải bằng camera — uỷ quyền sang module.kiemvai.js (khuôn ModulePhanBoVip ở Kho hàng). */
+    if (activeTab === 'kiemvai') {
+      if (!window.ModuleKiemVai) { container.innerHTML = '<div class="empty-hint" style="color:#c0392b;">Chưa copy frontend\\js\\module.kiemvai.js lên máy chủ (hoặc chưa thêm thẻ script vào index.html / m.html).</div>'; return; }
+      return window.ModuleKiemVai.render(container, user, activeTab);
+    }
     if (activeTab === 'dashboard') return renderDashboard();
     if (activeTab === 'rolls') return renderRolls(perm);
     if (activeTab === 'nhap') return renderNhap(perm);
@@ -219,6 +225,69 @@ window.ModuleKhoVai = (function () {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
+  /* v11.02 — POST danh sách mã cây ĐANG HIỆN, máy chủ trả .xlsx. Cùng khuôn kvTaiZipVeMay() ngay
+     trên — một kiểu tải tệp cho cả tab, không đẻ cách thứ hai. */
+  async function kvXuatExcelTheoLoc(ds) {
+    const res = await fetch('/api/khovai/rolls/export?available=false', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ds })
+    });
+    if (!res.ok) {
+      let msg = 'Lỗi ' + res.status;
+      try { const j = await res.json(); if (j && j.message) msg = j.message; } catch (e) {}
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ton_theo_cay.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  /* Bản in dựng TỪ CHÍNH `dangHien` — không gọi lại máy chủ, nên giấy in ra đúng bằng cái người
+     dùng đang nhìn. Bỏ cột Ảnh / QR / Thao tác: giấy không bấm được, và ảnh làm vỡ bố cục.
+     Mặc định GIẤY NGANG vì bảng 14 cột — dọc là chữ chen nhau không đọc nổi. */
+  function kvInTonTheoCay(ds, tim) {
+    const n = (v) => (v == null || v === '' ? '' : fmtNumber(v));
+    const tong = (k) => ds.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+    const than = `
+      <h2>TỒN KHO VẢI THEO CÂY</h2>
+      <div class="p-meta">Ngày in: ${fmtDate(new Date())} · Số cây: <b>${fmtNumber(ds.length)}</b>${
+        tim ? ` · Lọc theo: <b>${escapeHtml(tim)}</b>` : ' · Toàn bộ danh sách'}</div>
+      <table><thead><tr>
+        <th>STT</th><th>Mã cây</th><th>Mã vải</th><th>Mã PM</th><th>Mã loại</th><th>Loại vải</th><th>Màu</th>
+        <th>KG nhập</th><th>KG đã xuất</th><th>KG còn</th><th>Khổ vải</th><th>Số mét</th><th>Mét còn</th>
+        <th>Trạng thái</th><th>Ngày nhập</th></tr></thead><tbody>
+        ${ds.map((r, i) => `<tr>
+          <td>${i + 1}</td><td>${escapeHtml(r.MaCay || '')}</td><td>${escapeHtml(r.MaVai || '')}</td>
+          <td>${escapeHtml(r.MaPM || '')}</td><td>${escapeHtml(r.MaLoai || '')}</td>
+          <td>${escapeHtml(r.TenLoaiVai || '')}</td><td>${escapeHtml(r.TenMau || '')}</td>
+          <td style="text-align:right;">${n(r.KGNhap)}</td><td style="text-align:right;">${n(r.KGDaXuat)}</td>
+          <td style="text-align:right;"><b>${n(r.KGCon)}</b></td>
+          <td style="text-align:right;">${n(r.KhoVai)}</td><td style="text-align:right;">${n(r.SoMet)}</td>
+          <td style="text-align:right;">${n(r.MetCon)}</td>
+          <td>${escapeHtml(r.TrangThai || '')}</td><td>${fmtDate(r.NgayNhap)}</td></tr>`).join('')}
+        <tr style="font-weight:700;background:#f1f3f4;">
+          <td colspan="7" style="text-align:right;">TỔNG ${fmtNumber(ds.length)} cây</td>
+          <td style="text-align:right;">${fmtNumber(tong('KGNhap'))}</td>
+          <td style="text-align:right;">${fmtNumber(tong('KGDaXuat'))}</td>
+          <td style="text-align:right;">${fmtNumber(tong('KGCon'))}</td>
+          <td></td><td style="text-align:right;">${fmtNumber(tong('SoMet'))}</td>
+          <td style="text-align:right;">${fmtNumber(tong('MetCon'))}</td><td></td><td></td></tr>
+      </tbody></table>`;
+    /* v11.03 — khổ + chiều lấy từ ô chọn cạnh nút In (mặc định A4 NGANG cho bảng 15 cột).
+       printHtml nay dùng cùng một kích thước cho @page, bề ngang đo và chiều cao cắt trang, nên
+       xoay giấy là số "Trang k / n" vẫn đúng. */
+    const kg = docChonKhoGiay('kvTonCay', 'A4', 'ngang');
+    printHtml('Ton theo cay', than, { khoGiay: kg.kho, chieuGiay: kg.chieu,
+      extraStyle: 'th,td{font-size:10px;padding:2px 4px;}' });
+  }
+
   async function renderDashboard() {
     const body = document.getElementById('kvBody');
     const res = await apiGet('/api/khovai/dashboard');
@@ -285,7 +354,14 @@ window.ModuleKhoVai = (function () {
       <div class="toolbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <input type="text" id="fSearch" placeholder="Tìm theo mã cây / mã vải...">
         <button type="button" class="btn small secondary" id="btnQrRolls">📷 Quét QR tìm cây</button>
-        <a class="btn small secondary" href="/api/khovai/rolls/export">⬇️ Xuất Excel</a>
+        ${/* v11.02 (Nguyen 21/12/2026: "tồn cây thêm chức năng in xuất exel theo lọc"): link cũ
+             xuất TOÀN BỘ kho, bỏ qua ô tìm — người dùng lọc xong bấm xuất lại ra cả nghìn dòng.
+             Nay cả hai nút đều đi theo `dangHien`, đúng cái đang nhìn thấy. */''}
+        <button type="button" class="btn small secondary" id="kvXuatExcelCay" title="Xuất Excel ĐÚNG những cây đang hiện theo ô tìm">⬇️ Xuất Excel theo lọc</button>
+        <button type="button" class="btn small secondary" id="kvInCay" title="In danh sách cây đang hiện theo ô tìm">🖨️ In theo lọc</button>
+        ${/* v11.03 — ô chọn khổ + chiều giấy ngay cạnh nút In (Nguyen chốt "mỗi màn đặt sẵn + nút
+             đổi khi cần"). Màn này mặc định NGANG vì bảng 15 cột; đổi một lần là nhớ cho lần sau. */''}
+        ${oChonKhoGiayHtml('kvTonCay', 'A4', 'ngang')}
         <button type="button" class="btn small secondary" id="kvTaiAnhCay" title="Tải ảnh các cây ĐANG HIỆN theo ô tìm — máy tính ra 1 file .zip, điện thoại qua hộp thoại chia sẻ">📥 Tải ảnh theo lọc</button>
       </div>
       <table id="rollsTable"><thead><tr><th>STT</th><th>Mã cây</th><th>Mã vải</th><th>Mã PM</th><th>Mã loại</th><th>Loại vải</th><th>Màu</th><th>Ảnh</th><th>KG nhập</th><th>KG đã xuất</th><th>KG còn</th><th>Khổ vải</th><th>Số mét</th><th>Số mét đã xuất</th><th>Số mét còn</th><th>Trạng thái</th><th>Ngày nhập</th><th>QR</th>${perm.canEdit ? '<th>Thao tác</th>' : ''}</tr></thead>
@@ -356,6 +432,23 @@ window.ModuleKhoVai = (function () {
        THEO CÂY). Ảnh là ảnh TỪNG CÂY (AnhCay, lùi về ảnh màu — v8.96), tên file theo Mã cây.
        Desktop: POST danh sách lên /api/khovai/rolls/anh.zip nhận 1 file zip. Mobile: Web Share
        (một lần share cho cả danh sách — bài học v8.23). */
+    /* v11.02 — cả hai nút đọc `dangHien` LÚC BẤM (biến này được gán lại mỗi lần gõ ô tìm),
+       nên luôn đúng cái đang hiện chứ không phải danh sách lúc mở tab. */
+    const kvBtnXls = document.getElementById('kvXuatExcelCay');
+    if (kvBtnXls) kvBtnXls.addEventListener('click', async () => {
+      if (!dangHien.length) { toast('Không có cây nào đang hiện để xuất.', 'error'); return; }
+      const nhan = kvBtnXls.textContent;
+      kvBtnXls.disabled = true; kvBtnXls.textContent = 'Đang xuất...';
+      try { await kvXuatExcelTheoLoc(dangHien.map(r => r.MaCay)); }
+      catch (e) { toast(e.message, 'error', 7000); }
+      finally { kvBtnXls.disabled = false; kvBtnXls.textContent = nhan; }
+    });
+    const kvBtnIn = document.getElementById('kvInCay');
+    if (kvBtnIn) kvBtnIn.addEventListener('click', () => {
+      if (!dangHien.length) { toast('Không có cây nào đang hiện để in.', 'error'); return; }
+      const o = document.getElementById('fSearch');
+      kvInTonTheoCay(dangHien, o ? o.value.trim() : '');
+    });
     const kvBtnAnh = document.getElementById('kvTaiAnhCay');
     if (kvBtnAnh) kvBtnAnh.addEventListener('click', async () => {
       const nhanGoc = kvBtnAnh.textContent;
@@ -830,7 +923,10 @@ window.ModuleKhoVai = (function () {
       <form id="nEditForm">
         <div class="form-grid">
           <div class="form-row"><label>Ngày nhập *</label><input type="date" name="ngayNhap" value="${new Date(row.NgayNhap).toISOString().slice(0, 10)}" required></div>
-          <div class="form-row"><label>Nhà cung cấp</label><select name="nccId"><option value="">-- Không có (tồn đầu kỳ / nhập khác — không vào công nợ) --</option>${opt(dm.nhaCungCap, 'NCC_ID', 'TenNCC', row.NCC_ID)}</select></div>
+          <div class="form-row"><label>Nhà cung cấp</label><select name="nccId"><option value="">-- Không có (tồn đầu kỳ / nhập khác — không vào công nợ) --</option>${opt(dm.nhaCungCap, 'NCC_ID', 'TenNCC', row.NCC_ID)}</select>
+            ${/* v10.80: nói rõ cước đang lấy theo NCC nào, bao nhiêu, hay vì sao không áp được.
+                 ⚠️ Form SỬA: chỉ điền vào ô TRỐNG — phí của cây đã nhập là BẢN CHỤP, không đè. */''}
+            <div class="empty-hint" id="phivcGhiChu" style="text-align:left;margin-top:2px;"></div></div>
           <div class="form-row"><label>Số hóa đơn</label><input name="soHoaDon" value="${escapeHtml(row.SoHoaDon || '')}"></div>
           <div class="form-row"><label>Ngày hóa đơn</label><input type="date" name="ngayHoaDon" value="${row.NgayHoaDon ? new Date(row.NgayHoaDon).toISOString().slice(0, 10) : ''}"></div>
           ${oDonViTinhGiaHtml(row.DonViTinhGia)}
@@ -857,8 +953,14 @@ window.ModuleKhoVai = (function () {
     modal.querySelector('#btnAddRoll').addEventListener('click', () => {
       modal.querySelector('#rollRows').insertAdjacentHTML('beforeend', rowTemplate(null));
       wireRemove();
+      dienPhiVCTheoNCC(modal);   // v10.80: dòng mới cũng được điền sẵn phí theo NCC
       focusODauDong(modal.querySelector('#rollRows > [data-row]:last-child'));   // v5.80
     });
+    /* v10.80 — đổi NCC hoặc đổi "Đơn giá tính theo" là đổi đơn giá phí áp được (luật lệch đơn vị). */
+    ['[name="nccId"]', '[name="donViTinhGia"]'].forEach(s => {
+      const o = modal.querySelector(s); if (o) o.addEventListener('change', () => dienPhiVCTheoNCC(modal));
+    });
+    dienPhiVCTheoNCC(modal);
     modal.querySelector('#nEditForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -935,7 +1037,9 @@ window.ModuleKhoVai = (function () {
         <div class="form-grid">
           <div class="form-row"><label>Ngày nhập *</label><input type="date" name="ngayNhap" value="${homNayISO()}" required></div>
           ${/* v9.66: nói rõ "để trống = không công nợ" — kế toán từng tạo NCC giả "Nhập tồn kho vải đầu kỳ" để có chỗ chọn, thành nợ NCC đó. */''}
-          <div class="form-row"><label>Nhà cung cấp</label><select name="nccId"><option value="">-- Không có (tồn đầu kỳ / nhập khác — không vào công nợ) --</option>${opt(dm.nhaCungCap, 'NCC_ID', 'TenNCC')}</select></div>
+          <div class="form-row"><label>Nhà cung cấp</label><select name="nccId"><option value="">-- Không có (tồn đầu kỳ / nhập khác — không vào công nợ) --</option>${opt(dm.nhaCungCap, 'NCC_ID', 'TenNCC')}</select>
+            ${/* v10.80: nói rõ cước đang lấy theo NCC nào, bao nhiêu, hay vì sao không áp được. */''}
+            <div class="empty-hint" id="phivcGhiChu" style="text-align:left;margin-top:2px;"></div></div>
           <div class="form-row"><label>Số hóa đơn</label><input name="soHoaDon"></div>
           <div class="form-row"><label>Ngày hóa đơn</label><input type="date" name="ngayHoaDon"></div>
           ${oDonViTinhGiaHtml(null)}
@@ -1016,9 +1120,16 @@ window.ModuleKhoVai = (function () {
     modal.querySelector('#btnAddRoll').addEventListener('click', () => {
       modal.querySelector('#rollRows').insertAdjacentHTML('beforeend', rowTemplate());
       wireRemove();
+      dienPhiVCTheoNCC(modal);   // v10.80: dòng mới cũng được điền sẵn phí theo NCC
       // v5.80: con trỏ nhảy vào ô ĐẦU TIÊN (Loại vải) của dòng mới — không phải bấm chuột lại.
       focusODauDong(modal.querySelector('#rollRows > [data-row]:last-child'));
     });
+    /* v10.80 — đổi NCC hoặc đổi "Đơn giá tính theo" là đổi đơn giá phí áp được (luật lệch đơn vị).
+       Gọi một lần ngay khi mở form, SAU khi đã khôi phục bản nháp — ô nháp đã có số thì không bị đè. */
+    ['[name="nccId"]', '[name="donViTinhGia"]'].forEach(s => {
+      const o = modal.querySelector(s); if (o) o.addEventListener('change', () => dienPhiVCTheoNCC(modal));
+    });
+    dienPhiVCTheoNCC(modal);
 
     modal.querySelector('#nForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2402,6 +2513,51 @@ window.ModuleKhoVai = (function () {
   function tongTienCay(lines, dvt) {
     return (lines || []).reduce((s, r) => s + tienCuaCay(r, dvt), 0);
   }
+  /* ================================================================================================
+     🔴 v10.80 (Nguyen 8/12/2026: *"chỗ cước vận chuyển nếu danh mục NCC đã điền cước vận chuyển thì
+     hiển thị ra luôn, có thể sửa được hoặc đánh tay"*).
+
+     Phần NGHIỆP VỤ đã có từ v9.36: ô phí để TRỐNG ⇒ máy chủ tự áp đơn giá của NCC. Đây chỉ là phần
+     NHÌN THẤY — điền sẵn con số vào ô để sửa được ngay.
+
+     Con số lấy từ route `/api/khovai/ncc/:id/phivc`, mà route đó gọi LẠI `tienVaiNhap.phiVCTheoNCC`
+     — nên số hiện trên màn LUÔN bằng số máy chủ sẽ ghi, kể cả luật "lệch đơn vị thì không áp".
+     KHÔNG chép công thức sang JS (CLAUDE.md §0.2).
+
+     🔴 BA THỨ KHÔNG ĐƯỢC ĐÈ:
+       · ô người dùng đã GÕ TAY (kể cả số 0 — 0 nghĩa là "chuyến này không mất cước");
+       · bản chụp phí của cây ĐÃ NHẬP khi mở form Sửa phiếu (v9.36: sửa giá ở danh mục NCC không hồi tố);
+       · ô của phiếu đang khôi phục từ bản nháp.
+     Chỉ điền ô TRỐNG, và đánh dấu `data-tu-ncc` để lần đổi NCC/đơn vị sau còn biết ô nào của mình.
+     ============================================================================================== */
+  async function dienPhiVCTheoNCC(modal) {
+    if (!modal) return;
+    const oNcc = modal.querySelector('[name="nccId"]');
+    if (!oNcc) return;
+    const oDvt = modal.querySelector('[name="donViTinhGia"]');
+    const oGc = modal.querySelector('#phivcGhiChu');
+    let d = { donGia: 0, lyDo: '', coCot: true };
+    if (oNcc.value) {
+      try {
+        d = (await apiGet(`/api/khovai/ncc/${encodeURIComponent(oNcc.value)}/phivc`
+          + `?donViTinhGia=${encodeURIComponent((oDvt && oDvt.value) || 'Kg')}`)).data || d;
+      } catch (e) { d = { donGia: 0, lyDo: '', coCot: true }; }   // lỗi mạng: giữ hành vi cũ, KHÔNG chặn nhập kho
+    }
+    const so = Number(d.donGia) || 0;
+    modal.querySelectorAll('.r-phivc').forEach(o => {
+      if (so > 0) {
+        if (o.value === '' || o.dataset.tuNcc === '1') { o.value = so; o.dataset.tuNcc = '1'; }
+      } else if (o.dataset.tuNcc === '1') { o.value = ''; delete o.dataset.tuNcc; }
+      o.placeholder = so > 0 ? `${so} (theo NCC)` : 'theo NCC';
+    });
+    if (oGc) {
+      oGc.innerHTML = !oNcc.value ? ''
+        : so > 0 ? `Phí vận chuyển theo danh mục NCC: <b>${fmtTien(so)} đ/${escapeHtml(nhanDonViGia((oDvt && oDvt.value) || 'Kg'))}</b> — đã điền sẵn vào cột <b>Phí VC</b>, sửa tay được từng cây.`
+        : (d.lyDo ? `<span style="color:#b06000;">${escapeHtml(d.lyDo)}.</span>`
+                  : 'NCC này chưa khai cước vận chuyển ở Danh mục → Nhà cung cấp.');
+    }
+  }
+
   /* Ô chọn "Đơn giá tính theo" ở đầu form Tạo / Sửa phiếu. Một ô cho CẢ phiếu (người dùng đã chốt),
      nên phiếu trộn cả vải mua theo Kg lẫn theo mét thì phải tách thành hai phiếu. */
   function oDonViTinhGiaHtml(dvtHienTai) {
@@ -2469,6 +2625,11 @@ window.ModuleKhoVai = (function () {
     // khong bi popup blocker can thiep.
     printHtml('In tem QR', cards, {
       noLetterhead: true,
+      /* v11.29 (Nguyen 23/12: "tem vải bị tràn 2 trang giấy"): PHẢI có khongSoTrang — cùng luật đã ghi ở
+         module.temnhan.js. Thiếu nó thì printHtml rót tem vào khối .p-page cao theo A4 (277mm trừ dải số
+         trang ≈ 1021px) để in "Trang 1 / 1"; trên giấy A6 vùng in chỉ 136mm (≈ 514px) nên khối đó tràn
+         sang tờ thứ hai: tờ 2 trắng, chỉ có dòng số trang. Tem là giấy MỘT trang, mỗi tem một tờ. */
+      khongSoTrang: true,
       extraStyle: `
         @page { size: ${pageSize}; margin: 6mm; }
         * { box-sizing: border-box; }

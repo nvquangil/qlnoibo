@@ -1,0 +1,161 @@
+/* ==================================================================================================
+   Bộ kiểm v11.34 — PHÂN BỔ KHÁCH VIP / THÂN THIẾT THEO MỐC DOANH THU NHÀ PHÂN PHỐI
+
+   Nguyen 23/12/2026: *"Thẻ kho hàng hóa thêm chức năng phân bổ khách hàng vip, thân thiết tính theo mốc doanh
+   thu của các nhà phân phối … Có các mốc số tiền tự điền"* (ảnh quy chế: VIP 220tr, thân thiết 130tr, sau CK 33%;
+   ví dụ 2 tỷ ⇒ 8 VIP + 1 thân thiết).
+
+   🔴 BA THỨ BỘ KIỂM NÀY CANH — bằng cách CHẠY THẬT utils/phanBoKhachVip.js:
+     (1) Hai cách chia cho ra đúng con số: 'caoTruoc' 2 tỷ ⇒ 9 VIP + 0 TT (đúng chữ 2.1/2.2); 'thapTruoc' 2 tỷ ⇒
+         8 VIP + 1 TT (đúng ví dụ). Mốc tự điền: xếp giảm dần, bỏ mốc ≤ 0, thêm hạng thứ ba vẫn chia được.
+     (2) v11.35 (Nguyen: "đã CK 33% trước thuế, không phải sau 17%"): doanh thu tính mốc = SUM(TongTienHang) — đã CK shop
+         33% từng dòng, TRƯỚC CK NPP 17%, trước VAT. Bản v11.34 lấy SUM(TienTruocVAT) (sau cả 17%) là SAI — phép kiểm
+         ngược bảo đảm định nghĩa cũ đã biến mất khỏi mã. Hàng trả lại cùng lớp (TongTienHang). Không nhân % nào.
+     (3) Màn hình không chép phép chia: ví dụ trong hộp Mốc gọi POST /thu của máy chủ.
+
+   Chạy:  cd backend && node utils/kiem_phan_bo_vip.js — KHÔNG dùng CSDL.
+   ================================================================================================== */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+
+/* Đọc hết file ở ĐẦU (CLAUDE.md §2). */
+const GOC = path.resolve(__dirname, '..', '..');
+const doc = (...p) => fs.existsSync(path.join(GOC, ...p)) ? fs.readFileSync(path.join(GOC, ...p), 'utf8') : '';
+const fR = doc('backend', 'routes', 'phanbovip.js');
+const fFe = doc('frontend', 'js', 'module.phanbovip.js');
+const fKH = doc('frontend', 'js', 'module.khohang.js');
+const fS = doc('backend', 'server.js');
+const fDB = doc('backend', 'routes', 'dashboard.js');
+const idx = doc('frontend', 'index.html');
+const mob = doc('frontend', 'm.html');
+const mig = doc('database', 'migration_v938.sql');
+/* v11.47: .bat chep sach xong tu xoa dong danh sach (ghi DA_CHEP.txt) => "da co trong danh sach" = .bat HOAC DA_CHEP.txt */
+const fBat = (fs.existsSync(path.join(GOC, 'COPY_LEN_MAY_CHU.bat')) ? fs.readFileSync(path.join(GOC, 'COPY_LEN_MAY_CHU.bat'), 'latin1') : '')
+  + (fs.existsSync(path.join(GOC, 'DA_CHEP.txt')) ? fs.readFileSync(path.join(GOC, 'DA_CHEP.txt'), 'latin1') : '');
+
+let loi = 0;
+const ok = (dk, nhan, them) => { if (!dk) loi++; console.log((dk ? '[OK] ' : '[!!] ') + nhan + (!dk && them ? '  -> ' + them : '')); };
+const MO = '/' + '*', DONG = '*' + '/';
+function boComment(x) { let s = String(x), ra = '', i = 0; while (i < s.length) { const a = s.indexOf(MO, i); if (a < 0) { ra += s.slice(i); break; } ra += s.slice(i, a); const b = s.indexOf(DONG, a + 2); if (b < 0) break; i = b + 2; } return ra.replace(/^\s*\/\/[^\n]*$/mg, ''); }
+
+console.log('=== 1. CHẠY THẬT phanBo / chuanHoaCauHinh / tinhBang ===');
+let PB = null;
+try { PB = require('./phanBoKhachVip'); } catch (e) { ok(false, 'nạp utils/phanBoKhachVip.js', e.message); }
+if (PB) {
+  const { phanBo, chuanHoaCauHinh, tinhBang, MAC_DINH } = PB;
+  const sl = (dt, thuTu, muc) => phanBo(dt, { muc: muc || MAC_DINH.muc, thuTu });
+  let k = sl(2000000000, 'caoTruoc');
+  ok(k.soLuong.join(',') === '9,0' && k.du === 20000000, "'caoTruoc': 2 tỷ ⇒ 9 VIP + 0 thân thiết, dư 20tr (đúng chữ mục 2.1/2.2)", JSON.stringify(k.soLuong) + ' du=' + k.du);
+  k = sl(2000000000, 'thapTruoc');
+  ok(k.soLuong.join(',') === '8,1' && k.du === 110000000, "'thapTruoc': 2 tỷ ⇒ 8 VIP + 1 thân thiết, dư 110tr (đúng VÍ DỤ trong quy chế)", JSON.stringify(k.soLuong) + ' du=' + k.du);
+  ok(sl(220000000, 'caoTruoc').soLuong.join(',') === '1,0' && sl(130000000, 'caoTruoc').soLuong.join(',') === '0,1', "'caoTruoc': đúng 220tr ⇒ 1 VIP; đúng 130tr ⇒ 1 thân thiết");
+  ok(sl(350000000, 'caoTruoc').soLuong.join(',') === '1,1' && sl(350000000, 'caoTruoc').du === 0, "'caoTruoc': 350tr ⇒ 1 VIP + 1 thân thiết (dư chia xuống mốc thấp)");
+  ok(sl(220000000, 'thapTruoc').soLuong.join(',') === '0,1' && sl(220000000, 'thapTruoc').du === 90000000, "'thapTruoc': đúng 220tr chỉ được 1 thân thiết (điểm lệch với mục 2.1 — người dùng tự chọn)");
+  ok(sl(100000000, 'caoTruoc').soLuong.join(',') === '0,0' && sl(100000000, 'caoTruoc').du === 100000000, 'chưa đạt mốc thấp nhất ⇒ 0 + 0, dư = toàn bộ');
+  ok(sl(-5, 'caoTruoc').soLuong.join(',') === '0,0' && sl('abc', 'caoTruoc').soLuong.join(',') === '0,0' && sl(null, 'caoTruoc').du === 0, 'doanh thu âm / chữ / null ⇒ 0, không nổ');
+  const ba = [{ ten: 'Kim cương', tien: 500000000 }, { ten: 'Thân thiết', tien: 130000000 }, { ten: 'VIP', tien: 220000000 }];
+  k = sl(1000000000, 'caoTruoc', ba);
+  ok(k.muc.map(m => m.tien).join(',') === '500000000,220000000,130000000' && k.soLuong.join(',') === '2,0,0', 'ba mốc nhập lộn thứ tự ⇒ tự xếp giảm dần; 1 tỷ ⇒ 2 Kim cương');
+  k = sl(1000000000, 'thapTruoc', ba);
+  ok(k.soLuong.join(',') === '1,1,2' && k.du === 20000000, "'thapTruoc' ba mốc: 1 tỷ ⇒ dành 1 TT (130), còn 870 ⇒ 1 KC (500) + 1 VIP (220) + thêm 1 TT (130), dư 20tr", JSON.stringify(k.soLuong) + ' du=' + k.du);
+  const c = chuanHoaCauHinh({ muc: [{ ten: '', tien: '220000000' }, { ten: 'x', tien: 0 }, { ten: 'y', tien: -3 }], thuTu: 'bay', chietKhau: 250,
+    khach: [{ id: 5, ten: ' Cty A ' }, { id: 6, ten: 'cty a' }, { id: 0, ten: 'B' }, { ten: '' }] });
+  ok(c.muc.length === 1 && c.muc[0].ten === 'Mốc 1' && c.muc[0].tien === 220000000, 'chuẩn hoá mốc: bỏ mốc ≤ 0, tên trống ⇒ "Mốc 1", tiền chuỗi ⇒ số', JSON.stringify(c.muc));
+  ok(c.thuTu === 'caoTruoc' && c.chietKhau === 100 && c.truTraLai === true, "thuTu lạ ⇒ 'caoTruoc'; % CK kẹp 0–100; mặc định trừ hàng trả lại");
+  ok(c.khach.length === 2 && c.khach[0].ten === 'Cty A' && c.khach[0].id === 5 && c.khach[1].id === null, 'khách: trim tên, trùng (không phân biệt hoa thường) bỏ, id 0 ⇒ null, tên rỗng bỏ', JSON.stringify(c.khach));
+  ok(chuanHoaCauHinh({ muc: [] }).muc.length === 2 && chuanHoaCauHinh(null).muc[0].tien === 220000000, 'không có mốc ⇒ mặc định VIP 220tr / thân thiết 130tr');
+  const rows = [
+    /* doanhThu = TongTienHang (đã CK 33%); tienCK = CK NPP 17% ở chân phiếu; truocVAT = doanhThu − tienCK. */
+    { ten: 'NPP 1', soPhieu: 12, doanhThu: 2010000000, tienCK: 341700000, truocVAT: 1668300000, traLai: 10000000 },
+    { ten: 'NPP 2', soPhieu: 3, doanhThu: 201000000, tienCK: 34170000, truocVAT: 166830000, traLai: 0 },
+    { ten: 'NPP 3', soPhieu: 0, doanhThu: 0, tienCK: 0, truocVAT: 0, traLai: 0 },
+  ];
+  const b = tinhBang(rows, { thuTu: 'caoTruoc', truTraLai: true });
+  ok(b.dong[0].dtTinh === 2000000000 && b.dong[0].soLuong.join(',') === '9,0' && b.dong[0].phanTramCK === 17, 'bảng: NPP1 TongTienHang 2,01 tỷ − trả 10tr = 2 tỷ ⇒ 9 VIP (mốc tính TRƯỚC CK NPP); % CK NPP đối chiếu = 17', JSON.stringify(b.dong[0].soLuong) + ' ck=' + b.dong[0].phanTramCK);
+  ok(b.dong[0].truocVAT === 1668300000 && b.tong.tienCK === 375870000 && b.tong.truocVAT === 1835130000, 'bảng giữ cột đối chiếu CK NPP + DT trước VAT (không đem tính mốc)');
+  ok(b.dong[1].soLuong.join(',') === '0,1' && b.dong[1].du === 71000000 && b.dong[2].datMoc === false && b.dong[2].phanTramCK === null, 'NPP2 201tr ⇒ 1 thân thiết dư 71tr; NPP3 không phiếu ⇒ không đạt, % CK trống');
+  ok(b.tong.soLuong.join(',') === '9,1' && b.tong.dtTinh === 2201000000 && b.tong.soKhachDat === 2 && b.tong.soKhach === 3, 'tổng: 9 VIP + 1 TT, 2/3 NPP đạt mốc');
+  const b2 = tinhBang(rows, { thuTu: 'caoTruoc', truTraLai: false });
+  ok(b2.dong[0].dtTinh === 2010000000 && b2.dong[0].soLuong.join(',') === '9,0', 'tắt "trừ hàng trả lại" ⇒ tính trên 2,01 tỷ');
+}
+
+console.log('\n=== 2. routes/phanbovip.js — mốc tính trên TongTienHang (đã CK 33%, TRƯỚC CK NPP 17%, trước VAT) ===');
+const rCode = boComment(fR);
+ok(/requireChucNang\('KHOHANG', 'phanbovip', 'view'\)/.test(fR) && /requireChucNang\('KHOHANG', 'phanbovip'\)/.test(fR), 'XEM/SUA đi qua chức năng KHOHANG/phanbovip');
+ok(/requirePermission\('KHOHANG', 'view'\)/.test(fR) && /requirePermission\('KHOHANG', 'edit'\)/.test(fR), 'quyền phân hệ KHOHANG view / edit');
+["TrangThai <> N'Đã hủy'", 'LTRIM(RTRIM(TenKhach))'].forEach(t => ok(fR.indexOf(t) >= 0 && fDB.indexOf(t) >= 0, 'route và Dashboard cùng cách gom khách / lọc phiếu huỷ: ' + t));
+ok((rCode.match(/SUM\(TongTienHang\) AS DoanhThu/g) || []).length === 2, '🔴 doanh thu tính mốc = SUM(TongTienHang) ở cả /bang lẫn /khach (đã CK 33%, TRƯỚC CK NPP 17%, trước VAT)');
+ok(!/SUM\(TienTruocVAT\) AS DoanhThu/.test(rCode) && !/SUM\(ISNULL\(TienTruocVAT, 0\)\) AS TraLai/.test(rCode), 'phép kiểm NGƯỢC: định nghĩa cũ v11.34 (TienTruocVAT = sau cả 17%) đã biến mất khỏi mã');
+ok(/SUM\(ISNULL\(TongTienHang, 0\)\) AS TraLai/.test(fR), 'hàng trả lại trừ cùng lớp (PhieuNhapLai.TongTienHang)');
+ok(/SUM\(TienCKNPP\) AS TienCK, SUM\(TienTruocVAT\) AS TruocVAT/.test(fR), 'trả kèm CK NPP + DT trước VAT chỉ để đối chiếu');
+ok(/SUM\(TienTruocVAT\) AS DoanhThu/.test(fDB), 'Dashboard vẫn tính doanh thu sau cả CK NPP (TienTruocVAT) — hai màn khác nhau CÓ CHỦ Ý, bộ kiểm ghi nhận để không ai "sửa cho khớp"');
+ok(!/chietKhau\s*\/\s*100/.test(rCode) && !/\* 0\.67/.test(rCode) && !/\(1 - /.test(rCode), 'KHÔNG nhân % chiết khấu vào doanh thu (phiếu đã sau CK NPP)');
+ok(/coBang\(pool, 'PhieuNhapLai'\)/.test(fR) && /NgayNhap >= @tu AND NgayNhap <= @den/.test(fR), 'hàng trả lại: gác bảng PhieuNhapLai, lọc theo NgayNhap (như Dashboard)');
+ok(/NgayBan >= @tu AND NgayBan <= @den/.test(fR) && /laNgay\(req\.query\.tuNgay\)/.test(fR), 'kỳ theo NgayBan, ngày sai định dạng ⇒ mặc định đầu năm → hôm nay');
+ok(/PB\.chuanHoaCauHinh\(Object\.assign\(\{\}, cu, b\)\)/.test(fR), 'PUT /cauhinh lưu TỪNG PHẦN (hộp Mốc và hộp Khách không ghi đè nhau)');
+ok(/router\.post\('\/thu', XEM, /.test(fR) && /PB\.phanBo\(dt, cfg\)/.test(fR), 'POST /thu: ví dụ tính ở máy chủ bằng đúng phanBo');
+ok(/KHOA_CAU_HINH/.test(fR) && /FROM CauHinh WHERE Khoa = @k/.test(fR) && /INSERT INTO CauHinh \(Khoa, GiaTri\)/.test(fR), 'cấu hình trong CauHinh (Khoa/GiaTri) — không bảng mới');
+ok(/kq\.dong\.sort\(\(a, b\) => b\.dtTinh - a\.dtTinh\)/.test(fR), 'bảng xếp NPP doanh thu cao lên trước');
+
+console.log('\n=== 3. module.phanbovip.js — không chép phép chia, in khổ ngang, cột mốc động ===');
+const feCode = boComment(fFe);
+ok(/window\.ModulePhanBoVip = \(function \(\) \{/.test(fFe) && /return \{ render \};/.test(fFe), 'module xuất render');
+ok(/effectivePerm\(user, 'KHOHANG', 'phanbovip', rawPerm\)/.test(fFe), 'quyền theo chức năng KHOHANG/phanbovip (effectivePerm)');
+ok(/apiPost\(API \+ '\/thu', \{ muc: docMoc\(\), thuTu: thuTu\(\)/.test(fFe) && !/Math\.floor\(/.test(feCode), 'ví dụ trong hộp Mốc gọi máy chủ — màn hình KHÔNG có bản chép phép chia');
+ok(/khoGiay: 'A4', chieuGiay: 'ngang'/.test(fFe) && !/@page/.test(feCode), 'in: A4 ngang qua khoGiay/chieuGiay (ba chỗ một nguồn), không tự khai @page');
+ok(/Tổng cộng \(đã CK shop\)<\/th>/.test(fFe) && /CK NPP \(đối chiếu\)/.test(fFe) && /DT trước VAT/.test(fFe) && /\$\{fmtTien\(r\.doanhThu\)\}/.test(fFe), 'bảng: cột "Tổng cộng (đã CK shop)" = dòng TỔNG CỘNG của phiếu là cơ sở tính; CK NPP và DT trước VAT chỉ đối chiếu');
+ok(/CHƯA trừ CK NPP ở chân phiếu, chưa VAT/.test(fFe), 'chú thích dưới bảng nói rõ lớp chiết khấu nào đã trừ, lớp nào chưa');
+ok(/muc\.map\(m => `<th class="num">\$\{esc\(m\.ten\)\}<\/th>`\)/.test(fFe) && /r\.soLuong\.map\(\(n, j\)/.test(fFe), 'cột theo từng mốc sinh động theo cfg.muc (thêm hạng không sửa mã)');
+ok(/<table class="data-table" data-nostt>/.test(fFe), 'bảng tự vẽ STT (data-nostt)');
+ok(/apiPut\(API \+ '\/cauhinh', \{ muc, thuTu: thuTu\(\)/.test(fFe) && /apiPut\(API \+ '\/cauhinh', \{ khach \}\)/.test(fFe), 'hai hộp lưu hai phần riêng (muc… / khach)');
+ok(/name="pbThuTu" value="caoTruoc"/.test(fFe) && /name="pbThuTu" value="thapTruoc"/.test(fFe) && /8 VIP \+ 1 thân thiết/.test(fFe), 'hộp Mốc nêu rõ hai cách chia kèm con số để người dùng chọn');
+ok(/const modal = openModal\(/.test(fFe) && !/document\.querySelectorAll/.test(feCode), 'tìm trong modal do openModal trả về (bài học v6.69.1)');
+
+console.log('\n=== 4. Nối vào phần mềm ===');
+ok(/\{ key: 'phanbovip', label: 'Phân bổ khách VIP' \}/.test(fKH), 'module.khohang.js: có tab phanbovip');
+ok(/activeTab === 'phanbovip'/.test(fKH) && /window\.ModulePhanBoVip\.render\(container, user, activeTab\)/.test(fKH) && /Chưa nạp module\.phanbovip\.js/.test(fKH), 'khohang.js uỷ quyền sang ModulePhanBoVip, thiếu script thì nói rõ');
+ok(/app\.use\('\/api\/phanbovip', require\('\.\/routes\/phanbovip'\)\)/.test(fS) && /Không nạp được routes\/phanbovip\.js/.test(fS), 'server.js mount /api/phanbovip trong try/catch');
+['module.phanbovip.js', 'module.khohang.js'].forEach(f => {
+  const mau = new RegExp(f.replace(/\./g, '\\.') + '\\?v=([\\d.]+)');
+  const a = (idx.match(mau) || [])[1], b = (mob.match(mau) || [])[1];
+  ok(!!a && a === b, `${f}: index.html và m.html CÙNG ?v=`, `index=${a} m=${b}`);
+});
+[idx, mob].forEach((h, i) => ok(h.indexOf('module.phanbovip.js?v=') > 0 && h.indexOf('module.phanbovip.js?v=') < h.indexOf('/js/app.js?v='), (i ? 'm.html' : 'index.html') + ': module.phanbovip.js đứng TRƯỚC app.js'));
+ok(/MaChucNang = N'phanbovip'/.test(mig) && /VALUES \(N'KHOHANG', N'phanbovip', N'Phân bổ khách VIP \/ thân thiết'/.test(mig), 'migration_v938: ChucNang KHOHANG/phanbovip');
+ok(/IF OBJECT_ID\('dbo\.CauHinh', 'U'\) IS NULL/.test(mig) && !/\/\*/.test(mig.slice(mig.indexOf('SET NOCOUNT ON'))), 'migration_v938: gác bảng CauHinh, phần chạy chỉ "--"');
+['backend\\routes\\phanbovip.js', 'backend\\utils\\phanBoKhachVip.js', 'frontend\\js\\module.phanbovip.js', 'database\\migration_v938.sql', 'backend\\utils\\kiem_phan_bo_vip.js', 'frontend\\js\\module.khohang.js', 'backend\\server.js']
+  .forEach(f => ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat chép ' + f));
+
+console.log('\n=== 5. v11.36: kỳ theo THÁNG (từ tháng → đến tháng), lưu vào cấu hình ===');
+if (PB) {
+  const c = PB.chuanHoaCauHinh({ kyTu: '2026-01', kyDen: '2026-6' });
+  ok(c.kyTu === '2026-01' && c.kyDen === '', "kyTu/kyDen chỉ nhận 'YYYY-MM' (2026-6 ⇒ bỏ)", JSON.stringify([c.kyTu, c.kyDen]));
+  ok(PB.chuanHoaCauHinh({ kyTu: '2026-13' }).kyTu === '' && PB.chuanHoaCauHinh(null).kyTu === '', 'tháng 13 / không khai ⇒ rỗng');
+}
+{
+  const vm = require('vm');
+  const m = fFe.match(/  function thangSangNgay\(kyTu, kyDen\) \{[\s\S]*?\n  \}/);
+  ok(!!m, 'cắt được thangSangNgay');
+  if (m) {
+    const ctx = vm.createContext({ Date, Number, String, RegExp });
+    vm.runInContext("const pad2 = (n) => String(n).padStart(2, '0'); const ky = { tu: '2026-01', den: '2026-12' };\n" + m[0] + '\n;__ra = thangSangNgay;', ctx);
+    const f = ctx.__ra;
+    ok(JSON.stringify(f('2026-01', '2026-02')) === '{"tuNgay":"2026-01-01","denNgay":"2026-02-28"}', 'tháng 1 → tháng 2/2026 ⇒ 01/01 → 28/02', JSON.stringify(f('2026-01', '2026-02')));
+    ok(f('2024-02', '2024-02').denNgay === '2024-02-29' && f('2026-11', '2026-12').denNgay === '2026-12-31', 'năm nhuận 29/02; tháng 12 ⇒ 31/12 (tính UTC, không lệch múi giờ)');
+    ok(f('bay', 'cung bay').tuNgay === '2026-01-01' && f('bay', 'cung bay').denNgay === '2026-12-31', 'tham số bậy ⇒ dùng kỳ đang chọn');
+  }
+}
+ok(['pbThangTu', 'pbNamTu', 'pbThangDen', 'pbNamDen'].every(id => fFe.indexOf("'" + id + "'") >= 0) && !/type="date"/.test(fFe), 'thanh công cụ: 4 ô chọn tháng/năm, không còn ô ngày');
+ok(/apiPut\(API \+ '\/cauhinh', \{ kyTu: ky\.tu, kyDen: ky\.den \}\)/.test(fFe) && /if \(cfg\.kyTu\) ky\.tu = cfg\.kyTu;/.test(fFe), '💾 Lưu kỳ ghi kyTu/kyDen vào cấu hình; mở màn lấy lại kỳ đã lưu');
+ok(/const ng = thangSangNgay\(ky\.tu, ky\.den\);/.test(fFe) && /encodeURIComponent\(ng\.tuNgay\)/.test(fFe), 'tính: tháng ⇒ ngày đầu / ngày cuối rồi mới gọi /bang (route vẫn theo ngày)');
+ok(/ky\.tu > ky\.den/.test(fFe), 'chặn tháng bắt đầu sau tháng kết thúc');
+
+/* Lớp ký tự dựng bằng String.fromCharCode — không gõ thẳng vào file này. */
+const LOP = '[' + String.fromCharCode(0) + '-' + String.fromCharCode(8) + String.fromCharCode(11)
+          + String.fromCharCode(12) + String.fromCharCode(14) + '-' + String.fromCharCode(31) + ']';
+[['phanbovip.js', fR], ['module.phanbovip.js', fFe], ['migration_v938.sql', mig], ['chính bộ kiểm này', fs.readFileSync(__filename, 'utf8')]]
+  .forEach(([t, s]) => ok(!new RegExp(LOP).test(s), `${t} không có ký tự điều khiển thô`));
+
+console.log(loi ? `\n${loi} mục SAI` : '\nTẤT CẢ PHÉP KIỂM ĐẠT');
+process.exit(loi ? 1 : 0);

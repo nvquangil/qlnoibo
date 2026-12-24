@@ -26,6 +26,7 @@ const phepNam = require('../utils/phepNam');
    File util nạp payroll.js MUỘN (bên trong hàm) nên không vòng lặp require. */
 const bangLuongTuDong = require('../utils/bangLuongTuDong');
 const sanLuongTheoLenh = require('../utils/sanLuongTheoLenh');   // v9.67: thưởng SP tự động từ lệnh SX
+const chotLuong = require('../utils/chotLuong');   // v10.71: chốt từng bảng lương từng tháng (ảnh chụp + khoá nguồn)
 
 const router = express.Router();
 const nn = (v) => (v === '' || v === undefined ? null : v);
@@ -1745,6 +1746,9 @@ router.post('/chamcong/ngay', requireAuth, requirePermission('PAYROLL', 'edit'),
   try {
     const pool = await getPool();
     const b = req.body;
+    /* v10.71: chấm công là đầu vào của Lương công nhật ⇒ tháng đã chốt thì không sửa tay nữa
+       (Nguyen chọn "khoá luôn nguồn của tháng đó"). Cùng một hàm chặn với sản lượng/tiến độ. */
+    await chotLuong.chanNeuChot(pool, b.ngay, 'sửa chấm công');
     await pool.request()
       .input('NhanVienID', sql.Int, b.nhanVienId).input('Ngay', sql.Date, b.ngay)
       .input('MaCham', sql.NVarChar, nn(b.maCham)).input('SoCong', sql.Decimal(4, 2), Number(b.soCong) || 0)
@@ -1994,6 +1998,10 @@ async function tinhBangLuongThang(pool, nam, thang, userId) {
       if (e.DenNgay && String(e.DenNgay) < dauThang) canhBao.push(`${e.HoTen}: hợp đồng đang dùng đã HẾT HẠN ${String(e.DenNgay).split('-').reverse().join('/')} nhưng còn trạng thái Hiệu lực — kiểm lại ở Nhân sự → Hợp đồng.`);
       if (c.kieuLuong === 'Ngay' && !(Number(e.DonGiaNgay) > 0)) canhBao.push(`${e.HoTen}: lương NGÀY nhưng hợp đồng chưa khai đơn giá ngày — lương = 0.`);
       if (c.kieuLuong === 'Thang' && !(Number(e.LuongCoBan) > 0) && !(Number(e.LuongCoDinhThang) > 0)) canhBao.push(`${e.HoTen}: hợp đồng chưa khai lương cơ bản — lương = 0.`);
+      /* v10.46 — kiểu KHOÁN cố ý KHÔNG tính lương theo công (hai dòng trên vì thế không réo). Nhưng
+         nếu hợp đồng vẫn còn số ở ba ô lương thì phải nói: người khai tưởng đã trả, thực tế bị bỏ qua. */
+      if (c.kieuLuong === 'Khoan' && (Number(e.LuongCoBan) > 0 || Number(e.DonGiaNgay) > 0 || Number(e.LuongCoDinhThang) > 0))
+        canhBao.push(`${e.HoTen}: hợp đồng kiểu KHOÁN nhưng vẫn khai lương cơ bản / đơn giá ngày / lương cố định — những ô đó KHÔNG được tính (tiền may lấy ở màn Lương khoán may). Xoá các ô đó cho khỏi hiểu nhầm.`);
       /* v9.79: xăng = đơn giá đ/NGÀY × công. Hai cái sai im lặng phải réo tên:
          (1) chưa khai đơn giá ⇒ mất xăng; (2) đơn giá to bất thường = còn là SỐ THÁNG ⇒ TRẢ THỪA cả chục triệu. */
       if (c.thieuXangNgay) thieuXangNgay.push(e.HoTen);
@@ -2080,8 +2088,19 @@ function ngayChuyenCanThang(nam, thang, ngayLeSet, ccRows, tinhCN) {
   let soCN = 0;
   if (!tinhCN) for (let d = 1; d <= tongNgay; d++) if (laCN(ky + String(d).padStart(2, '0'))) soCN++;
   const le = [...(ngayLeSet || [])].filter(s => String(s).startsWith(ky) && (tinhCN || !laCN(s))).length;
-  const coMat = (ccRows || []).filter(r => Number(r.soCong) > 0 && (tinhCN || !laCN(r.ngay))).length;
-  return { soNgayThang: tongNgay - soCN, soNgayLeThang: le, soNgayCoMat: coMat };
+  /* 🔴 v10.73 (Nguyen 7/12/2026: *"Thưởng chuyên cần dựa theo số công để tính thưởng, có thể bạn đang
+     lấy số ngày chấm để tính thưởng"* — ANH ĐÚNG).
+     `soNgayCoMat` ở đây ĐẾM SỐ DÒNG có công > 0, nên một ngày làm NỬA BUỔI (SoCong = 0,5) vẫn được
+     tính tròn 1 ngày có mặt ⇒ số ngày nghỉ ra THIẾU ⇒ thưởng chuyên cần CAO HƠN thực tế, mà không
+     màn nào báo. Ví dụ tháng 30 ngày: đi 28 ngày đủ + 2 ngày nửa buổi = 29 công, nhưng máy đếm 30
+     "ngày có mặt" ⇒ nghỉ 0 ⇒ hưởng bậc cao nhất.
+     Nay trả THÊM `soCongCoMat` = TỔNG SỐ CÔNG (nửa ngày = 0,5) — đó mới là thước đo chuyên cần.
+     GIỮ `soNgayCoMat` (đếm dòng) vì nó vẫn đúng cho câu hỏi "có mặt mấy ngày" trên màn hình và các
+     bộ kiểm cũ; chỉ đổi thứ mà bảng lương DÙNG ĐỂ TÍNH TIỀN. */
+  const duocTinh = (ccRows || []).filter(r => Number(r.soCong) > 0 && (tinhCN || !laCN(r.ngay)));
+  const coMat = duocTinh.length;
+  const congCoMat = duocTinh.reduce((s, r) => s + (Number(r.soCong) || 0), 0);
+  return { soNgayThang: tongNgay - soCN, soNgayLeThang: le, soNgayCoMat: coMat, soCongCoMat: congCoMat };
 }
 router.ngayChuyenCanThang = ngayChuyenCanThang;
 
@@ -2223,6 +2242,21 @@ router.get('/kpi', requireAuth, requirePermission('PAYROLL', 'view'), requireChu
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });
 
+/* 🔴 v10.70 (Nguyen 7/12/2026: "Đánh giá KPI: sản phẩm khi mở ra hiện list danh sách lệnh liên quan đến
+   người được gắn vào"): từng DÒNG sản lượng của một người trong tháng — mã lệnh, sản phẩm, SL, ngày.
+   Nạp LÚC MỞ hộp (không nhét vào GET /kpi): /kpi trả cả bảng lương ~47 người, kèm mọi dòng lệnh của mọi
+   người là phình payload cho thứ chỉ xem một người một lúc.
+   Gác Y HỆT GET /kpi (PAYROLL view + ChucNang kpi) — đây là cùng một màn hình, không nới quyền.
+   Dữ liệu lấy từ CÙNG bảng mà thuongTheoThang() tính tiền, chỉ khác mức gom (xem dongChiTietThang). */
+router.get('/kpi/sanluong', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'kpi'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10), thang = parseInt(req.query.thang, 10), nv = parseInt(req.query.nhanVienId, 10);
+    if (!nam || !thang || !nv) return res.status(400).json({ success: false, message: 'Thiếu năm/tháng/nhân viên.' });
+    res.json({ success: true, data: await sanLuongTheoLenh.dongChiTietThang(pool, nv, nam, thang) });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+
 router.put('/kpi/diem', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'kpi'), async (req, res) => {
   try {
     const pool = await getPool();
@@ -2287,7 +2321,12 @@ router.get('/bangluong/tamung/:nhanVienId', requireAuth, requirePermission('PAYR
 router.put('/bangluong/:id/chot', requireAuth, requirePermission('PAYROLL', 'edit'), requireChucNang('PAYROLL', 'luongcongnhat'), async (req, res) => {
   try {
     const pool = await getPool();
-    await pool.request().input('id', sql.Int, parseInt(req.params.id, 10)).query(`UPDATE BangLuong SET TrangThai=N'Đã chốt' WHERE BangLuongID=@id`);
+    /* v10.71: ghi thêm DẤU VẾT ai chốt lúc nào (migration_v927). v9.54 đã bắt "bỏ chốt" ghi lý do,
+       nhưng "chốt" thì lâu nay không lưu gì — tháng sau hỏi "bảng này chốt hồi nào" là chịu.
+       Chưa chạy migration ⇒ chỉ đổi TrangThai như cũ, KHÔNG ném. */
+    const coDauVet = await chotLuong.coCot(pool);
+    await pool.request().input('id', sql.Int, parseInt(req.params.id, 10)).input('u', sql.Int, req.session.user.userId)
+      .query(`UPDATE BangLuong SET TrangThai=N'Đã chốt'${coDauVet ? ', ChotLuc=SYSDATETIME(), ChotBoiID=@u' : ''} WHERE BangLuongID=@id`);
     res.json({ success: true });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });
@@ -2368,8 +2407,10 @@ router.get('/bangluong/excel', requireAuth, requirePermission('PAYROLL', 'view')
     ws.addRow([]); const hr = ws.addRow(head); hr.font = { bold: true }; hr.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF7' } }; c.border = { bottom: { style: 'thin' } }; });
     const N = (v) => Number(v) || 0;
     data.rows.forEach((r, i) => ws.addRow([i + 1, r.MaNhanVien, r.HoTen,
-      r.KieuLuong === 'Ngay' ? 'Ngày' : 'Tháng', N(r.CongThuViec), N(r.CongChinhThuc), N(r.SoPhep), N(r.SoNgayMuon), r.SoKhongPhep == null ? '' : N(r.SoKhongPhep),
-      r.KieuLuong === 'Ngay' ? N(r.DonGiaNgay) : N(r.LuongCoBan), N(r.LuongNgayCong),
+      /* v10.46: kiểu thứ ba "Khoán" — in đúng chữ, và ô Lương CB/Đơn giá để TRỐNG (khoán không có
+         hai thứ đó; in 0 thì người đọc tưởng khai thiếu). */
+      r.KieuLuong === 'Ngay' ? 'Ngày' : (r.KieuLuong === 'Khoan' ? 'Khoán' : 'Tháng'), N(r.CongThuViec), N(r.CongChinhThuc), N(r.SoPhep), N(r.SoNgayMuon), r.SoKhongPhep == null ? '' : N(r.SoKhongPhep),
+      r.KieuLuong === 'Ngay' ? N(r.DonGiaNgay) : (r.KieuLuong === 'Khoan' ? '' : N(r.LuongCoBan)), N(r.LuongNgayCong),
       N(r.GioOT), N(r.TangCa), r.DiemKPI == null ? '' : N(r.DiemKPI), N(r.Thuong), N(r.PcXangXe), N(r.PcChucVu), N(r.ChuyenCan),
       N(r.PcAnCa), N(r.PcTrangPhuc), N(r.PcDienThoai),
       N(r.MucDongBH), N(r.TongBH), N(r.ThueTNCN), r.ThueDaTru ? 'Có' : 'Không', N(r.TamUng), N(r.DieuChinh), r.LyDoDieuChinh || '', N(r.ThucLinh)]));
@@ -2553,6 +2594,54 @@ router.get('/bangluong/ck', requireAuth, requirePermission('PAYROLL', 'view'), r
    ⚠️ v8.61: KY LUONG loc theo THANG GHI TIEN DO QC (xem khoi CROSS APPLY trong cau SQL), KHONG con
    theo thang ghi tien do May nhu truoc. Lenh chua qua QC KHONG vao bang luong.
    ================================================================ */
+/* ================================================================================================
+   v11.12 — NGÀY CÔNG CỦA THÁNG, THEO NHÂN VIÊN   (Nguyen 22/12/2026: *"lương khoán may: thêm cột
+   số ngày công"*)
+
+   🔴 "MẤY NGÀY" VÀ "MẤY CÔNG" LÀ HAI CON SỐ KHÁC NHAU — tiền thì luôn theo CÔNG (CLAUDE.md §5).
+   v10.73 đã trả giá đúng chỗ này: thưởng chuyên cần đếm SỐ DÒNG chấm công (`.length`) thay vì cộng
+   `SoCong`, nên nửa buổi tính tròn một ngày ⇒ thưởng cao hơn thực tế, chạy sai nhiều tháng.
+   Vì vậy hàm này trả CẢ HAI và gọi đúng tên:
+     · `NgayCong`  = SUM(SoCong)  — nửa buổi là 0,5. ĐÂY là con số đi cạnh tiền.
+     · `SoNgayCham`= COUNT(dòng)  — chỉ để đối chiếu/hiện trong chú giải, không bao giờ nhân với tiền.
+
+   Dùng CHUNG một câu cho màn Khoán may và file Excel của chính màn đó — không chép hai bản (§0.2).
+   ⚠️ Kỳ của bảng khoán may suy từ NGÀY QC (`bieuThucNgayKy`), còn công thì theo THÁNG DƯƠNG LỊCH của
+   `ChamCongNgay`. Hai mốc khác nhau là CỐ Ý: "tháng 12 đi làm mấy công" là câu hỏi của lịch, không
+   phụ thuộc lệnh nào qua QC lúc nào. Nói rõ trên màn để không ai cộng trừ hai thứ khác mốc.
+   ================================================================================================ */
+async function ngayCongTheoThang(pool, nam, thang) {
+  const r = (await pool.request().input('n', sql.Int, nam).input('t', sql.Int, thang).query(`
+    SELECT cc.NhanVienID,
+           ISNULL(SUM(cc.SoCong), 0) AS NgayCong,
+           COUNT(cc.ID) AS SoNgayCham
+    FROM ChamCongNgay cc
+    WHERE YEAR(cc.Ngay) = @n AND MONTH(cc.Ngay) = @t
+    GROUP BY cc.NhanVienID`)).recordset;
+  const m = new Map();
+  r.forEach(x => m.set(Number(x.NhanVienID), { NgayCong: Number(x.NgayCong) || 0, SoNgayCham: Number(x.SoNgayCham) || 0 }));
+  return m;
+}
+/* Gắn ngày công vào bảng TỔNG HỢP đã dựng xong.
+   🔴 CỐ Ý KHÔNG sửa `tongHopKhoanMay()`: hàm đó còn 5 nơi gọi khác, trong đó hai nơi chảy thẳng vào
+   BẢNG LƯƠNG TỔNG HỢP và hai nơi vào Excel (xem §0.1-1 — liệt kê hết nơi gọi trước khi đổi). Thêm
+   trường ở ngoài thì các đường kia không nhìn thấy gì, không thể lệch tiền. */
+async function themNgayCong(pool, nam, thang, tongHop) {
+  try {
+    const m = await ngayCongTheoThang(pool, nam, thang);
+    (tongHop || []).forEach(t => {
+      const c = m.get(Number(t.NhanVienID));
+      t.NgayCong = c ? c.NgayCong : 0;
+      t.SoNgayCham = c ? c.SoNgayCham : 0;
+    });
+  } catch (e) {
+    /* Hỏng phần chấm công thì bảng lương vẫn phải ra — cột ngày công để trống, không làm chết màn. */
+    console.error('[themNgayCong] ' + e.message);
+    (tongHop || []).forEach(t => { if (t.NgayCong === undefined) t.NgayCong = null; });
+  }
+  return tongHop;
+}
+
 async function loadLuongKhoanMay(pool, nam, thang, nhanVienId) {
   const reqDb = pool.request().input('n', sql.Int, nam).input('t', sql.Int, thang);
   let extra = '';
@@ -2645,11 +2734,31 @@ function tinhLuongCTVTheoMaRap(rows, maRapCua) {
   return { tinh, trung, chuaCoMaRap };
 }
 const thangCua = (ngay) => String(ngay || '').slice(0, 7);
+/* ==================================================================================================
+   🔴 v10.71 — THÁNG ĐÃ CHỐT THÌ ĐỌC ẢNH CHỤP, KHÔNG TÍNH LẠI
+   (Nguyen 7/12/2026: *"chốt lương từng tháng với từng bảng lương để tháng sau có thay đổi cách tính
+   thì không ảnh hưởng đến tháng đã thanh toán"*).
+
+   SÁU bảng dưới đây (Khoán may · GC/In thêu · Là–đóng gói · Trải vải cắt · CTV · Tổng hợp) vốn TÍNH
+   LẠI TỪ ĐẦU mỗi lần mở tab, bằng ĐƠN GIÁ HIỆN TẠI. Sửa một đơn giá hôm nay là tháng đã trả đổi số.
+   Nay: chốt ⇒ chụp payload, mở lại ⇒ trả đúng ảnh đó. Chưa chốt / chưa chạy migration_v927 ⇒ `docAnh`
+   trả null ⇒ chạy y hệt trước đây, không đổi một dòng hành vi nào.
+
+   Một dòng gọi ở ĐẦU mỗi route GET — cố ý để lần sau thêm bảng lương mới thì chỉ việc chép một dòng.
+   ================================================================================================== */
+async function traAnhNeuChot(res, pool, nam, thang, loai) {
+  const anh = await chotLuong.docAnh(pool, nam, thang, loai);
+  if (!anh) return false;
+  res.json({ success: true, data: Object.assign({ nam, thang }, anh.data, { chot: anh.chot }) });
+  return true;
+}
+
 router.get('/luongctv', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongctv'), async (req, res) => {
   try {
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.CTV)) return;   // v10.71
     const coCot = (await pool.request().query("SELECT COL_LENGTH('DonHangSanXuat','CongTacVienID') AS c")).recordset[0].c != null;
     if (!coCot) return res.status(400).json({ success: false, message: 'Chưa chạy migration_v896.sql (cộng tác viên).' });
     /* MỌI lệnh gắn CTV (không lọc tháng) — "mã rập đã tính ở tháng trước" phải nhìn thấy quá khứ. */
@@ -2682,8 +2791,11 @@ router.get('/luongmay', requireAuth, requirePermission('PAYROLL', 'view'), requi
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.KhoanMay)) return;   // v10.71
     const rows = await loadLuongKhoanMay(pool, nam, thang, null);
-    res.json({ success: true, data: { nam, thang, rows, tongHop: tongHopKhoanMay(rows) } });
+    /* v11.12: cột Ngày công — gắn SAU khi tongHopKhoanMay() dựng xong, không sửa hàm đó. */
+    const tongHop = await themNgayCong(pool, nam, thang, tongHopKhoanMay(rows));
+    res.json({ success: true, data: { nam, thang, rows, tongHop } });
   } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
 });
 
@@ -2693,6 +2805,24 @@ router.get('/luongmay/excel', requireAuth, requirePermission('PAYROLL', 'view'),
     const nam = parseInt(req.query.nam, 10), thang = parseInt(req.query.thang, 10);
     const rows = await loadLuongKhoanMay(pool, nam, thang, null);
     const wb = new ExcelJS.Workbook();
+    /* ================================================================================================
+       v11.12 — TỜ "Tổng hợp" ĐỨNG TRƯỚC, mang cột NGÀY CÔNG.
+       Vì sao KHÔNG nhét ngày công vào từng dòng chi tiết: ngày công là con số của MỘT NGƯỜI TRONG
+       THÁNG, lặp lại trên mỗi dòng đơn hàng là mời người đọc bôi cả cột rồi bấm Sum — ra một con số
+       vô nghĩa gấp mấy lần sự thật. Để ở tờ tổng hợp thì mỗi người đúng một dòng, cộng kiểu gì cũng đúng.
+       ================================================================================================ */
+    const wsTH = wb.addWorksheet('Tong hop');
+    wsTH.mergeCells('A1', 'E1'); wsTH.getCell('A1').value = `LƯƠNG KHOÁN MAY — TỔNG HỢP THÁNG ${thang}/${nam}`;
+    wsTH.getCell('A1').font = { bold: true, size: 14 }; wsTH.getCell('A1').alignment = { horizontal: 'center' };
+    wsTH.addRow([]);
+    const hrTH = wsTH.addRow(['Mã NV', 'Họ tên', 'Ngày công', 'Tổng SL hoàn thành', 'Thành tiền']);
+    hrTH.font = { bold: true };
+    const tongHopX = await themNgayCong(pool, nam, thang, tongHopKhoanMay(rows));
+    tongHopX.forEach(r => wsTH.addRow([r.MaNhanVien, r.HoTen,
+      (r.NgayCong == null ? '' : Number(r.NgayCong)), Number(r.SoLuong), Number(r.ThanhTien)]));
+    const trTH = wsTH.addRow(['', 'TỔNG', '', '', tongHopX.reduce((s, r) => s + Number(r.ThanhTien || 0), 0)]);
+    trTH.font = { bold: true };
+    wsTH.columns.forEach((c, i) => { c.width = i === 1 ? 22 : 16; if (i >= 2) c.numFmt = '#,##0.##'; });
     const ws = wb.addWorksheet(`Khoan may T${thang}-${nam}`);
     ws.mergeCells('A1', 'G1'); ws.getCell('A1').value = `LƯƠNG KHOÁN MAY — THÁNG ${thang}/${nam}`;
     ws.getCell('A1').font = { bold: true, size: 14 }; ws.getCell('A1').alignment = { horizontal: 'center' };
@@ -2714,7 +2844,10 @@ router.get('/luongmay/excel', requireAuth, requirePermission('PAYROLL', 'view'),
    bộ phận "Cắt" ở loadGioCongCat và module.qlsx.js; tên là dữ liệu Danh mục, đổi tên bộ phận là đổi
    luật). Màn "Bảng lương của tôi" chỉ vẽ mục Lương khoán may khi boPhanMay — HOẶC khi tháng đó có dòng
    khoán may thật (tiền có thì không được giấu, dù người đó không thuộc bộ phận May). */
-const laBoPhanMay = (ten) => String(ten || '').trim().toLowerCase() === 'may';
+/* 🔴 v10.49 — DÙNG CHUNG luật với Công đoạn may (`utils/boPhanMay.js`).
+   Bản cũ ở đây so BẰNG NHAU TUYỆT ĐỐI ('may'), trong khi routes/qlsx.js khớp theo TỪ ⇒ thợ ở
+   "Tổ may" tự ghi được công đoạn nhưng màn Lương khoán may lại ẩn mục đi. Một nghiệp vụ, một luật. */
+const { laTenBoPhanMay: laBoPhanMay } = require('../utils/boPhanMay');
 router.get('/luongmay/cuatoi', requireAuth, async (req, res) => {
   try {
     const pool = await getPool();
@@ -2745,6 +2878,7 @@ router.get('/giacong-inthe', requireAuth, requirePermission('PAYROLL', 'view'), 
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.GCInThe)) return;   // v10.71
     const gc = await loadGiaCong(pool, nam, thang);
     const it = await loadInThe(pool, nam, thang);
     res.json({ success: true, data: { nam, thang, giaCong: { rows: gc, tongHop: tongHopTheoNha(gc) }, inThe: { rows: it, tongHop: tongHopTheoNha(it) } } });
@@ -2789,6 +2923,7 @@ router.get('/luongladonggoi', requireAuth, requirePermission('PAYROLL', 'view'),
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.LaDongGoi)) return;   // v10.71
     const rows = await loadLuongLaDongGoi(pool, nam, thang);
     res.json({ success: true, data: { nam, thang, rows, tongHop: tongHopKhoanMay(rows) } });
   } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
@@ -2972,6 +3107,7 @@ router.get('/luongtraivaicat', requireAuth, requirePermission('PAYROLL', 'view')
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.TraiVaiCat)) return;   // v10.71
     const cfg = await getCauHinhLuongCat(pool);
     const soDo = await loadSoDoCat(pool, nam, thang, cfg.donGia);
     const nvRaw = await loadGioCongCat(pool, nam, thang);
@@ -3224,13 +3360,28 @@ async function loadMaNganHang(pool) {
 
 /* MỘT nguồn số cho cả màn hình LẪN file CK — gọi lại ĐÚNG các loader của từng tab, không viết câu
    SQL thứ hai (bài học "ba màn chép tay ba câu SQL"). */
+/* 🔴 v10.71: BẢNG CON ĐÃ CHỐT THÌ TỔNG HỢP PHẢI LẤY SỐ TỪ ẢNH CHỤP CỦA NÓ.
+   Không có bước này thì chốt Khoán may xong, Tổng hợp vẫn tính lại bằng đơn giá mới ⇒ hai bảng của
+   CÙNG một tháng ra hai con số khác nhau, mà Tổng hợp mới là bảng đem đi trả. Chưa chốt ⇒ `docAnh`
+   trả null ⇒ tính live y như trước. */
+async function soConDaChot(pool, nam, thang, loai, nhat) {
+  const a = await chotLuong.docAnh(pool, nam, thang, loai);
+  if (!a || !a.data) return null;
+  const v = nhat(a.data);
+  return v == null ? null : v;
+}
 async function loadLuongTongHop(pool, nam, thang) {
   const bl = await loadBangLuong(pool, nam, thang);
-  const khoanMay = tongHopKhoanMay(await loadLuongKhoanMay(pool, nam, thang));
-  const laDG = tongHopKhoanMay(await loadLuongLaDongGoi(pool, nam, thang));
-  const cfgCat = await getCauHinhLuongCat(pool);
-  const thCat = tongHopLuongCat(await loadSoDoCat(pool, nam, thang, cfgCat.donGia),
-                                await loadGioCongCat(pool, nam, thang));
+  const khoanMay = (await soConDaChot(pool, nam, thang, chotLuong.LOAI.KhoanMay, (d) => d.tongHop))
+    || tongHopKhoanMay(await loadLuongKhoanMay(pool, nam, thang));
+  const laDG = (await soConDaChot(pool, nam, thang, chotLuong.LOAI.LaDongGoi, (d) => d.tongHop))
+    || tongHopKhoanMay(await loadLuongLaDongGoi(pool, nam, thang));
+  let thCat = await soConDaChot(pool, nam, thang, chotLuong.LOAI.TraiVaiCat, (d) => (Array.isArray(d.nhanVien) ? d : null));
+  if (!thCat) {
+    const cfgCat = await getCauHinhLuongCat(pool);
+    thCat = tongHopLuongCat(await loadSoDoCat(pool, nam, thang, cfgCat.donGia),
+                            await loadGioCongCat(pool, nam, thang));
+  }
 
   const m = new Map();
   const lay = (nvId, hoTen, maNV) => {
@@ -3238,7 +3389,11 @@ async function loadLuongTongHop(pool, nam, thang) {
     if (!m.has(k)) m.set(k, { NhanVienID: k, MaNhanVien: maNV || '', HoTen: hoTen || '',
       SoTaiKhoanNH: '', TenNganHang: '', ChiNhanhNH: '', HinhThucTraLuong: '',
       TenChuTaiKhoan: '', TinhThanhNH: '', MaNganHangNV: '',   // v10.12
-      CongNhat: 0, KhoanMay: 0, LaDongGoi: 0, TraiVaiCat: 0, Tong: 0 });
+      CongNhat: 0, KhoanMay: 0, LaDongGoi: 0, TraiVaiCat: 0, Tong: 0,
+      /* v10.46 — ảnh chụp các khoản TRỪ của dòng lương công nhật. Phiếu lương tổng hợp cần tách
+         "thu nhập" khỏi "khoản trừ"; chỉ nhìn ThucLinh (có thể ÂM) thì không ai biết trừ cái gì. */
+      CoDongCongNhat: false, CoCotMucDongBH: false, KieuLuong: '',
+      MucDongBH: 0, TongBH: 0, ThueTru: 0, TamUng: 0, DieuChinh: 0, ThuNhapGoc: 0 });
     const r = m.get(k);
     if (!r.HoTen && hoTen) r.HoTen = hoTen;
     if (!r.MaNhanVien && maNV) r.MaNhanVien = maNV;
@@ -3249,6 +3404,28 @@ async function loadLuongTongHop(pool, nam, thang) {
     x.CongNhat = Number(r.ThucLinh) || 0;
     x.SoTaiKhoanNH = r.SoTaiKhoanNH || '';
     x.TenNganHang = r.TenNganHang || '';
+    /* v10.46 — các khoản trừ nằm sẵn trong ThucLinh (luongCongNhat.js:300):
+         ThucLinh = thu nhập − TongBH − thuế đã trừ − TamUng + DieuChinh
+       Giữ lại từng phần để phiếu lương dựng ngược được "trước khấu trừ".
+       🔴 Thuế chỉ TRỪ khi ThueDaTru = 1; không thì nó chỉ là số tính để xem.
+       `CoCotMucDongBH`: CSDL chưa chạy migration_v890 thì SELECT ct.* không có khoá này ⇒ KHÔNG
+       được kết luận "chưa khai mức đóng" (báo động giả cho cả bảng). */
+    x.CoDongCongNhat = true;
+    x.CoCotMucDongBH = Object.prototype.hasOwnProperty.call(r, 'MucDongBH');
+    x.KieuLuong = r.KieuLuong || '';   // v10.46: 'Khoan' ⇒ phiếu đổi nhãn (không có lương theo công)
+    x.MucDongBH = Number(r.MucDongBH) || 0;
+    x.TongBH = Number(r.TongBH) || 0;
+    x.ThueTru = r.ThueDaTru ? (Number(r.ThueTNCN) || 0) : 0;
+    x.TamUng = Number(r.TamUng) || 0;
+    x.DieuChinh = Number(r.DieuChinh) || 0;
+    /* 🔴 THU NHẬP GỐC LẤY TỪ CỘT ĐÃ LƯU, KHÔNG DỰNG NGƯỢC TỪ ThucLinh.
+       `ThucLinh` đã bị LÀM TRÒN (`luongCongNhat.js`: Math.round(thô / LamTronThucLinh) * LamTronThucLinh,
+       mặc định 1.000 đ). Dựng ngược "trước khấu trừ = ThucLinh + BH + thuế + tạm ứng − điều chỉnh"
+       thì phần làm tròn δ (|δ| ≤ 500) dính vào đó: thợ may khoán 0 công có thu nhập gốc = 0 nhưng
+       phiếu in ra −350 đ. Rà chéo 2/12 bắt được. TnChiuThue + TnMienThue là thu nhập gốc THẬT
+       (luongCongNhat.js: thucLinhTho = tnChiuThue + tnMienThue − BH − thuế − tạm ứng + điều chỉnh),
+       có trong BangLuongChiTiet từ v610. Phần làm tròn tách thành một dòng riêng để phiếu vẫn khép. */
+    x.ThuNhapGoc = (Number(r.TnChiuThue) || 0) + (Number(r.TnMienThue) || 0);
   });
   khoanMay.forEach(r => { lay(r.NhanVienID, r.HoTen, r.MaNhanVien).KhoanMay = Number(r.ThanhTien) || 0; });
   laDG.forEach(r => { lay(r.NhanVienID, r.HoTen, r.MaNhanVien).LaDongGoi = Number(r.ThanhTien) || 0; });
@@ -3308,6 +3485,30 @@ async function loadLuongTongHop(pool, nam, thang) {
        ràng buộc"). Thiếu số tài khoản / thiếu mã ngân hàng VẪN tick sẵn — chỉ cảnh báo, vì bỏ tick
        hộ là lại rơi về đúng cái "tự loại người ra khỏi file" mà anh không muốn. */
     r.MacDinhChon = r.HinhThucTraLuong !== 'TM' && r.Tong > 0;
+    /* ================================================================================================
+       v10.46 — BẢO HIỂM: hai chỗ "SAI IM LẶNG" (Nguyen 2/12: *"công nhân may hiện tại chỉ có lương
+       khoán may vậy họ đóng BHXH thì cấu hình ở đâu, hay như nào để trừ tiền họ"*).
+       Tiền BH CHỈ đi qua DÒNG LƯƠNG CÔNG NHẬT: BH = HopDongLaoDong.MucDongBH × (BHXH+BHYT+BHTN %)
+       (`utils/luongCongNhat.js`), trừ vào ThucLinh — thợ may không công nhật thì ThucLinh ÂM đúng
+       bằng tiền BH, và cột TỔNG PHẢI TRẢ ở đây bù trừ sang khoán may. Hỏng ở hai chỗ, trước nay
+       KHÔNG có cảnh báo nào:
+         1. không có dòng lương công nhật (hết hạn / chưa khai hợp đồng hiệu lực) ⇒ trả đủ, không trừ;
+         2. có dòng nhưng MucDongBH trống ⇒ trừ 0 đồng.
+       Chỉ xét khi THÁNG ĐÓ ĐÃ TÍNH bảng lương công nhật — chưa tính thì ai cũng "không có dòng",
+       réo lên là báo động giả (bài học "đỏ oan"). ================================================ */
+    r.CanhBaoBH = '';
+    if (bl && !r.CoDongCongNhat && (r.KhoanMay || r.LaDongGoi || r.TraiVaiCat))
+      r.CanhBaoBH = 'Không có dòng lương công nhật ⇒ CHƯA trừ bảo hiểm (xem hợp đồng còn hiệu lực?)';
+    /* 🔴 CHỈ réo cho người CÓ tiền sản xuất (khoán may / là-đóng gói / trải vải cắt) — tức đúng
+       nhóm Nguyen hỏi. "Mức đóng trống = không đóng" là trạng thái HỢP LỆ (thử việc, người không
+       thuộc diện); réo cả những người đó thì băng cảnh báo đầy vài chục tên và chẳng ai đọc nữa —
+       đúng cái bẫy báo động giả mà màn này đã tránh ở chỗ bỏ dòng 0 đồng. */
+    else if (r.CoDongCongNhat && r.CoCotMucDongBH && !r.MucDongBH && r.TongBH === 0
+             && (r.KhoanMay || r.LaDongGoi || r.TraiVaiCat))
+      r.CanhBaoBH = 'Chưa khai Mức đóng BHXH trên hợp đồng ⇒ không trừ bảo hiểm';
+    /* Dòng công nhật ÂM mà KHÔNG có tạm ứng thì gọi "tạm ứng nhiều hơn lương" là sai nghĩa —
+       thợ may 0 công chỉ có đúng khoản trừ BH. */
+    r.ChiCoKhoanTru = r.CongNhat < 0 && !r.TamUng;
     return r;
   }).sort((a, b) => String(a.HoTen).localeCompare(String(b.HoTen), 'vi'));
 
@@ -3317,6 +3518,7 @@ async function loadLuongTongHop(pool, nam, thang) {
   }), { CongNhat: 0, KhoanMay: 0, LaDongGoi: 0, TraiVaiCat: 0, Tong: 0 });
   return { nam, thang, rows, tong, coBangCongNhat: !!bl, soNguoiKhongCoKhoanNao: boQua,
     soCanhBao: rows.filter(r => r.CanhBaoCK).length,
+    soCanhBaoBH: rows.filter(r => r.CanhBaoBH).length,   // v10.46
     soTienMat: rows.filter(r => r.HinhThucTraLuong === 'TM').length,
     soChuaKhaiHinhThuc: rows.filter(r => !r.HinhThucTraLuong).length };
 }
@@ -3326,11 +3528,80 @@ router.get('/tonghop', requireAuth, requirePermission('PAYROLL', 'view'), requir
     const pool = await getPool();
     const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
     const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    if (await traAnhNeuChot(res, pool, nam, thang, chotLuong.LOAI.TongHop)) return;   // v10.71
     const d = await loadLuongTongHop(pool, nam, thang);
     const cfg = await getConfig(pool);
     res.json({ success: true, data: Object.assign(d, {
       ck: { taiKhoanCongTy: cfg.CKTaiKhoanCongTy || '', soThamChieu: cfg.CKSoThamChieu || '', dienGiai: cfg.CKDienGiai || '' }
     }) });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+
+/* ==================================================================================================
+   v10.46 — PHIẾU LƯƠNG TỔNG HỢP CỦA MỘT NGƯỜI (Nguyen 2/12: *"Lương tổng hợp, click vào từng người
+   để ra phiếu lương"*).
+
+   🔴 MỘT NGHIỆP VỤ = MỘT LUỒNG: KHÔNG viết lại công thức. Hai route dưới đây đều gọi đúng
+   `loadLuongTongHop` của màn Lương tổng hợp rồi NHẶT một người ra — số trên phiếu lương không bao
+   giờ lệch số trên bảng, kể cả khi sau này sửa cách tính.
+   Phiếu dựng NGƯỢC phần "trước khấu trừ" từ chính các cột đã lưu, nên luôn khép kín:
+       ThuNhapCongNhat = ThucLinh + TongBH + thuế đã trừ + TamUng − DieuChinh
+       Tổng thực nhận  = ThuNhapCongNhat + khoán may + là/đóng gói + trải vải cắt
+                         + DieuChinh − TongBH − thuế đã trừ − TamUng   ( = cột TỔNG PHẢI TRẢ)
+   ================================================================================================== */
+function phieuTongHopCuaNguoi(d, nvId, tyLeBH) {
+  const r = (d.rows || []).find(x => Number(x.NhanVienID) === Number(nvId));
+  if (!r) return null;
+  return {
+    nam: d.nam, thang: d.thang, coBangCongNhat: !!d.coBangCongNhat, tyLeBH: Number(tyLeBH) || 0,
+    NhanVienID: r.NhanVienID, MaNhanVien: r.MaNhanVien, HoTen: r.HoTen,
+    CoDongCongNhat: !!r.CoDongCongNhat, KieuLuong: r.KieuLuong || '',
+    /* Thu nhập của phần công nhật TRƯỚC khấu trừ — lấy THẲNG cột đã lưu (xem ghi chú ThuNhapGoc). */
+    ThuNhapCongNhat: r.ThuNhapGoc,
+    /* Chênh lệch do LÀM TRÒN thực lĩnh (±500 đ). Tách thành dòng riêng thì phiếu vừa khép kín vừa
+       không nhét con số lẻ vào dòng thu nhập. Không có dòng công nhật ⇒ 0. */
+    LamTron: r.CongNhat - (r.ThuNhapGoc + r.DieuChinh - r.TongBH - r.ThueTru - r.TamUng),
+    KhoanMay: r.KhoanMay, LaDongGoi: r.LaDongGoi, TraiVaiCat: r.TraiVaiCat,
+    DieuChinh: r.DieuChinh, MucDongBH: r.MucDongBH, TongBH: r.TongBH,
+    ThueTru: r.ThueTru, TamUng: r.TamUng,
+    CongNhat: r.CongNhat, Tong: r.Tong,
+    HinhThucTraLuong: r.HinhThucTraLuong || '', SoTaiKhoanNH: r.SoTaiKhoanNH || '',
+    TenNganHang: r.TenNganHang || '', CanhBaoBH: r.CanhBaoBH || ''
+  };
+}
+async function tyLeBHNguoiLaoDong(pool) {
+  const cfg = await getConfig(pool);
+  return (Number(cfg.BhxhNld) || 0) + (Number(cfg.BhytNld) || 0) + (Number(cfg.BhtnNld) || 0);
+}
+/* 🔴 Route CHỮ đứng TRƯỚC route :param (luật v5.59) — '/tonghop/cuatoi' không được để Express
+   đem khớp vào '/tonghop/nhanvien/:id' hay bất kỳ :param nào thêm sau này. */
+router.get('/tonghop/cuatoi', requireAuth, async (req, res) => {
+  try {
+    const pool = await getPool();
+    const u = (await pool.request().input('uid', sql.Int, req.session.user.userId)
+      .query('SELECT NhanVienID FROM Users WHERE UserID=@uid')).recordset[0];
+    if (!u || !u.NhanVienID) return res.json({ success: true, data: { linked: false, phieu: null } });
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const phieu = phieuTongHopCuaNguoi(d, u.NhanVienID, await tyLeBHNguoiLaoDong(pool));
+    /* 🔴 Người lao động KHÔNG được thấy lời cảnh báo nội bộ ("chưa khai mức đóng BHXH", "xem hợp
+       đồng còn hiệu lực") — đó là việc của nhân sự, hiện ra chỉ gây hoang mang. */
+    if (phieu) phieu.CanhBaoBH = '';
+    res.json({ success: true, data: { linked: true, phieu } });
+  } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
+});
+router.get('/tonghop/nhanvien/:id', requireAuth, requirePermission('PAYROLL', 'view'), requireChucNang('PAYROLL', 'luongtonghop'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) return res.status(400).json({ success: false, message: 'Thiếu mã nhân viên.' });
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const phieu = phieuTongHopCuaNguoi(d, id, await tyLeBHNguoiLaoDong(pool));
+    if (!phieu) return res.status(404).json({ success: false, message: `Tháng ${thang}/${nam} người này không có khoản lương nào.` });
+    res.json({ success: true, data: { phieu } });
   } catch (err) { console.error(err); res.status(500).json({ success: false, message: err.message }); }
 });
 
@@ -3654,6 +3925,119 @@ router.post('/manganhang/doc-file-ck', requireAuth, requirePermission('PAYROLL',
     res.json({ success: true, data: { soCapTrongFile: cap.size,
       capTrongFile: [...cap.entries()].map(([ma, ten]) => ({ ma, ten })), goiY } });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi đọc file CK: ' + err.message }); }
+});
+
+/* ==================================================================================================
+   v10.71 — CHỐT / BỎ CHỐT TỪNG BẢNG LƯƠNG (Nguyen 7/12/2026)
+
+   MỘT bộ route cho CẢ SÁU bảng, không đẻ sáu cặp route giống nhau (CLAUDE.md §0.2):
+       GET  /api/payroll/chotluong?nam&thang          trạng thái MỌI bảng lương của tháng
+       POST /api/payroll/chotluong                    { nam, thang, loai } → chụp ảnh + chốt
+       PUT  /api/payroll/chotluong/bochot             { nam, thang, loai, lyDo } → về Nháp
+
+   🔴 Ảnh chụp lấy từ ĐÚNG hàm mà route GET của bảng đó đang dùng — bản đồ NGUON_BANG_LUONG dưới đây.
+   Không chép lại công thức: số trên ảnh chụp không bao giờ lệch số màn hình vừa hiện, kể cả sau này
+   sửa cách tính (MỘT NGHIỆP VỤ = MỘT LUỒNG).
+
+   ⚠️ Bản đồ đặt Ở CUỐI FILE là CỐ Ý: nó gọi loadLuongKhoanMay / loadGiaCong / loadLuongTongHop…, mà
+   mấy cái đó khai bằng `const … = require(...)` ở giữa file. Đặt bản đồ lên trên = TDZ lúc nạp module.
+   Route chạy lúc có request, tức sau khi module nạp xong, nên để đây là an toàn tuyệt đối.
+   ================================================================================================== */
+const NGUON_BANG_LUONG = {
+  [chotLuong.LOAI.KhoanMay]: async (pool, nam, thang) => {
+    const rows = await loadLuongKhoanMay(pool, nam, thang, null);
+    return { rows, tongHop: tongHopKhoanMay(rows) };
+  },
+  [chotLuong.LOAI.GCInThe]: async (pool, nam, thang) => {
+    const gc = await loadGiaCong(pool, nam, thang);
+    const it = await loadInThe(pool, nam, thang);
+    return { giaCong: { rows: gc, tongHop: tongHopTheoNha(gc) }, inThe: { rows: it, tongHop: tongHopTheoNha(it) } };
+  },
+  [chotLuong.LOAI.LaDongGoi]: async (pool, nam, thang) => {
+    const rows = await loadLuongLaDongGoi(pool, nam, thang);
+    return { rows, tongHop: tongHopKhoanMay(rows) };
+  },
+  [chotLuong.LOAI.TraiVaiCat]: async (pool, nam, thang) => {
+    const cfg = await getCauHinhLuongCat(pool);
+    const soDo = await loadSoDoCat(pool, nam, thang, cfg.donGia);
+    const nvRaw = await loadGioCongCat(pool, nam, thang);
+    const th = tongHopLuongCat(soDo, nvRaw);
+    await ganMaRapChoLenh(pool, th.theoDon);
+    return Object.assign({ donGia: cfg.donGia, soDo }, th);
+  },
+  [chotLuong.LOAI.CTV]: async (pool, nam, thang) => {
+    /* Gọi lại CHÍNH route GET /luongctv qua HTTP thì vòng vo; nó không tách thành hàm nên dựng lại
+       bằng đúng hai hàm gốc (tinhLuongCTVTheoMaRap + maRapTheoDonCTV) — vẫn là một luồng, không có
+       công thức thứ hai. */
+    const tatCa = (await pool.request().query(`
+      SELECT c.CongTacVienID, c.TenCTV, c.SDT, c.NganHang, c.DonGiaThietKe,
+             d.DonHangID, d.MaDH, d.TenSanPham, d.MaSanPham, CONVERT(varchar(10), d.NgayDat, 23) AS NgayDat,
+             ${COT_ANH_LENH('d')}
+      FROM DonHangSanXuat d
+      JOIN CongTacVien c ON c.CongTacVienID = d.CongTacVienID
+      ORDER BY d.NgayDat, d.DonHangID`)).recordset;
+    const kq = tinhLuongCTVTheoMaRap(tatCa, await maRapTheoDonCTV(pool));
+    const kyNay = `${nam}-${String(thang).padStart(2, '0')}`;
+    const rows = kq.tinh.filter(r => thangCua(r.NgayDat) === kyNay);
+    const m = new Map();
+    rows.forEach(r => {
+      if (!m.has(r.CongTacVienID)) m.set(r.CongTacVienID, { CongTacVienID: r.CongTacVienID, TenCTV: r.TenCTV, SDT: r.SDT, NganHang: r.NganHang, DonGia: r.DonGia, SoMaRap: 0, SoLenh: 0, ThanhTien: 0, _lenh: new Set() });
+      const o = m.get(r.CongTacVienID); o.SoMaRap += 1; o._lenh.add(r.DonHangID); o.ThanhTien += r.ThanhTien;
+    });
+    const tongHop = [...m.values()].map(o => { o.SoLenh = o._lenh.size; delete o._lenh; return o; });
+    return {
+      rows,
+      trung: kq.trung.filter(r => thangCua(r.NgayDat) === kyNay),
+      chuaCoMaRap: kq.chuaCoMaRap.filter(r => thangCua(r.NgayDat) === kyNay),
+      tongHop, tong: tongHop.reduce((s, x) => s + x.ThanhTien, 0)
+    };
+  },
+  [chotLuong.LOAI.TongHop]: async (pool, nam, thang) => {
+    const d = await loadLuongTongHop(pool, nam, thang);
+    const cfg = await getConfig(pool);
+    return Object.assign({}, d, {
+      ck: { taiKhoanCongTy: cfg.CKTaiKhoanCongTy || '', soThamChieu: cfg.CKSoThamChieu || '', dienGiai: cfg.CKDienGiai || '' }
+    });
+  }
+};
+
+router.get('/chotluong', requireAuth, requirePermission('PAYROLL', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const nam = parseInt(req.query.nam, 10) || new Date().getFullYear();
+    const thang = parseInt(req.query.thang, 10) || (new Date().getMonth() + 1);
+    res.json({ success: true, data: { nam, thang, coCot: await chotLuong.coCot(pool), trangThai: await chotLuong.dsTrangThai(pool, nam, thang) } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+
+router.post('/chotluong', requireAuth, requirePermission('PAYROLL', 'edit'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const b = req.body || {};
+    const nam = parseInt(b.nam, 10), thang = parseInt(b.thang, 10), loai = String(b.loai || '');
+    if (!nam || !thang) return res.status(400).json({ success: false, message: 'Thiếu năm/tháng.' });
+    const lam = NGUON_BANG_LUONG[loai];
+    if (!lam) return res.status(400).json({ success: false, message: `Bảng lương "${loai}" không chốt được ở đây (lương công nhật dùng nút Chốt riêng của nó).` });
+    /* Chụp SỐ ĐANG HIỆN bằng chính hàm của tab đó, rồi mới chốt. Lỗi lúc tính ⇒ KHÔNG chốt
+       (thà không chốt còn hơn chốt một cái ảnh rỗng rồi tháng sau mở ra trắng bảng). */
+    const data = await lam(pool, nam, thang);
+    const h = await chotLuong.luuAnh(pool, nam, thang, loai, data, req.session.user.userId);
+    res.json({ success: true, data: { nam, thang, loai, ten: chotLuong.tenLoai(loai), header: h } });
+  } catch (err) {
+    console.error(err);
+    res.status(err && err.thieuCot ? 503 : 400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/chotluong/bochot', requireAuth, requirePermission('PAYROLL', 'edit'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const b = req.body || {};
+    const nam = parseInt(b.nam, 10), thang = parseInt(b.thang, 10), loai = String(b.loai || '');
+    if (!nam || !thang || !chotLuong.laLoaiHopLe(loai)) return res.status(400).json({ success: false, message: 'Thiếu năm/tháng/loại bảng lương.' });
+    const h = await chotLuong.boChot(pool, nam, thang, loai, b.lyDo, req.session.user);
+    res.json({ success: true, data: { nam, thang, loai, ten: chotLuong.tenLoai(loai), header: h } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });
 
 module.exports = router;

@@ -54,6 +54,8 @@ const fTL = doc('frontend', 'js', 'module.tailieukythuat.js');
 const mig = doc('database', 'migration_v918.sql');
 const idx = doc('frontend', 'index.html');
 const mHtml = doc('frontend', 'm.html');
+const uTN = doc('backend', 'utils', 'temNhan.js');            // v10.81
+const fTN = doc('frontend', 'js', 'module.temnhan.js');       // v10.81
 const rQS = boCommentJs(rQ), rNKS = boCommentJs(rNK), rKHS = boCommentJs(rKH), rTLS = boCommentJs(rTL), uAMS = boCommentJs(uAM);
 
 console.log('\n=== 1. FILE + BIEN DICH ===');
@@ -79,7 +81,9 @@ let AM = null, AL = null;
 try { AL = require('./anhLenhSX'); AM = require('./anhMauLenh'); dat++; console.log('  ✓ require duoc (khong can CSDL)'); }
 catch (e) { sai++; console.log('  ❌ require SAP: ' + e.message); }
 if (AM && AL) {
-  kiem('🔴 export ĐỦ 6 hàm (ba route gọi qua require(...).<ten> — thiếu một là NÉM ĐỒNG BỘ, .catch() khong do)', ['coBang', 'coCotTenHoaDonSP', 'anhMauCuaLenh', 'luuAnhMauLenh', 'goiYTheKhoTuLenh', 'timHoacTaoMau'].every(k => typeof AM[k] === 'function'));
+  /* v10.75: them `chepMauTuVai` — route POST /ttsp/:id/mau/chep-tu-vai goi thang qua AM.<ten>, thieu
+     dong export la 500 ngay lan bam dau tien (TypeError dong bo, khong .catch() nao do duoc). */
+  kiem('🔴 export ĐỦ 9 hàm (route gọi qua require(...).<ten> — thiếu một là NÉM ĐỒNG BỘ, .catch() khong do)', ['coBang', 'coCotTenHoaDonSP', 'anhMauCuaLenh', 'luuAnhMauLenh', 'goiYTheKhoTuLenh', 'timHoacTaoMau', 'themMauChoLenh', 'boMauKhoiLenh', 'chepMauTuVai'].every(k => typeof AM[k] === 'function'));
   /* v10.44b: nhánh CHƯA CÓ CỘT TenHoaDonSP phải chạy TRƯỚC mọi thứ (cờ _coTenHDSP nhớ true là không quay lại được). */
   const pChuaCot = poolGia((q) => {
     if (/COL_LENGTH\('dbo\.DonHangSanXuat', 'TenHoaDonSP'\)/.test(q)) return { recordset: [{ c: null }] };
@@ -131,9 +135,13 @@ if (AM && AL) {
   });
   choKiem('anhMauCuaLenh', sauCoBang.then(() => AM.anhMauCuaLenh(p2.pool, '9')).then(ds => {
     const sqlMau = (p2.daChay.find(x => /JOIN MauSac ms/.test(x.q)) || {}).q || '';
-    kiem('🔴 SQL hop hai nguon: DonHangAnhMau UNION dong vai Chinh (Kieu = N\'Chính\'), OUTER APPLY anh vai, LEFT JOIN anh lenh',
-      /SELECT MauSacID FROM DonHangAnhMau WHERE DonHangID = @id UNION/.test(sqlMau) && /ct\.Kieu = N'Chính' AND ct\.MauSacID IS NOT NULL/.test(sqlMau) && /OUTER APPLY/.test(sqlMau) && /LEFT JOIN DonHangAnhMau a ON a\.DonHangID = @id AND a\.MauSacID = m\.MauSacID/.test(sqlMau));
-    kiem('🔴 uu tien anh LENH (DonHangAnhMau) hon anh VAI; mau khong anh van liet ke (LinkAnh null, Nguon null)',
+    /* 🔴 v10.75 (Nguyen 7/12): *"Ten mau bat buoc dat tay khong lay tu vai"* — DANH SACH MAU chi con
+       MOT nguon la DonHangAnhMau. Phep kiem doi thanh NGUOC: bao dam nhanh UNION voi dong vai da
+       BIEN MAT. `OUTER APPLY` giu lai vi ANH cua cay vai van dung lam anh goi y. */
+    kiem('🔴 SQL MOT nguon: DonHangAnhMau (khai tay), KHONG con UNION voi dong vai Chinh; OUTER APPLY anh vai, LEFT JOIN anh lenh',
+      /FROM \(\s*SELECT MauSacID FROM DonHangAnhMau WHERE DonHangID = @id\s*\) m/.test(sqlMau)
+      && !/UNION/.test(sqlMau) && /OUTER APPLY/.test(sqlMau) && /LEFT JOIN DonHangAnhMau a ON a\.DonHangID = @id AND a\.MauSacID = m\.MauSacID/.test(sqlMau));
+    kiem('🔴 uu tien anh LENH (DonHangAnhMau) hon ANH cay vai (goi y); mau khong anh van liet ke (LinkAnh null, Nguon null)',
       ds.length === 3 && ds[0].MauSacID === 5 && ds[0].LinkAnh === '/uploads/lenh9_mau5_1.jpg' && ds[0].Nguon === 'lenh'
       && ds[1].LinkAnh === '/uploads/vai_xanh.jpg' && ds[1].Nguon === 'vai' && ds[2].LinkAnh === null && ds[2].Nguon === null, ds);
     kiem('MauSacID ve la SO (Number), ThuTu co gia tri', ds.every(x => typeof x.MauSacID === 'number' && typeof x.ThuTu === 'number'));
@@ -142,6 +150,9 @@ if (AM && AL) {
 
   /* 2c. luuAnhMauLenh: kiem tra duong dan, mau lap, upsert + xoa mau bo anh; tenMau moi => tao mau */
   const p3 = poolGia((q, inp) => {
+    /* v10.55: hàm ghi hỏi trước "LinkAnh đã cho NULL chưa" (migration_v924) — pool giả phải trả
+       ĐÃ CHO, không thì nó lùi về hành vi cũ và các phép đếm dưới đây sai hết. */
+    if (/SELECT is_nullable FROM sys\.columns/.test(q)) return { recordset: [{ is_nullable: true }] };
     if (/OBJECT_ID/.test(q)) return { recordset: [{ id: 1 }] };
     if (/SELECT MauSacID FROM MauSac WHERE TenMau = @t/.test(q)) return { recordset: inp.t === 'Hồng phấn' ? [] : [{ MauSacID: 77 }] };
     if (/FROM MauSac WHERE MaMau = @m/.test(q)) return { recordset: [] };
@@ -152,14 +163,21 @@ if (AM && AL) {
   choKiem('luuAnhMauLenh', sauCoBang.then(() => AM.luuAnhMauLenh(p3.pool, 9, [
     { mauSacId: 5, linkAnh: '/uploads/lenh9_mau5_1.jpg' },
     { mauSacId: null, tenMau: 'Hồng phấn', linkAnh: '/uploads/lenh9_mau_2.jpg' },
-    { mauSacId: 7, linkAnh: '' }   // bo anh => khong ghi, va bi xoa boi NOT IN
+    /* 🔴 v10.52: dong CO MAU ma CHUA CO ANH van duoc GHI (LinkAnh NULL) — "bo anh" chi bo anh,
+       mau van la mau cua lenh. Truoc v10.52 dong nay bi bo qua roi bi DELETE … NOT IN xoa mat. */
+    { mauSacId: 7, linkAnh: '' },
+    { mauSacId: null, tenMau: '   ', linkAnh: '' }   // dong TRONG HAN (bam + Them mau roi bo do) => bo qua im lang
   ], 3)).then(kq => {
     const up = p3.daChay.filter(x => /UPDATE DonHangAnhMau SET LinkAnh = @a/.test(x.q));
     const del = p3.daChay.find(x => /^DELETE FROM DonHangAnhMau/.test(x.q.trim()));
-    kiem('🔴 upsert "UPDATE … IF @@ROWCOUNT = 0 INSERT" cho TUNG dong co anh (2 dong), ThuTu 0,1, NguoiTaoID = user', up.length === 2 && up.every(x => /IF @@ROWCOUNT = 0 INSERT INTO DonHangAnhMau/.test(x.q)) && up[0].inputs.t === 0 && up[1].inputs.t === 1 && up[0].inputs.u === 3);
+    kiem('🔴 upsert "UPDATE … IF @@ROWCOUNT = 0 INSERT" cho TUNG dong co MAU (3 dong, ke ca dong chua co anh), ThuTu 0,1,2, NguoiTaoID = user',
+      up.length === 3 && up.every(x => /IF @@ROWCOUNT = 0 INSERT INTO DonHangAnhMau/.test(x.q)) && up[0].inputs.t === 0 && up[1].inputs.t === 1 && up[2].inputs.t === 2 && up[0].inputs.u === 3);
+    kiem('🔴 v10.52: dong "bo anh" ghi LinkAnh = NULL (khong phai chuoi rong) — mau o lai trong lenh', up[2].inputs.a === null);
+    kiem('dong trong han (khong ten, khong anh) => BO QUA, khong tao mau rac trong danh muc',
+      p3.daChay.filter(x => /INSERT INTO MauSac/.test(x.q)).length === 1);
     kiem('🔴 ten mau MOI ("Hồng phấn") => tao MauSac (MaMau = chinh ten), dung ID moi 88', p3.daChay.some(x => /INSERT INTO MauSac/.test(x.q) && x.inputs.MaMau === 'Hồng phấn') && up[1].inputs.m === 88);
-    kiem('🔴 xoa mau KHONG con anh: DELETE … WHERE DonHangID = @d AND MauSacID NOT IN (@g0,@g1) — chi bang DonHangAnhMau, KHONG dong vai', !!del && /AND MauSacID NOT IN \(@g0,@g1\)/.test(del.q) && !p3.daChay.some(x => /DELETE FROM DonHangChiTietVai/.test(x.q)));
-    kiem('tra ve soMau = 2, soXoa = 2 (rowsAffected)', kq.soMau === 2 && kq.soXoa === 2, kq);
+    kiem('🔴 xoa mau KHONG con trong danh sach: DELETE … WHERE DonHangID = @d AND MauSacID NOT IN (@g0,@g1,@g2) — chi bang DonHangAnhMau, KHONG dong vai', !!del && /AND MauSacID NOT IN \(@g0,@g1,@g2\)/.test(del.q) && !p3.daChay.some(x => /DELETE FROM DonHangChiTietVai/.test(x.q)));
+    kiem('tra ve soMau = 3 (so MAU), soAnh = 2 (so mau CO anh), soXoa = 2', kq.soMau === 3 && kq.soAnh === 2 && kq.soXoa === 2, kq);
   }).catch(e => kiem('luuAnhMauLenh nem loi', false, e.message)));
   /* Cac truong hop LOI dung POOL RIENG — dung chung p3 thi dong hop le truoc khi nem van day UPDATE vao p3.daChay, lam sai dem o tren (ra chéo 1/12). */
   const poolLoi = () => poolGia((q) => /OBJECT_ID/.test(q) ? { recordset: [{ id: 1 }] } : { recordset: [], rowsAffected: [1] }).pool;
@@ -167,9 +185,75 @@ if (AM && AL) {
   choKiem('luuAnhMauLenh mau lap', sauCoBang.then(() => AM.luuAnhMauLenh(poolLoi(), 9, [{ mauSacId: 5, linkAnh: '/uploads/a.jpg' }, { mauSacId: 5, linkAnh: '/uploads/b.jpg' }], 3)).then(() => kiem('mau lap phai bi tu choi', false), e => kiem('cung mot mau hai anh => tu choi', /lặp/.test(e.message))));
   choKiem('luuAnhMauLenh thieu ten', sauCoBang.then(() => AM.luuAnhMauLenh(poolLoi(), 9, [{ mauSacId: null, tenMau: '  ', linkAnh: '/uploads/a.jpg' }], 3)).then(() => kiem('anh khong co mau phai bi tu choi', false), e => kiem('anh chua chon mau => tu choi', /chưa chọn màu/.test(e.message))));
   /* Nhanh CHUA CO BANG cua anhMauCuaLenh khong chay duoc o day (co bang nho module-level) — kiem NGUON: ORDER BY khong co hang so. */
-  kiem('🔴 anhMauCuaLenh nhanh chua co v918: ORDER BY chi "ms.TenMau" (khong CASE hang / so 0 => Msg 108/408); dong vai SELECT DISTINCT', /ORDER BY \$\{co \? 'CASE WHEN a\.LinkAnh IS NOT NULL THEN 0 ELSE 1 END, a\.ThuTu, ' : ''\}ms\.TenMau`\);/.test(uAM) && /SELECT DISTINCT ct\.MauSacID FROM DonHangChiTietVai ct WHERE ct\.DonHangID = @id AND ct\.Kieu = N'Chính'/.test(uAM));
+  /* 🔴 v10.52 doi dieu kien sap xep: `a.MauSacID IS NOT NULL` (DA KHAI o lenh) thay cho
+     `a.LinkAnh IS NOT NULL` (DA CO ANH). Tu khi mau khai duoc truoc anh, sap theo "co anh" nghia la
+     cu tai them mot anh la ca danh sach dao cho — ma danh sach do chinh la SO THU TU MAU in len tem. */
+  /* 🔴 v10.75: chi con MOT nguon nen ORDER BY thanh hang so-free va TINH (khong con `${co ? ... : ''}`).
+     Chua chay v918 thi tra [] ngay — KHONG lui ve mau vai (do chinh la thu Nguyen yeu cau bo). */
+  kiem('🔴 anhMauCuaLenh: ORDER BY tinh "a.ThuTu, ms.TenMau" (khong hang so => khong Msg 108/408); chua co bang => tra []',
+    /ORDER BY a\.ThuTu, ms\.TenMau`\);/.test(uAM) && /if \(!co\) return \[\];/.test(uAM)
+    && !/SELECT DISTINCT ct\.MauSacID FROM DonHangChiTietVai ct WHERE ct\.DonHangID = @id AND ct\.Kieu = N'Chính'/.test(uAM));
+  kiem('🔴 v10.52/v10.75: van tra KhaiOLenh + CoDongVai (man cu khong vo); CoDongVai nay CHI la "trung ten dong vai"',
+    /KhaiOLenh: x\.IDAnhMau != null/.test(uAM) && /CoDongVai: !!Number\(x\.CoDongVai\)/.test(uAM));
+  /* v10.75: duong dien mot luot cho lenh CU (danh sach trong vi khong con suy tu vai) */
+  kiem('🔴 v10.75: chepMauTuVai DUNG LAI themMauChoLenh (khong viet INSERT thu hai — CLAUDE.md §0.2)',
+    /async function chepMauTuVai\(pool, donHangId, userId\)/.test(uAM)
+    && /const kq = await themMauChoLenh\(pool, id, ten, userId\);/.test(uAM)
+    /* VAN DUNG HAI cau INSERT INTO DonHangAnhMau nhu truoc (themMauChoLenh + upsert cua
+       luuAnhMauLenh) — chepMauTuVai KHONG de ra cau thu ba. */
+    && (uAM.match(/INSERT INTO DonHangAnhMau/g) || []).length === 2);
+  kiem('chepMauTuVai CHI DOC dong vai (SELECT), khong sua/xoa gi cua form Ra lenh SX',
+    /SELECT DISTINCT ms\.TenMau[\s\S]{0,400}FROM DonHangChiTietVai ct JOIN MauSac ms/.test(uAM));
+  /* ---- v10.55: GAC migration_v924 (Nguyen gap that 4/12: "Cannot insert the value NULL into
+   column 'LinkAnh'"). Luat du an: chua chay migration thi KHOA va noi ro file nao, khong de SQL
+   Server nem cau tieng Anh cho nguoi dung cuoi. ---- */
+kiem('🔴 v10.55: co ham do `coChoNullLinkAnh` (sys.columns.is_nullable), chi nho khi DA cho NULL',
+  /async function coChoNullLinkAnh\(pool\)/.test(uAM) && /SELECT is_nullable FROM sys\.columns/.test(uAM)
+  && /if \(_choNull\) return true;/.test(uAM));
+kiem('🔴 themMauChoLenh gac TRUOC khi goi timHoacTaoMau (khong thi loi INSERT de lai mot mau rac trong danh muc)',
+  uAM.indexOf('if (!(await coChoNullLinkAnh(pool))) throw new Error(LOI_V924);') > 0
+  && uAM.indexOf('if (!(await coChoNullLinkAnh(pool))) throw new Error(LOI_V924);') < uAM.indexOf('const msId = await timHoacTaoMau(pool, ten);'));
+kiem('🔴 luuAnhMauLenh chua chay v924 => BO QUA dong khong anh (hanh vi cu) + canh bao, KHONG lam hong viec luu ANH',
+  /if \(!link && !choNull\) continue;/.test(uAM) && /canhBao\.push\(LOI_V924/.test(uAM) && /choNull, canhBao/.test(uAM));
+kiem('thong diep noi ro CAU LENH phai chay, khong chi noi ten file',
+  /sqlcmd -S \. -E -d QLNoiBo -i database\\\\migration_v924\.sql/.test(uAM));
+
+kiem('🔴 v10.52: them/go mau cua lenh nam o utils (mot luong cho ca ba man)',
+    /async function themMauChoLenh\(pool, donHangId, tenMau, userId\)/.test(uAM) && /async function boMauKhoiLenh\(pool, donHangId, mauSacId\)/.test(uAM));
+  kiem('go mau KHONG dung vao dong vai — chi DELETE tren DonHangAnhMau roi BAO neu mau con o dong vai',
+    /DELETE FROM DonHangAnhMau WHERE DonHangID = @d AND MauSacID = @m/.test(uAM) && /conODongVai/.test(uAM)
+    && !/DELETE FROM DonHangChiTietVai/.test(uAM));
   /* bang chua co: coBang da nho TRUE (module-level) sau p1 — kiem thong diep bang cach doc nguon */
   kiem('chua chay v918 => luuAnhMauLenh noi ro "migration_v918" (doc nguon, co bang nho module-level nen khong goi that)', uAM.indexOf('Chưa chạy database\\\\migration_v918.sql') > 0);
+
+/* ================================================================================================
+   v10.81 — IN TEM NHAN: cot "Ma lenh SX" va "Ma hang" THEM ANH (Nguyen 8/12/2026)
+   🔴 Phep kiem chinh: KHONG duoc chep cong thuc anh sang noi khac. Anh cua MA HANG lui ve DUNG
+   thang anh cua lenh bang cach dung lai BIEU_THUC_ANH_LENH trong cung mot util.
+   ============================================================================================== */
+console.log('\n=== 5. v10.81: anh o hai bang chon (lenh / ma hang) ===');
+kiem('🔴 anhLenhSX tach BIEU_THUC_ANH_LENH va COT_ANH_MA_HANG DUNG LAI no (khong chep cong thuc)',
+  /const BIEU_THUC_ANH_LENH = \(bd\) =>/.test(uAL)
+  && /const COT_ANH_LENH = \(bd\) => `\s*\n\s*\$\{BIEU_THUC_ANH_LENH\(bd\)\} AS Anh`;/.test(uAL)
+  && /ISNULL\(NULLIF\(LTRIM\(RTRIM\(\$\{bdH\}\.AnhDaiDien\)\), N''\), \$\{BIEU_THUC_ANH_LENH\(bdD\)\}\) AS Anh/.test(uAL));
+kiem('export them COT_ANH_MA_HANG',
+  /module\.exports = \{ COT_ANH_LENH, COT_ANH_MA_HANG, datCoAnhMau \};/.test(uAL));
+kiem('danhSachLenhInTem lay anh bang COT_ANH_LENH (khong tu viet subquery)',
+  /COT_ANH_LENH\('d'\)/.test(uTN) && /Anh: x\.Anh \|\| null/.test(uTN));
+kiem('danhSachMaHangInTem lay anh bang COT_ANH_MA_HANG(h, d)',
+  /COT_ANH_MA_HANG\('h', 'd'\)/.test(uTN));
+kiem('🔴 bat co anh-theo-mau TRUOC khi dung cau — khong thi hai man ra hai anh cho cung mot lenh',
+  (uTN.match(/require\('\.\/anhMauLenh'\)\.coBang\(pool\)/g) || []).length >= 2);
+kiem('man hinh co MOT ham ve o anh dung cho ca ba bang',
+  /function oAnhNhoHtml\(url, moTa, cao\)/.test(fTN) && /const oAnhKemChu = /.test(fTN)
+  && (fTN.match(/oAnhKemChu\(/g) || []).length >= 3);
+kiem('🔴 dung class "thumb" — common.js tu lo phan re-chuot-phong-to (v9.47), khong tu viet',
+  /class="thumb"/.test(fTN));
+{
+  const vTN = (s) => (s.match(/module\.temnhan\.js\?v=([\d.]+)/) || [])[1];
+  kiem('index.html va m.html cung so module.temnhan.js?v=', vTN(idx) === vTN(mHtml), vTN(idx) + ' / ' + vTN(mHtml));
+  kiem('module.temnhan.js?v= >= 10.81', parseFloat(vTN(idx)) >= 10.81, vTN(idx));
+}
 
   /* 2d. goiYTheKhoTuLenh: ma = MaSanPham, ten = TenSanPhamTem || TenSanPham, anh the kho uu tien, dau tien = anh dai dien */
   const p4 = poolGia((q, inp) => {
@@ -242,7 +326,7 @@ kiem('dongiagiacong: ghi ma/ten SP TRUOC khi mo transaction xoa-chen dong don gi
   rTLS.indexOf('await ghiMaTenSPVaoLenh(pool, o.DonHangID, req.body);', rTLS.indexOf("router.post('/dongiagiacong/:maDH'")) < rTLS.indexOf('const tx = new sql.Transaction(pool);', rTLS.indexOf("router.post('/dongiagiacong/:maDH'")));
 kiem('🔴 frontend: MOT khoi oMaTenSPHtml + docMaTenSP + baoLuuMaTenSP dung cho CA HAI hop (may + gia cong)',
   /function oMaTenSPHtml\(od\)/.test(fTL) && /function docMaTenSP\(modal\)/.test(fTL) && /function baoLuuMaTenSP\(kq, modal, maDH\)/.test(fTL)
-  && /el\.dataset\.goc/.test(fTL) && (fTL.match(/data-goc="/g) || []).length === 3   // chỉ báo "đã ghi vào lệnh" khi NGƯỜI DÙNG sửa thật
+  && /el\.dataset\.goc/.test(fTL) && (fTL.match(/data-goc="/g) || []).length === 4   // v10.47: BỐN ô (thêm Thành phần vải); chỉ báo "đã ghi vào lệnh" khi NGƯỜI DÙNG sửa thật
   && (fTL.match(/\$\{oMaTenSPHtml\(/g) || []).length === 2 && (fTL.match(/docMaTenSP\(modal\);/g) || []).length === 2
   && (fTL.match(/<input name="maSanPham"/g) || []).length === 1);   // đếm CHỖ DỰNG Ô (querySelector cũng chứa name="maSanPham")
 kiem('hop gia cong gui kem ba o do (Object.assign vao than cu), van giu items/ten/oldTen', /apiPost\('\/api\/tailieukythuat\/dongiagiacong\/' \+ maDH, Object\.assign\(\{ items, ten, oldTen: tenPhieu \}, spThan\)\)/.test(fTL));
@@ -254,6 +338,52 @@ kiem('🔴 CREATE TABLE DonHangAnhMau co gac OBJECT_ID, FK lenh ON DELETE CASCAD
 kiem('🔴 v10.44b: + cot DonHangSanXuat.TenHoaDonSP co gac COL_LENGTH (ten KHAC "TenHoaDon" de khong trung voi TheKhoHangHoa/KhachHang)',
   /IF COL_LENGTH\('dbo\.DonHangSanXuat', 'TenHoaDonSP'\) IS NULL/.test(mig) && /ADD TenHoaDonSP NVARCHAR\(255\) NULL/.test(mig) && /CoTenHoaDonSP/.test(mig));
 kiem('KHONG dung vao DonHangChiTietVai / TheKho (chi them 1 cot + tao bang moi)', !/DonHangChiTietVai/.test(mig.replace(/\/\*[\s\S]*?\*\//g, '')) && !/ALTER TABLE dbo\.TheKho/.test(mig));
+
+console.log('\n=== 4b. migration_v924 (v10.52): LinkAnh cho phep NULL ===');
+/* v918 van khai NOT NULL (phep kiem o tren) — v924 moi noi ra. Doc file v924 o day, khong sua v918:
+   may da chay v918 roi thi sua lai file cu khong lam gi ca, phai co mot file migration MOI. */
+const mig924 = doc('database', 'migration_v924.sql');
+kiem('🔴 co file migration_v924.sql', mig924.length > 200);
+kiem('🔴 ALTER COLUMN LinkAnh NVARCHAR(500) NULL, gac bang sys.columns.is_nullable (chay lai lan hai khong bao loi)',
+  /ALTER TABLE dbo\.DonHangAnhMau ALTER COLUMN LinkAnh NVARCHAR\(500\) NULL;/.test(mig924)
+  && /is_nullable = 0/.test(mig924));
+kiem('bang chua co thi RAISERROR chi sang migration_v918, KHONG tu tao bang lan hai', /RAISERROR/.test(mig924) && /migration_v918\.sql/.test(mig924) && !/CREATE TABLE/.test(mig924));
+kiem('cau kiem cuoi do bang OBJECT_ID + sys.columns, KHONG dem thang vao bang (Msg 208 nuot PRINT)',
+  !/SELECT COUNT\(\*\) FROM dbo\.DonHangAnhMau/.test(mig924));
+kiem('🔴 v924 da khai trong BO_SUNG cua tao_file_cai_dat.js (may moi dung tu CAI_DAT_DAY_DU phai co)',
+  doc('database', 'tao_file_cai_dat.js').indexOf("'migration_v924.sql'") !== -1);
+
+console.log('\n=== 4c. v10.52: hai nut rieng o Ghi san luong + khai mau o Thong tin san pham ===');
+kiem('🔴 Ghi san luong: HAI nut rieng — "🖼️✕" bo ANH (mau van giu) va "✕ mau" go MAU',
+  /slf-am-boanh/.test(fQ) && /slf-am-bomau/.test(fQ) && !/slf-am-bo"/.test(fQ));
+kiem('🔴 gui len MOI dong CO MAU (ke ca chua co anh) — truoc v10.52 chi gui dong co anh nen bo anh la mat mau',
+  /\.filter\(x => x\.mauSacId \|\| String\(x\.tenMau \|\| ''\)\.trim\(\)\)/.test(fQ) && !/anhMau\.filter\(x => x\.linkAnh\)\.map/.test(fQ));
+kiem('go mau co hoi lai (khong bam nham mot cai la mat mau)', /Gỡ màu "\$\{ten\}" khỏi lệnh này\?/.test(fQ) || /khỏi lệnh này\?/.test(fQ));
+const fTN = doc('frontend', 'js', 'module.temnhan.js');
+kiem('🔴 Tem nhan › Thong tin san pham: co nut 🎨 Mau + hop khai mau (moHopMau)',
+  /class="btn small secondary tt-mau"/.test(fTN) && /async function moHopMau\(donHangID, maLenh\)/.test(fTN));
+kiem('hop mau goi dung ba route /ttsp/:id/mau (GET/POST/DELETE), khong tu viet duong thu hai',
+  /apiGet\(API \+ '\/ttsp\/' \+ donHangID \+ '\/mau'\)/.test(fTN)
+  && /apiPost\(API \+ '\/ttsp\/' \+ donHangID \+ '\/mau'/.test(fTN)
+  && /apiDelete\(API \+ '\/ttsp\/' \+ donHangID \+ '\/mau\/' \+ msId\)/.test(fTN));
+kiem('mau den tu DONG VAI thi khoa nut go (sua phai vao form Ra lenh SX)', /x\.CoDongVai/.test(fTN) && /🔒/.test(fTN));
+const rTN = doc('backend', 'routes', 'temnhan.js');
+kiem('🔴 route mau cua lenh goi utils/anhMauLenh (mot luong cho ca ba man), KHONG tu viet SQL',
+  /require\('\.\.\/utils\/anhMauLenh'\)/.test(rTN) && /AM\.themMauChoLenh/.test(rTN) && /AM\.boMauKhoiLenh/.test(rTN)
+  && !/INSERT INTO DonHangAnhMau/.test(rTN));
+
+console.log('\n=== 4d. v10.55: chua chay v924 thi KHOA va noi ro, khong nem loi SQL ===');
+const fQbe = doc('backend', 'routes', 'qlsx.js');
+kiem('🔴 ca hai route doc deu tra `coNull` (da chay migration_v924 chua)',
+  /coNull: await AM\.coChoNullLinkAnh\(pool\)/.test(rTN) && /coNull: await anhMauLenh\.coChoNullLinkAnh\(pool\)/.test(fQbe));
+kiem('🔴 hop 🎨 Mau: coNull === false => KHOA o nhap + nut Them mau, hien cau lenh sqlcmd phai chay',
+  /if \(d\.coNull === false\)/.test(fTN) && /const khoaVi = \(lyDo\) =>/.test(fTN)
+  && /oTen\.disabled = true; m\.querySelector\('#tmThem'\)\.disabled = true;/.test(fTN)
+  && /migration_v924\.sql/.test(fTN));
+kiem('🔴 Ghi san luong: chua chay v924 thi noi thang "bo anh VAN la bo mau nhu ban cu"',
+  /anhMauChoNull = kq\.coNull !== false/.test(fQ) && /bỏ ảnh vẫn là bỏ màu/.test(fQ));
+kiem('canh bao tu may chu khi Luu duoc day len man hinh, khong nuot im lang',
+  /\(\(kq\.data && kq\.data\.canhBao\) \|\| \[\]\)\.forEach\(c => toast\(c, 'info', 10000\)\)/.test(fQ));
 
 console.log('\n=== 5. frontend ===');
 kiem('🔴 module.qlsx.js form san luong: khoi #slfKhoiAnh (an khi chua chon lenh / lam lai ma cu), bang #slfAnhMau, nut + Them mau, dem "N mau co anh"',

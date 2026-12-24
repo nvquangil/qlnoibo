@@ -85,8 +85,14 @@ kiem(!/\(×\$\{|\(÷\$\{/.test(sQlsx),
 /* v7.89: nhan do da doi thanh "GIÁ THÀNH 1 SẢN PHẨM = <SX> ÷ <SL> + <chi phi chung>" (chi phi chung
    nay cong theo 1 SP, khong chia nua) — khong con cap ngoac "(÷ N)" nao de phai mien tru. Chi con
    kiem dung Y DINH: dong nhan van viet ro phep tinh ra cho nguoi doc. */
-kiem(/GIÁ THÀNH 1 SẢN PHẨM/.test(sQlsx) && /÷ \$\{fmtNumber\(d\.slDungTinh\)\} \+ /.test(sQlsx),
+/* v10.76: mau so cua dong CHINH doi tu `d.slDungTinh` (SL QC/nhap kho) sang `slChinh` (tong so cat
+   mau chinh). Phep kiem van la MOT Y DINH: dong nhan phai viet ro phep tinh cho nguoi doc. */
+kiem(/GIÁ THÀNH 1 SẢN PHẨM/.test(sQlsx) && /÷ \$\{fmtNumber\(slChinh\)\} \+ /.test(sQlsx),
   'nhan "GIÁ THÀNH 1 SẢN PHẨM" viet ro phep tinh (SX ÷ SL + chi phi chung)');
+/* 🔴 v10.76: PHAI con dong doi chieu "Gia von nhap kho" — bo di la co nguoi lay so chia so cat di
+   bao gia va ban hut dung bang ti le hong. */
+kiem(/Giá vốn nhập kho<\/b> — để đối chiếu/.test(sQlsx) && /Đây là số nạp vào Giá vốn hàng hoá/.test(sQlsx),
+  'van hien dong "Gia von nhap kho" de doi chieu (khong duoc bo)');
 
 console.log('\n=== 6. Bump ?v= ===');
 const v = (sIndex.match(/common\.js\?v=([\d.]+)/) || [])[1];

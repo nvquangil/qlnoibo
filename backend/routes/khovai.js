@@ -45,6 +45,22 @@ async function sendSimpleExcel(res, filename, sheetName, columns, rows) {
 
 const router = express.Router();
 
+/* 🔴 v10.77 — tiền VẢI là khoản lớn nhất của giá thành, nên sửa phiếu nhập vải (đổi đơn giá / phí
+   vận chuyển của cây) hay phiếu xuất vải cho đơn đều làm giá thành đổi.
+   `/nhap/:id` chỉ cho biết PHIẾU nào ⇒ worker tra ra các cây của phiếu, rồi tra ra các lệnh ĐÃ CẮT
+   cây đó (xem utils/hangDoiGiaVon.js). Route không phải biết gì thêm, cũng không chậm đi. */
+const hangDoiGiaVon = require('../utils/hangDoiGiaVon');
+router.use(hangDoiGiaVon.middleware((req, h) => {
+  const b = req.body || {};
+  const u = String(req.url || '');
+  const mNhap = /^\/?nhap(?:\/(\d+))?/.exec(u);
+  if (mNhap) { if (mNhap[1]) h.danhDauTheoPhieuNhapVai(mNhap[1]); return; }   // POST /nhap: cây mới, chưa lệnh nào cắt
+  if (b.donHangId || b.DonHangID) { h.danhDau(b.donHangId || b.DonHangID); return; }
+  if (b.cayId || b.CayID) { h.danhDauTheoCay(b.cayId || b.CayID); return; }
+  const mCay = /^\/?cay\/(\d+)/.exec(u);
+  if (mCay) h.danhDauTheoCay(mCay[1]);
+}));
+
 // v5.0: nhap kho gio chon Loai vai + Mau (thay vi chon truc tiep 1 ma vai co san) - tu dong tim dung
 // DanhMucVai da co ung voi cap Loai vai+Mau do, hoac tu tao moi (MaVai sinh tu MaLoai-MaMau, kem so
 // thu tu neu trung) neu day la lan dau nhap loai+mau nay. Giu nguyen moi metadata (Kho vai/GSM/MaPM...)
@@ -269,6 +285,33 @@ router.get('/rolls', requireAuth, requirePermission('KHOVAI', 'view'), async (re
    `vw_TonCayVai` KHÔNG có cột PhieuNhapID nên join thẳng VaiCay để lấy, không sửa view (view đang
    được nhiều màn dùng chung).
    ================================================================================================== */
+/* 🔴 v10.80 (Nguyen 8/12/2026: *"chỗ cước vận chuyển nếu danh mục NCC đã điền cước vận chuyển thì
+   hiển thị ra luôn, có thể sửa được hoặc đánh tay"*).
+
+   Phần NGHIỆP VỤ đã có từ v9.36: để trống ô phí ⇒ máy chủ tự áp đơn giá của NCC (xem `phiCuaDong`
+   trong POST /nhap). Thiếu đúng phần NHÌN THẤY. Route này chỉ ĐỌC, trả về con số đó cho form điền sẵn.
+
+   🔴 Vì sao là ROUTE chứ không tính ở trình duyệt: luật "đơn giá của NCC chỉ áp được khi ĐƠN VỊ KHỚP
+   với phiếu" nằm ở `tienVaiNhap.phiVCTheoNCC`. Chép sang JS là hai bản luật, và lệch nhau thì phiếu
+   hiện một đằng, ghi một nẻo (CLAUDE.md §0.2 — đúng họ bẫy của `slCatCuaMau`). Ở đây gọi LẠI chính
+   hàm đó, nên con số hiện trên màn LUÔN bằng con số máy chủ sẽ ghi. */
+router.get('/ncc/:nccId/phivc', requireAuth, requirePermission('KHOVAI', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.nccId, 10);
+    if (!(id > 0)) return res.json({ success: true, data: { donGia: 0, lyDo: '', coCot: true } });
+    /* Chưa chạy migration_v888 ⇒ không có cột ⇒ trả 0 + im lặng: form giữ nguyên hành vi cũ
+       (ô trống, placeholder "theo NCC"), KHÔNG ném lỗi tiếng Anh ra màn (CLAUDE.md §0.1-4). */
+    if (!(await coCotPhiVCNhaCungCap(pool))) return res.json({ success: true, data: { donGia: 0, lyDo: '', coCot: false } });
+    const rn = (await pool.request().input('id', sql.Int, id)
+      .query('SELECT PhiVanChuyenDonGia, PhiVanChuyenDVT FROM NhaCungCap WHERE NCC_ID = @id')).recordset[0];
+    const kq = phiVCTheoNCC(rn, req.query.donViTinhGia);
+    res.json({ success: true, data: { donGia: kq.donGia, lyDo: kq.lyDo, coCot: true,
+      dvtNCC: rn ? (rn.PhiVanChuyenDVT || null) : null,
+      donGiaKhai: rn && rn.PhiVanChuyenDonGia != null ? Number(rn.PhiVanChuyenDonGia) : null } });
+  } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
+});
+
 router.get('/ncc/:nccId/phieunhap', requireAuth, requirePermission('KHOVAI', 'view'), requireChucNang('KHOVAI', 'xuat'), async (req, res) => {
   const pool = await getPool();
   const rs = (await pool.request().input('ncc', sql.Int, req.params.nccId).query(`
@@ -529,14 +572,32 @@ router.get('/cay/:cayId/lichsu', requireAuth, requirePermission('KHOVAI', 'view'
 
 // v5.19 (muc 4): xuat Excel "Tồn theo cây" (The kho vai cay) - mac dinh CHI cay con KG > 0 (giong
 // hanh vi mac dinh cua man hinh, available!==false) de tranh file qua dai voi cay da "Het".
-router.get('/rolls/export', requireAuth, requirePermission('KHOVAI', 'view'), async (req, res) => {
-  try {
-    const pool = await getPool();
-    const onlyAvailable = req.query.available !== 'false';
-    const result = await pool.request().query('SELECT * FROM vw_TonCayVai ORDER BY NgayNhap DESC');
-    let rows = result.recordset;
-    if (onlyAvailable) rows = rows.filter(conHang);   // v7.36: con KG HOAC con MET
-    await sendSimpleExcel(res, 'the_kho_vai_cay.xlsx', 'Thẻ kho vải cây', [
+/* ================================================================================================
+   v11.02 — XUẤT EXCEL TỒN THEO CÂY (Nguyen 21/12/2026: *"tồn cây thêm chức năng in xuất exel theo lọc"*).
+
+   HAI đường, MỘT bộ cột:
+     GET  /rolls/export            — toàn bộ (giữ nguyên hành vi cũ, link cũ không hỏng)
+     POST /rolls/export  { ds }    — CHỈ những mã cây màn hình đang hiện sau khi lọc
+
+   🔴 VÌ SAO GỬI DANH SÁCH MÃ CÂY chứ không gửi chữ trong ô tìm: bộ lọc nằm ở MÀN HÌNH (ô tìm +
+   các popup bấm-để-xem-cùng-loại). Viết lại luật lọc đó ở máy chủ là hai bản của một luật, lệch
+   nhau lúc nào không biết (§0.2). Màn hình đã lọc rồi thì chỉ việc nói "in đúng mấy cây này".
+   Cùng khuôn với POST /rolls/anh.zip đã có trên chính tab đó.
+   ================================================================================================ */
+async function xuatExcelTonCay(req, res, loc) {
+  const pool = await getPool();
+  const onlyAvailable = req.query.available !== 'false';
+  const result = await pool.request().query('SELECT * FROM vw_TonCayVai ORDER BY NgayNhap DESC');
+  let rows = result.recordset;
+  if (onlyAvailable) rows = rows.filter(conHang);   // v7.36: con KG HOAC con MET
+  if (loc) {
+    /* Lọc theo mã cây màn hình gửi lên. So bằng chuỗi đã cắt khoảng trắng — mã cây là khoá người
+       dùng nhìn thấy, không phải ID. Gửi danh sách rỗng ⇒ KHÔNG xuất gì (đúng nghĩa "lọc ra 0 dòng"),
+       chứ không lặng lẽ xuất tất cả — xuất nhầm cả kho ra Excel là chuyện khó phát hiện. */
+    const tap = new Set(loc.map(x => String(x == null ? '' : x).trim()).filter(Boolean));
+    rows = rows.filter(r => tap.has(String(r.MaCay || '').trim()));
+  }
+  await sendSimpleExcel(res, 'the_kho_vai_cay.xlsx', 'Thẻ kho vải cây', [
       { header: 'Mã cây', key: 'MaCay', width: 16 },
       { header: 'Mã vải', key: 'MaVai', width: 16 },
       { header: 'Mã PM', key: 'MaPM', width: 14 },
@@ -549,11 +610,18 @@ router.get('/rolls/export', requireAuth, requirePermission('KHOVAI', 'view'), as
       { header: 'Trạng thái', key: 'TrangThai', width: 14 },
       { header: 'Ngày nhập', key: 'NgayNhap', width: 14, style: { numFmt: 'dd/mm/yyyy' } },
       { header: 'Vị trí kho', key: 'ViTriKho', width: 16 }
-    ], rows);
-  } catch (err) {
-    console.error(err);
-    res.status(400).json({ success: false, message: 'Lỗi khi xuất Excel: ' + err.message });
-  }
+  ], rows);
+}
+const loiExcel = (res, err) => { console.error(err); res.status(400).json({ success: false, message: 'Lỗi khi xuất Excel: ' + err.message }); };
+router.get('/rolls/export', requireAuth, requirePermission('KHOVAI', 'view'), async (req, res) => {
+  try { await xuatExcelTonCay(req, res, null); } catch (err) { loiExcel(res, err); }
+});
+router.post('/rolls/export', requireAuth, requirePermission('KHOVAI', 'view'), async (req, res) => {
+  try {
+    const ds = (req.body && Array.isArray(req.body.ds)) ? req.body.ds : null;
+    if (!ds) return res.status(400).json({ success: false, message: 'Thiếu danh sách mã cây cần xuất.' });
+    await xuatExcelTonCay(req, res, ds);
+  } catch (err) { loiExcel(res, err); }
 });
 
 // ============ DANH SACH DON HANG SAN XUAT (cho form xuat kho - gan don hang) ============

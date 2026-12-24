@@ -252,7 +252,10 @@ window.ModuleKhoHang = (function () {
       // của chương trình. Hết hạn tự về lại CK dùng chung, không phải làm gì thêm.
       { key: 'khuyenmai', label: 'Chương trình khuyến mãi' },
       // v5.63: tài khoản để KHÁCH đăng nhập đặt hàng trên trang công khai (nhân viên tạo, không tự đăng ký).
-      { key: 'taikhoankhach', label: 'Tài khoản khách' }
+      { key: 'taikhoankhach', label: 'Tài khoản khách' },
+      // v11.34: phân bổ khách VIP / thân thiết theo mốc doanh thu nhà phân phối. Code ở module.phanbovip.js;
+      // quyền KHOHANG/phanbovip (migration_v938). Doanh thu cùng định nghĩa Dashboard (sau CK NPP, chưa VAT).
+      { key: 'phanbovip', label: 'Phân bổ khách VIP' }
     ];
   }
 
@@ -305,6 +308,14 @@ window.ModuleKhoHang = (function () {
         return;
       }
       return window.ModuleZalo.render(container, user, activeTab);
+    }
+    if (activeTab === 'phanbovip') {   // v11.34
+      if (!window.ModulePhanBoVip) {
+        document.getElementById('khBody').innerHTML =
+          '<div class="empty-hint">Chưa nạp module.phanbovip.js — copy file này lên, thêm &lt;script&gt; vào index.html + m.html (TRƯỚC app.js) rồi Ctrl+F5.</div>';
+        return;
+      }
+      return window.ModulePhanBoVip.render(container, user, activeTab);
     }
     if (activeTab === 'nhaplai') {
       if (!window.ModuleNhapLai) {
@@ -555,7 +566,7 @@ window.ModuleKhoHang = (function () {
         ${perm.canEdit ? '<button type="button" class="btn small" id="btnLuuCK">💾 Lưu tỷ lệ</button>' : ''}
         <span class="empty-hint" style="padding:0;">Giá shop = Giá bán − CK shop. <b>Giá NPP = giá shop − CK NPP</b> (chiết khấu chồng, không tính lại trên giá bán).</span>
       </div>
-      <table><thead><tr>${perm.canEdit ? `<th style="width:28px;"><input type="checkbox" id="khChonTatCa" title="Chọn tất cả dòng đang hiển thị"></th>` : ''}<th>Ảnh</th><th>Mã hàng</th><th>Tên hàng</th><th style="width:150px;">Mã vạch<div style="font-weight:400;font-size:11px;">(tem — dùng để quét)</div></th><th>Nguồn hàng</th><th>Loại hàng</th><th>Giá bán</th><th>Giá sau CK shop<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.shop)}%)</div></th><th>Giá sau CK NPP<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.npp)}% trên giá shop)</div></th><th>Danh mục</th><th>Tổng nhập<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tổng xuất<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tồn quy ra Cái</th><th>Tồn (Ri)</th><th>Khả dụng<div style="font-weight:400;font-size:11px;">(theo Ri, trừ đơn đang chờ)</div></th><th style="width:130px">Thao tác</th></tr></thead>
+      <table><thead><tr>${perm.canEdit ? `<th style="width:28px;"><input type="checkbox" id="khChonTatCa" title="Chọn tất cả dòng đang hiển thị"></th>` : ''}<th>Ảnh</th><th>Mã hàng</th><th>Tên hàng</th><th style="width:150px;">Mã vạch<div style="font-weight:400;font-size:11px;">(tem — dùng để quét)</div></th><th>Nguồn hàng</th><th>Loại hàng</th><th>Giá bán</th><th>Giá sau CK shop<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.shop)}%)</div></th><th>Giá sau CK NPP<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.npp)}% trên giá shop)</div></th><th>Giá vốn<div style="font-weight:400;font-size:11px;">(1 Cái)</div></th><th>Danh mục</th><th>Tổng nhập<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tổng xuất<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tồn quy ra Cái</th><th>Tồn (Ri)</th><th>Khả dụng<div style="font-weight:400;font-size:11px;">(theo Ri, trừ đơn đang chờ)</div></th><th style="width:130px">Thao tác</th></tr></thead>
       <tbody>${tongHop.map(r => {
         const hetHang = Number(r.TongTon) <= 0;
         // v5.41.5: CẢ 2 cột đều hiện tồn quy đổi. ĐVT (Cái) = số cái; ĐVT (Ri) = số ri kèm hệ số "Ri{hệ số}".
@@ -607,6 +618,15 @@ window.ModuleKhoHang = (function () {
         <td>${fmtNumber(r.GiaBan)}</td>
         <td><b>${fmtNumber(giaShopSauCK(r.GiaBan))}</b></td>
         <td><b>${fmtNumber(giaNPPSauCK(r.GiaBan))}</b></td>
+        ${/* v10.49 — GIÁ VỐN (Nguyen 3/12). Nguồn: bảng GiaVonHangHoa (nạp từ phiếu nhập NCC / lệnh
+             SX / khai tay) — cùng nguồn với màn Báo cáo › Giá vốn, KHÔNG tính lại ở đây.
+             🔴 `null` = CHƯA KHAI, khác hẳn khai đúng bằng 0 ⇒ hiện "— chưa khai —", không in "0"
+             (luật của baocao.js — in 0 là kế toán tưởng hàng không có giá vốn).
+             🔴 Ghi rõ "1 Cái" ở tiêu đề: GiaVonHangHoa lưu giá của MỘT ĐƠN VỊ GỐC; mã bán theo Ri mà
+             để trần là người đọc nhân nhầm hệ số. Muốn sửa giá vốn thì vào Báo cáo › Giá vốn. */''}
+        <td style="text-align:right;">${r.GiaVon == null
+          ? '<span style="color:#9aa0a6;font-size:12px;">— chưa khai —</span>'
+          : fmtNumber(r.GiaVon) + (r.GiaVonNguon ? `<div style="font-weight:400;font-size:11px;color:#5f6368;">${escapeHtml(r.GiaVonNguon)}</div>` : '')}</td>
         ${/* v6.23.1: GHI RÕ ĐƠN VỊ cạnh Tổng nhập / Tổng xuất / Khả dụng. 3 số này lưu theo ĐƠN VỊ
              CHÍNH của TỪNG mã hàng (Cái hoặc Ri) — trước đây để trần nên mã khai đơn vị chính = Ri mà
              số liệu thực chất là Cái sẽ bị đọc nhầm (và 2 cột ĐVT quy đổi cũng nhân sai theo). */''}
@@ -629,7 +649,10 @@ window.ModuleKhoHang = (function () {
           ${perm.canDelete ? `<button type="button" class="btn small danger act-del" data-id="${r.MaHangID}" data-mahang="${escapeHtml(r.MaHang)}">Xóa</button>` : ''}
         </td>
       </tr>`;
-      }).join('') || `<tr><td colspan="${perm.canEdit ? 17 : 16}" class="empty-hint">Chưa có thẻ kho nào</td></tr>`}</tbody></table>`;
+      /* v10.49: +1 cột Giá vốn ⇒ colspan 17/16 → 18/17. Lệch số này thì dòng "Chưa có thẻ kho nào"
+         không trải hết bảng. (Comment THƯỜNG — chỗ này đang ở trong BIỂU THỨC JS, không phải ở cấp
+         template literal, nên tuyệt đối không dùng dollar-ngoặc.) */
+      }).join('') || `<tr><td colspan="${perm.canEdit ? 18 : 17}" class="empty-hint">Chưa có thẻ kho nào</td></tr>`}</tbody></table>`;
 
     // Luu y: truyen null (KHONG phai chiTiet) khi tao moi - chiTiet la mang mau CUA TAT CA ma hang,
     // truyen nham vao day se lam form "Tao the kho moi" hien sot mau cua nhung ma hang khac (bug cu).
@@ -2731,7 +2754,13 @@ window.ModuleKhoHang = (function () {
       <h2 style="text-align:center;margin:0 0 4px;">BẢNG KÊ ĐƠN ĐẶT HÀNG</h2>
       <div style="text-align:center;margin-bottom:10px;">${fmtNgayThangNam(new Date())}</div>
       ${dongTomTat(tomTat)}
-      ${bang}`, { extraStyle: '@page{size:A4 landscape;margin:10mm;} th,td{font-size:11.5px;padding:4px 6px;}' });
+      ${bang}`, {
+        /* v11.29: A4 NGANG đi qua khoGiay/chieuGiay (v11.03) để printHtml dùng CÙNG một khổ cho ba chỗ: khổ
+           tờ giấy, bề ngang đo và chiều cao cắt trang. Trước đây tự khai khổ ngang trong extraStyle nhưng
+           printHtml vẫn cắt trang theo A4 DỌC (277mm) ⇒ mỗi "trang" dài hơn tờ giấy ngang (190mm) ⇒ tràn
+           sang tờ sau, số trang sai — cùng họ với lỗi tem vải tràn 2 trang (§104). */
+        khoGiay: 'A4', chieuGiay: 'ngang',
+        extraStyle: 'th,td{font-size:11.5px;padding:4px 6px;}' });
   }
 
   function printPhieuNhieuKhach(rows, inLai, tomTat) {
@@ -5752,8 +5781,40 @@ window.ModuleKhoHang = (function () {
 
   /* v10.36: màn Zalo bán hàng — bấm #SốPhiếu trong chat → xem phiếu; "Gửi ảnh phiếu" → dựng ảnh từ
      ĐÚNG HTML bản in (htmlPhieuBanHang + STYLE_IN_PHIEU_BH), không có bản thứ hai. */
+  /* ================================================================================================
+     v10.96 — MỞ MÀN SỬA PHIẾU BÁN HÀNG TỪ MÀN KHÁC (Nguyen 21/12/2026: "quản lý công nợ, khi click
+     vào phiếu bán hàng ra màn hình để sửa phiếu").
+
+     VÌ SAO ĐẶT Ở ĐÂY chứ không để phân hệ Công nợ tự dựng: "ai được sửa phiếu bán hàng" là luật của
+     phân hệ Thẻ kho. Viết bản thứ hai bên Công nợ là hai nơi giữ một luật, lệch nhau lúc nào không
+     ai biết (CLAUDE.md §0.2). Nơi gọi chỉ hỏi `quyenSuaPhieuBanHang()` để biết có vẽ nút hay không.
+
+     `user` TRUYỀN TỪ NƠI GỌI, không đọc `currentUser` của module này: `currentUser` chỉ có sau khi
+     render() của Thẻ kho đã chạy — người vào thẳng Công nợ (hoặc Dashboard) thì nó còn null, mà
+     chính đó là đường gọi mới này. Vẫn lùi về `currentUser` nếu nơi gọi không đưa.
+     ================================================================================================ */
+  function quyenSuaPhieuBanHang(user) {
+    const u = user || currentUser;
+    if (!u) return null;
+    const rawPerm = u.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true }
+                              : ((u.permissions && u.permissions.KHOHANG) || {});
+    // 'banhang' — ĐÚNG mã chức năng mà moPhieuTuDon() đang dùng, không tự đặt mã mới.
+    return effectivePerm(u, 'KHOHANG', 'banhang', rawPerm);
+  }
+  async function moSuaPhieuBanHang(user, phieuBHID) {
+    const perm = quyenSuaPhieuBanHang(user);
+    if (!perm || !perm.canEdit) throw new Error('Bạn không có quyền sửa phiếu bán hàng (Thẻ kho hàng hoá › Phiếu bán hàng).');
+    const d = (await apiGet('/api/banhang/phieu/' + phieuBHID)).data;
+    if (!d || !d.header) throw new Error('Không đọc được phiếu bán hàng.');
+    if (String(d.header.TrangThai || '') === 'Đã hủy') throw new Error('Phiếu ' + (d.header.SoPhieu || '') + ' đã huỷ — không sửa được.');
+    // Đi ĐÚNG đường mà nút Sửa của màn Thẻ kho đang đi (xem chỗ gọi ở renderBanHang) — không có
+    // đường mở form thứ hai, nên luật "lưu xong hoàn tồn theo phiếu cũ rồi trừ lại" vẫn y nguyên.
+    await moPhieuBanHangNhieuTab(perm, [], d);
+  }
+
   async function moXemPhieuBanHang(id) { return xemPhieuBanHang(id, {}); }
   function htmlPhieuBanHangDayDu(h, ct) { return { than: htmlPhieuBanHang(h, ct), kieu: STYLE_IN_PHIEU_BH }; }
 
-  return { render, getTabs, taoTheKhoTuPhieu, moFormDatHang, moPhieuTuDon, moXemPhieuBanHang, htmlPhieuBanHangDayDu };
+  return { render, getTabs, taoTheKhoTuPhieu, moFormDatHang, moPhieuTuDon, moXemPhieuBanHang, htmlPhieuBanHangDayDu,
+           quyenSuaPhieuBanHang, moSuaPhieuBanHang };
 })();

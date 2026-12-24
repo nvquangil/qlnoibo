@@ -1,12 +1,44 @@
 // Middleware xac thuc dang nhap va phan quyen theo module (DANHMUC, USERS, QLSX, KHOVAI, KHOHANG)
-// Quyen cua user duoc tinh 1 lan luc dang nhap va luu trong session (session.user.permissions),
-// vi vay khi doi phan quyen 1 nhom, cac user dang online can dang nhap lai de nhan quyen moi.
+// Quyen cua user duoc tinh luc dang nhap va luu trong session (session.user.permissions).
+// v11.31: doi phan quyen thi KHONG can dang nhap lai nua — requireAuth so "phien ban phan quyen" cua
+// session voi utils/phienBanQuyen.js (routes/users.js bump sau moi lan luu) va nap lai loadUserContext
+// dung MOT lan cho nguoi do. Xem lamMoiQuyen() ben duoi.
+const phienBanQuyen = require('../utils/phienBanQuyen');
+
+/* v11.31 (Nguyen 23/12: "đã phân quyền sao ko tạo được") — NẠP LẠI QUYỀN KHI BẢNG PHÂN QUYỀN ĐÃ ĐỔI.
+   Trả về Promise: 'giu' (quyền còn mới, không đụng CSDL), 'moi' (đã nạp lại vào session), 'mat' (tài
+   khoản đã xoá / bị khoá — phiên đã huỷ, bên gọi trả 401). Nạp lỗi ⇒ 'giu' + ghi log: giữ quyền cũ
+   chứ không chặn cả phần mềm vì một lần đọc CSDL hỏng; request sau sẽ thử lại.
+   Dùng chung cho requireAuth và GET /api/auth/session (app.js đọc quyền ở đó để ẩn/hiện nút ngay lúc
+   tải trang — không nạp lại ở đó là F5 vẫn thấy nút cũ). */
+function lamMoiQuyen(req) {
+  const u = req.session && req.session.user;
+  if (!u) return Promise.resolve('mat');
+  const hienTai = phienBanQuyen.get();
+  if ((u.phienBanQuyen || 0) >= hienTai) return Promise.resolve('giu');
+  const { loadUserContext } = require('../utils/loadUserContext');   // nạp lười: không kéo db vào lúc nạp middleware
+  return loadUserContext(u.userId).then(ctx => {
+    if (!ctx || ctx.isActive === false) {
+      return new Promise(resolve => req.session.destroy(() => resolve('mat')));
+    }
+    /* Ghi số đã đọc TRƯỚC khi nạp: quản trị lưu tiếp trong lúc đang nạp thì request sau nạp nữa, không sót. */
+    ctx.phienBanQuyen = hienTai;
+    req.session.user = ctx;
+    return 'moi';
+  }).catch(e => {
+    console.error('[auth] nap lai quyen cho user ' + u.userId + ' that bai, giu quyen cu: ' + (e && e.message));
+    return 'giu';
+  });
+}
 
 function requireAuth(req, res, next) {
   if (!req.session || !req.session.user) {
     return res.status(401).json({ success: false, message: 'Chưa đăng nhập hoặc phiên đã hết hạn.' });
   }
-  next();
+  lamMoiQuyen(req).then(kq => {
+    if (kq === 'mat') return res.status(401).json({ success: false, message: 'Tài khoản đã bị khoá hoặc xoá. Hãy đăng nhập lại.' });
+    next();
+  }).catch(() => next());
 }
 
 function requirePermission(moduleCode, action) {
@@ -149,4 +181,4 @@ function coQuyenChucNang(user, moduleCode, maChucNang) {
   return !!(cn && cn.canView === true);
 }
 
-module.exports = { requireAuth, requirePermission, canUpdateStage, requireChucNang, requireChucNangAny, coQuyenChucNang };
+module.exports = { requireAuth, requirePermission, canUpdateStage, requireChucNang, requireChucNangAny, coQuyenChucNang, lamMoiQuyen };
