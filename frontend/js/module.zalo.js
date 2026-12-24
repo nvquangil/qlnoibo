@@ -31,8 +31,10 @@
 
    Nguyen 27/11/2026: mỗi sale nối Zalo CÁ NHÂN của mình; trong MỘT màn: trái = hội thoại Zalo (như
    Zalo Web), giữa = cuộc chat, phải = tra thẻ kho (gõ mã hàng ⇒ gợi ý + khả dụng từng màu) → gom
-   thành ĐƠN ĐẶT của khách → báo khách "chốt tên hàng, màu, số lượng" qua Zalo → "Kết thúc đơn đặt"
-   mở ĐÚNG phiếu bán hàng có sẵn với khách điền sẵn.
+   thành ĐƠN ĐẶT của khách → "Lên phiếu bán hàng" mở ĐÚNG phiếu bán hàng có sẵn với khách điền sẵn →
+   lưu phiếu xong TỰ GỬI ẢNH PHIẾU vào hội thoại.
+   v11.53 (Nguyen 24/12/2026: "phần đặt hàng nhắn tin xác nhận bỏ đi ko cần, chỉ gửi ảnh phiếu bán hàng khi lập phiếu"):
+   bỏ hai hộp soạn chữ (sau lên đơn, sau lập phiếu) và ô "gửi kèm ảnh"; route tóm tắt đơn ở máy chủ không còn màn nào gọi.
 
    🔴 Ba nguyên tắc (đã chốt với Nguyen 27/11):
      1. KHÔNG luồng ghi thứ hai: lên đơn = POST /api/khohang/orders (route DMS cũng dùng, v7.25);
@@ -1529,7 +1531,7 @@ window.ModuleZalo = (function () {
       ${!kh ? '<div style="font-size:12px;color:#5f6368;">Gắn khách để xem.</div>'
         : donCho.length ? `<div class="zl-gio">${donCho.map(d => `<div class="d"><div class="n"><b>${esc(d.MaHang)}</b> ${esc(d.TenMau || '')}<br><small>#${d.DonID} · ${esc(ngayChuoi(d.ThoiGian))}</small></div><div><b>${Number(d.SoLuongDat)}</b> ${esc(d.DonVi || '')}</div></div>`).join('')}</div>`
         : '<div style="font-size:12px;color:#5f6368;">Không có đơn nào đang chờ.</div>'}
-      <button type="button" class="btn secondary" id="zlKetThuc" style="width:100%;margin-top:8px;" ${kh && donCho.length ? '' : 'disabled'}>✅ Kết thúc đơn đặt → lên phiếu bán hàng</button></div>`;
+      <button type="button" class="btn secondary" id="zlKetThuc" style="width:100%;margin-top:8px;" ${kh && donCho.length ? '' : 'disabled'} title="Mở phiếu bán hàng với khách điền sẵn, lấy các đơn chờ xuất; lưu phiếu xong tự gửi ảnh phiếu vào hội thoại này">🧾 Lên phiếu bán hàng</button></div>`;
     o.innerHTML = khoiKhach + khoiTra + khoiGio + khoiCho;
 
     const g1 = o.querySelector('#zlPhaiGan'); if (g1) g1.addEventListener('click', (e) => { e.preventDefault(); ganKhach().catch(err => toast(err.message, 'error')); });
@@ -1627,34 +1629,9 @@ window.ModuleZalo = (function () {
     toast('Đã lên đơn đặt cho ' + kh + (ids.length ? ' (#' + ids.join(', #') + ')' : '') + ' — hàng được giữ.', 'success');
     taiHang(true).catch(() => {});
     await taiDonCho(); vePhai();
-    if (!ids.length) { toast('Máy chủ chưa trả mã đơn (backend\\routes\\khohang.js chưa copy?) — tự soạn tin báo khách.', 'error'); return; }
-    let chu = '';
-    try { chu = (await apiGet(API + '/dondat/tomtat?ids=' + ids.join(','))).data.chu; } catch (e) { chu = 'Em đã lên đơn đặt số #' + ids.join(', #') + '. Anh/chị kiểm tra giúp em ạ.'; }
-    soanVaGui('Báo khách chốt đơn đặt', chu);
+    /* v11.53: KHÔNG nhắn gì cho khách ở bước này (Nguyen: "nhắn tin xác nhận bỏ đi ko cần") — khách nhận ảnh phiếu khi lập phiếu. */
   }
-  /* `anhPhieuId`: có thì thêm ô "Gửi kèm ảnh phiếu" (mặc định tích) — gửi chữ xong gửi ảnh. */
-  function soanVaGui(tieuDe, chu, anhPhieuId) {
-    const m = openModal(`<h3>${esc(tieuDe)}</h3>
-      <div class="empty-hint" style="text-align:left;">Xem lại rồi bấm Gửi — tin sẽ gửi vào đúng ${ht && ht.LaNhom ? 'NHÓM' : 'hội thoại'} <b>${esc(ht ? ht.TenHienThi || ht.ThreadID : '')}</b>${ht && ht.LaNhom ? ' (mọi người trong nhóm đều thấy)' : ''}.</div>
-      <textarea id="zlSoan" style="width:100%;min-height:180px;">${esc(chu)}</textarea>
-      ${anhPhieuId ? '<label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13px;"><input type="checkbox" id="zlKemAnh" checked> Gửi kèm <b>ảnh phiếu bán hàng</b></label>' : ''}
-      <div class="modal-actions"><button type="button" class="btn secondary" id="zlSoanHuy">Không gửi</button><button type="button" class="btn" id="zlSoanGui">📨 Gửi qua Zalo</button></div>`);
-    m.querySelector('#zlSoanHuy').onclick = () => closeModal();
-    m.querySelector('#zlSoanGui').onclick = async () => {
-      const nd = m.querySelector('#zlSoan').value.trim();
-      if (!nd) { toast('Tin trống.', 'error'); return; }
-      const kemAnh = !!(anhPhieuId && m.querySelector('#zlKemAnh') && m.querySelector('#zlKemAnh').checked);
-      try {
-        closeModal();
-        await guiTin(nd);
-        toast('Đã gửi cho khách.', 'success');
-        doiXem('chat');
-        if (kemAnh) await guiAnhPhieu(anhPhieuId);
-      } catch (e) { toast(e.message, 'error'); }
-    };
-  }
-
-  /* ---- Kết thúc đơn đặt → mở ĐÚNG phiếu bán hàng có sẵn (ModuleKhoHang.moPhieuTuDon) ---- */
+  /* ---- Lên phiếu bán hàng → mở ĐÚNG phiếu bán hàng có sẵn (ModuleKhoHang.moPhieuTuDon); lưu xong tự gửi ảnh phiếu ---- */
   async function ketThucDon() {
     const kh = tenKhachCua(ht);
     if (!kh) throw new Error('Gắn khách hàng trước.');
@@ -1665,10 +1642,13 @@ window.ModuleZalo = (function () {
       taiHang(true).catch(() => {});
       donCho = []; taiDonCho().then(vePhai).catch(() => {});
       if (hThread && ht === hThread) taiCongNo(true);   // v10.43: phiếu BH vừa lập ⇒ nợ tăng ngay
-      if (hThread && ht === hThread) {
-        const chu = `Em đã lập phiếu bán hàng số ${kq.soPhieu || ''} cho đơn của anh/chị${kq.tongThanhToan != null ? ', tổng ' + fmtTien(kq.tongThanhToan) + ' đ' : ''}. Em cảm ơn ạ!`;
-        soanVaGui('Báo khách đã lập phiếu bán hàng', chu, kq.phieuBHID || null);
-      }
+      /* v11.53 (Nguyen 24/12: "chỉ gửi ảnh phiếu bán hàng khi lập phiếu"): lưu phiếu xong gửi THẲNG ảnh phiếu bằng đúng đường
+         của nút 🖼️ ở #SốPhiếu (guiAnhPhieu → guiAnhTuHtml → guiTepLenHoiThoai), không hộp soạn chữ, không ô tích. Phiếu đã lưu
+         rồi mới tới đây nên gửi hỏng chỉ mất ảnh — nói rõ cách gửi lại tay (gõ #SốPhiếu trong chat). */
+      const soPh = kq && kq.soPhieu ? String(kq.soPhieu) : '';
+      if (!hThread || ht !== hThread) { toast('Phiếu ' + soPh + ' đã lưu nhưng đã chuyển hội thoại — không tự gửi ảnh. Gõ #' + (soPh || 'SốPhiếu') + ' trong chat của khách để gửi.', 'error'); return; }
+      if (!kq || !kq.phieuBHID) { toast('Phiếu ' + soPh + ' đã lưu nhưng máy chủ không trả mã phiếu — gõ #' + (soPh || 'SốPhiếu') + ' trong chat để gửi ảnh.', 'error'); return; }
+      guiAnhPhieu(kq.phieuBHID).catch(e => toast('Phiếu ' + soPh + ' đã lưu nhưng chưa gửi được ảnh: ' + e.message + ' — gõ #' + soPh + ' trong chat để gửi lại.', 'error'));
     });
   }
 

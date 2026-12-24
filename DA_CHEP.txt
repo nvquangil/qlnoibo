@@ -115,3 +115,17 @@ set DS=!DS! database\migration_v931.sql
 set DS=!DS! database\migration_v932.sql
 set DS=!DS! database\soi_marap_v931.sql
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+rem ===== 24/12/2026 10:09:32.11 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+set DS=!DS! backend\routes\phanbovip.js
+set DS=!DS! backend\utils\phanBoKhachVip.js
+set DS=!DS! frontend\js\module.zalo.js
+set DS=!DS! backend\utils\kiem_phan_bo_vip.js
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+set DS=!DS! backend\utils\pcccGiamSat.js
+set DS=!DS! backend\routes\pccc.js
+set DS=!DS! backend\utils\kiemVaiGiamSat.js
+set DS=!DS! frontend\js\module.kiemvai.js
+set DS=!DS! backend\utils\kiem_pccc.js
+set DS=!DS! backend\utils\kiem_kiem_vai.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html

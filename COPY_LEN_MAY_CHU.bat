@@ -147,19 +147,11 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
-set DS=!DS! backend\routes\phanbovip.js
-set DS=!DS! backend\utils\phanBoKhachVip.js
 set DS=!DS! frontend\js\module.zalo.js
-set DS=!DS! backend\utils\kiem_phan_bo_vip.js
-set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
-set DS=!DS! backend\utils\pcccGiamSat.js
-set DS=!DS! backend\routes\pccc.js
-set DS=!DS! backend\utils\kiemVaiGiamSat.js
-set DS=!DS! frontend\js\module.kiemvai.js
-set DS=!DS! backend\utils\kiem_pccc.js
-set DS=!DS! backend\utils\kiem_kiem_vai.js
+set DS=!DS! backend\utils\kiem_zalo_ca_nhan.js
 set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
 
 rem ---- Buoc 0: danh sach co gi khong? TRONG = lan truoc da chep sach va tu don, khong co file moi ----
 set "DSTMP=%TEMP%\__chep_ds_%RANDOM%%RANDOM%.txt"

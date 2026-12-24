@@ -410,7 +410,13 @@ kiem('🔴 KHONG tu ghi phieu ban hang (khong POST /api/banhang/phieu) — di qu
 kiem('🔴 anh/tep tu Zalo di qua /anh?u= cua may chu (khong nhung thang link CDN)', /API \+ '\/anh\?u=' \+ encodeURIComponent\(u\)/.test(fZS) && !/https:\/\/[a-z0-9.-]*zdn\.vn/.test(fZS));
 kiem('tieu de boc trong .toolbar, KHONG tu viet position:sticky', /class="toolbar zl-toolbar"/.test(fZ) && !/position:\s*sticky/.test(fZS));
 kiem('tra the kho: goi y theo ma/ten + kha dung TUNG MAU = TonCai − DangGiu (don vi chinh, khong quy doi)', /function khaDungCua\(c\) \{ return \(Number\(c\.TonCai\) \|\| 0\) - \(Number\(c\.DangGiu\) \|\| 0\); \}/.test(fZ));
-kiem('tin "chot don" dung tu /dondat/tomtat (CSDL), sale XEM LAI roi moi gui', /\/dondat\/tomtat\?ids=/.test(fZS) && /function soanVaGui/.test(fZS));
+/* v11.53 (Nguyen 24/12: "nhan tin xac nhan bo di ko can, chi gui anh phieu ban hang khi lap phieu"): phep kiem v10.36 o day
+   DAO NGUOC (CLAUDE.md §5) — khong con hop soan chu sau len don / sau lap phieu; lap phieu xong goi thang guiAnhPhieu. */
+kiem('v11.53: man Zalo KHONG con goi route tom tat don, KHONG con ham soan chu, KHONG con o tich kem anh (ma JS, da bo comment)', !/\/dondat\/tomtat\?ids=/.test(fZS) && !/function soanVaGui\(/.test(fZS) && !/zlKemAnh/.test(fZS) && !/zlSoanGui/.test(fZS));
+kiem('v11.53: guiDonDat ket thuc ngay sau taiDonCho/vePhai — khong soan tin (khong con chuoi "Em da len don dat so")', !/Em đã lên đơn đặt số/.test(fZS) && !/Báo khách chốt đơn đặt/.test(fZS));
+kiem('v11.53: callback moPhieuTuDon goi THANG guiAnhPhieu(kq.phieuBHID) (co .catch, khong await trong callback dong bo), chan khi da doi hoi thoai / thieu ma phieu', /guiAnhPhieu\(kq\.phieuBHID\)\.catch\(/.test(fZS) && /if \(!hThread \|\| ht !== hThread\) \{ toast\(/.test(fZS) && /if \(!kq \|\| !kq\.phieuBHID\) \{ toast\(/.test(fZS) && !/Em đã lập phiếu bán hàng số/.test(fZS));
+kiem('v11.53: nut doi ten "Len phieu ban hang" (khong con ">✅ Ket thuc don dat")', /id="zlKetThuc"[^>]*>🧾 Lên phiếu bán hàng<\/button>/.test(fZ) && !/>✅ Kết thúc đơn đặt/.test(fZ) && /ketThucDon\(\)\.catch/.test(fZS));
+kiem('v11.53: route /dondat/tomtat van con o may chu (trinh duyet con cache module.zalo.js cu van chay duoc — §0.1-4)', /router\.get\('\/dondat\/tomtat', BAO_VE/.test(rZ));
 kiem('#MaHang trong tin bam duoc (chi khi ma co that trong the kho)', /hang\.maSet\.has\(ma\.toUpperCase\(\)\)/.test(fZS));
 kiem('ngay cua DATETIME2 cat chuoi, KHONG qua Date() (bay +7)', /function ngayChuoi/.test(fZS) && !/Date\.parse\(d\.ThoiGian/.test(fZS));
 kiem('QR: tu doi ma khi het han, co nut Huy, canh bao khoa tai khoan + khong mo Zalo Web', /het-han/.test(fZS) && /zlQRHuy/.test(fZS) && /không mở Zalo Web/.test(fZ));

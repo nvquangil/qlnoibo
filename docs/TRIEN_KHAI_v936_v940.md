@@ -10443,3 +10443,39 @@ khách — và luật §0.2 cấm viết câu SQL thứ hai.
 
 **Giả định để Nguyen bác**: (a) gửi cho khách cả phần chia mốc (đạt mấy suất VIP/thân thiết, còn dư, còn thiếu) — nếu chỉ muốn số doanh
 số thì nói, một dòng cấu hình là tắt được khối đó; (b) không gửi CK NPP / DT trước VAT; (c) kỳ mặc định = kỳ đã lưu ở tab Phân bổ.
+
+## §129. v11.53 — Zalo bán hàng, phần đặt hàng: **bỏ tin nhắn xác nhận**, lập phiếu xong **tự gửi ảnh phiếu**; nút đổi thành "Lên phiếu bán hàng"
+
+> Nguyen 24/12/2026: *"zalo bán hàng phần đặt hàng nhắn tin xác nhận bỏ đi ko cần, chỉ gửi ảnh phiếu bán hàng khi lập phiếu"* ·
+> *"phần kết thúc đơn đặt chuyển sang lên phiếu"*
+
+**Trước (v10.36)**: "Gửi sang đơn đặt của khách" ⇒ lên đơn ⇒ mở hộp soạn chữ "Em xác nhận đơn đặt… anh/chị kiểm tra giúp em" (lấy từ
+`/dondat/tomtat`) ⇒ sale bấm Gửi. "Kết thúc đơn đặt → lên phiếu bán hàng" ⇒ lưu phiếu ⇒ hộp soạn chữ "Em đã lập phiếu… Em cảm ơn ạ"
+kèm ô tích "Gửi kèm ảnh phiếu".
+
+**Nay (`module.zalo.js`, `?v=11.53` hai trang)**:
+1. Lên đơn xong: chỉ toast "Đã lên đơn đặt cho … — hàng được giữ", **không nhắn gì cho khách**.
+2. Nút đổi tên **🧾 Lên phiếu bán hàng** (vẫn mở đúng phiếu có sẵn qua `ModuleKhoHang.moPhieuTuDon`, không luồng ghi thứ hai).
+3. Lưu phiếu xong ⇒ **tự gửi ảnh phiếu** vào hội thoại đang mở bằng đúng đường của nút 🖼️ ở #SốPhiếu (`guiAnhPhieu` → `guiAnhTuHtml`
+   → `guiTepLenHoiThoai`; ảnh có tiêu đề công ty, chữ kèm "Phiếu bán hàng số … — tổng … đ"). Không hộp soạn, không ô tích.
+   Ba trường hợp không gửi được thì phiếu **vẫn đã lưu**, toast nói rõ cách gửi tay (gõ `#SốPhiếu` trong chat ⇒ 🖼️ Gửi ảnh phiếu):
+   đã chuyển hội thoại trong lúc lập phiếu; máy chủ bản cũ không trả mã phiếu; dựng/gửi ảnh lỗi (không tải được html2canvas, Zalo từ chối).
+4. Hàm `soanVaGui` và ô `zlKemAnh` xoá khỏi mã. Route `/dondat/tomtat` ở máy chủ **giữ nguyên** (không sửa backend): trình duyệt còn
+   cache `module.zalo.js` cũ vẫn chạy được (§0.1-4). Không migration, không restart (chỉ file tĩnh — `.bat` vẫn restart như thường).
+
+**Bộ kiểm** `kiem_zalo_ca_nhan.js`: phép kiểm v10.36 "tin chốt đơn dùng từ /dondat/tomtat, sale xem lại rồi mới gửi" **đảo ngược** (§5):
+mã JS (đã bỏ comment) không còn gọi route tóm tắt, không còn hàm soạn chữ / ô tích / hai câu chữ cũ; callback gọi thẳng
+`guiAnhPhieu(kq.phieuBHID).catch(`; có hai chốt chặn; nút mang chữ mới; route máy chủ còn. Kết quả 271 đạt / 5 sai (5 sai có từ trước,
+không thuộc bản này). 20 bộ kiểm 0 lỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` → Ctrl+F5.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Gom đơn → 📤 Gửi sang đơn đặt của khách | toast "Đã lên đơn đặt…", đơn sang "Đơn chờ xuất", **không** hiện hộp soạn tin, khách không nhận tin |
+| 2 | 🧾 Lên phiếu bán hàng → lưu phiếu | hội thoại hiện ảnh phiếu (tiêu đề công ty + bảng hàng), điện thoại khách nhận ảnh; không hộp soạn chữ |
+| 3 | Mở phiếu rồi đổi sang hội thoại khác trước khi lưu | phiếu lưu bình thường; toast đỏ "đã chuyển hội thoại — không tự gửi ảnh… gõ #SốPhiếu" |
+| 4 | Gõ `#SốPhiếu` trong chat → 🖼️ Gửi ảnh phiếu | vẫn gửi được tay như trước |
+
+**Giả định để Nguyen bác**: ảnh gửi **ngay** sau khi lưu phiếu, không hỏi lại (lưu phiếu đã là hành động chủ ý). Chữ kèm ảnh vẫn là một
+dòng "Phiếu bán hàng số … — tổng … đ" như nút 🖼️ cũ; muốn bỏ luôn dòng đó thì nói.
