@@ -86,13 +86,15 @@ window.ModuleCongNo = (function () {
         <option value="TienMat"${loaiMacDinh === 'TienMat' ? ' selected' : ''}>Quỹ tiền mặt (két)</option>
         <option value="NganHang"${loaiMacDinh === 'NganHang' ? ' selected' : ''}>Tài khoản ngân hàng</option>
       </select>
-      <select name="${pre}TaiKhoanNHID" id="${pre}NH" style="margin-top:6px;"><option value="">-- chọn tài khoản ngân hàng --</option>${optNH}</select>`;
+      <div id="${pre}ONH" style="margin-top:6px;"><select name="${pre}TaiKhoanNHID" id="${pre}NH"><option value="">-- chọn tài khoản ngân hàng --</option>${optNH}</select></div>`;
   }
-  /* Ô số tài khoản chỉ có nghĩa khi quỹ là NGÂN HÀNG — ẩn/hiện theo ô loại (pattern v6.24). */
+  /* Ô số tài khoản chỉ có nghĩa khi quỹ là NGÂN HÀNG — ẩn/hiện theo ô loại (pattern v6.24).
+     🔴 Bật/tắt display trên DIV BỌC (#preONH), KHÔNG trên chính <select>: trang thay <select> bằng ô gõ tìm (.ss-combo) và giấu select
+     gốc bằng display:none — đặt display='' lên select là nó hiện ra lần thứ hai cạnh ô gõ (bẫy đã ghi: qlnoibo-select-bi-thay-bang-input). */
   function ganDongBoQuy(modal, pre) {
-    const oL = modal.querySelector('#' + pre + 'Loai'), oN = modal.querySelector('#' + pre + 'NH');
-    if (!oL || !oN) return;
-    const dongBo = () => { const hien = oL.value === 'NganHang'; oN.style.display = hien ? '' : 'none'; if (!hien) oN.value = ''; };
+    const oL = modal.querySelector('#' + pre + 'Loai'), oN = modal.querySelector('#' + pre + 'NH'), oHop = modal.querySelector('#' + pre + 'ONH');
+    if (!oL || !oN || !oHop) return;
+    const dongBo = () => { const hien = oL.value === 'NganHang'; oHop.style.display = hien ? '' : 'none'; if (!hien) oN.value = ''; };
     oL.addEventListener('change', dongBo);
     dongBo();
   }
