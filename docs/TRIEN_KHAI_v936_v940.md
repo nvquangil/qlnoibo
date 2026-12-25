@@ -10624,3 +10624,65 @@ routes khoanvay / marap / pccc / phanbovip / qlsx, server.js, chotLuong, pcccGia
 trên bản HEAD bằng worktree tạm) — không thuộc vòng 20 bộ kiểm, không liên quan bản này.
 
 **Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (16 file) → Ctrl+F5. Không migration.
+
+## §134. v11.58 — Phân hệ **Sổ quỹ** (phiếu thu, phiếu chi, sổ quỹ, khoản vay tách khỏi Công nợ) + **Chuyển quỹ nội bộ nằm trong hai form**
+
+> Nguyen 25/12/2026: *"thêm phân hệ Sổ Quỹ chuyển chức năng phiếu thu, phiếu chi, sổ quỹ, khoản vay ngân hàng trong quản lý công nợ sang.
+> phần chuyển nội quỹ nội bộ không làm chức năng riêng mà làm cả 2 trong phiếu thu và phiếu chi. phiếu thu chỗ loại đối tượng thêm chuyển quỹ
+> nội bộ. phiếu chi chỗ lựa chọn chi cho thêm chuyển quỹ nội bộ"* · *"chuyển quỹ nội bộ đã có trong phiếu thu nhưng là nằm riêng"*
+
+**Phân tích** (`grep` trước khi viết): chuyển quỹ nội bộ **đã có** từ v7.95 — nút "🔄 Chuyển quỹ nội bộ" + hộp riêng trong tab Phiếu thu, gọi
+`POST /api/congno/chuyenquy` (backend sinh **cặp** phiếu chi + phiếu thu buộc nhau bằng PhieuChiKemID/PhieuThuKemID, `LaChuyenQuy = 1`, chặn cùng
+quỹ, kiểm tài khoản thật). Phần việc là: (1) đổi chỗ chức năng + quyền; (2) đưa lựa chọn vào hai form, **giữ nguyên route** (§0.2).
+
+**Sản phẩm**
+1. **Phân hệ SOQUY** (`migration_v942.sql`): thêm `Modules` SOQUY "Sổ quỹ"; **sao chép quyền** nhóm (`Permissions`) và quyền riêng user
+   (`UserPermissions`) từ CONGNO sang SOQUY (chỉ thêm dòng chưa có) — ai đang lập được phiếu thu/chi vẫn lập được, không phải cấp lại; **đổi
+   ModuleCode** của 4 dòng `ChucNang` phieuthu/phieuchi/soquy/khoanvay sang SOQUY (giữ ChucNangID ⇒ quyền chi tiết theo nhóm/user đi theo).
+   Chạy lại an toàn. Ma trận phân quyền tự hiện phân hệ mới (đọc từ bảng).
+2. **Máy chủ**: 12 route phieuthu / chuyenquy / phieuchi / nhanvien / soquy trong `routes/congno.js` và 9 route `routes/khoanvay.js` gate bằng
+   `SOQUY` (URL `/api/congno/...`, `/api/khoanvay` **không đổi** — Dashboard, Zalo, báo cáo đang gọi). `/export`, `/chungtu`, `/so-ke-toan`
+   phục vụ cả hai phân hệ ⇒ middleware mới `requirePermissionAny(['CONGNO','SOQUY'])` (auth.js). **Đường lùi** (§0.1-4): `loadUserContext`
+   thấy `Modules` chưa có SOQUY (chưa chạy v942) thì quyền SOQUY = quyền CONGNO — copy mã trước migration không làm kế toán mất phiếu thu/chi;
+   đã có module thì không tự cấp (quản trị tách quyền thật).
+3. **Màn hình**: `module.congno.js` phục vụ hai phân hệ (không tách file — in phiếu, sổ chi tiết, danh mục dùng chung): `getTabs()` còn 4 tab
+   công nợ; `getTabsSoQuy()` = phiếu thu, phiếu chi, sổ quỹ, khoản vay; `render(el, user, tab, maPhanHe)` đọc quyền theo phân hệ đang mở;
+   `window.ModuleSoQuy = ModuleCongNo.soQuy`. `app.js` thêm `{ code: 'SOQUY', label: 'Sổ quỹ', icon: '🏦' }` ngay trước Công nợ và lọc mục
+   thiếu mod (cache cũ không sập menu). Dashboard thẻ quỹ lùi về `#SOQUY/soquy`.
+4. **Chuyển quỹ nội bộ trong form** — bỏ nút/hộp riêng v7.95:
+   - Phiếu thu › Loại đối tượng › **🔄 Chuyển quỹ nội bộ (tiền từ quỹ khác chuyển vào)**: hiện ô **TỪ quỹ (bị trừ)** (két / ngân hàng + số TK,
+     mặc định ngân hàng — ca "rút tiền về két"); quỹ **nhận** = Hình thức + số TK của chính phiếu; ẩn khách/NCC/phiếu BH/tài khoản thu/tên
+     (tên tự điền "Chuyển quỹ nội bộ" vì ô required); không cho "Chuyển thẳng".
+   - Phiếu chi › Chi cho › **🔄 Chuyển quỹ nội bộ (chuyển sang quỹ khác của mình)**: hiện ô **ĐẾN quỹ (được cộng)** (mặc định két); quỹ
+     **bị trừ** = Hình thức + số TK của phiếu; ẩn NCC/gia công/nhân viên/tên/tài khoản chi.
+   - Cả hai gom tham số bằng hàm thuần `thamSoChuyenQuy(chung, nguồn, đích)` (chặn cùng quỹ, ngân hàng thiếu số TK, tiền ≤ 0) rồi `guiChuyenQuy`
+     ⇒ `POST /chuyenquy` — **một đường ghi**, không POST /phieuthu hay /phieuchi. Sửa phiếu của cặp cũ: form tự chọn loại chuyển quỹ và
+     chặn, chỉ đường "xoá phiếu thu của cặp rồi lập lại" (đúng luật v7.95, backend chặn lần nữa). Ô chọn quỹ (`oQuyHtml`/`ganDongBoQuy`)
+     dùng chung hai form.
+5. **Bộ kiểm** `kiem_so_quy_phan_he.js` (mới, vào vòng .bat): chạy thật `thamSoChuyenQuy` (ngân hàng→két, két→ngân hàng, cùng quỹ, thiếu số
+   TK, tiền 0), chạy thật `getTabs`/`getTabsSoQuy`, 12 + 9 route gate SOQUY, phép kiểm ngược "không còn CONGNO cho 4 chức năng", route dùng
+   chung nhận cả hai, đường lùi loadUserContext, option + ô + thứ tự tham số nguồn/đích ở từng form, một `apiPost('/chuyenquy')`, nút/hộp cũ
+   biến mất về cú pháp, migration (sao chép quyền NOT EXISTS, UPDATE 4 dòng, MERGE), .bat, `?v=` ba file. `kiem_so_quy_tren_dashboard` đổi
+   theo (§5). 21 bộ kiểm 0 lỗi; `kiem_zalo_ca_nhan` vẫn 5 đỏ cũ.
+
+**Nguyen làm**
+1. `COPY_LEN_MAY_CHU.bat` (14 file; bước 4a vẫn qua vì v942 không thêm cột).
+2. Trên máy chủ: `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\migration_v942.sql` (**trước hoặc sau** bước 1 đều được nhờ đường lùi).
+3. Mọi người **đăng xuất, đăng nhập lại** (quyền nạp lúc đăng nhập) → menu có 🏦 **Sổ quỹ** (Phiếu thu, Phiếu chi, Sổ quỹ, Khoản vay);
+   Quản lý công nợ còn Công nợ KH / NCC / gia công / Điều chỉnh. Ctrl+F5.
+4. Quản lý User › Ma trận phân quyền: dòng **Sổ quỹ** đã được sao chép y như Công nợ — muốn tách (kế toán quỹ không xem công nợ, hay ngược
+   lại) thì bỏ tick ở đó.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Đăng nhập tài khoản nhóm có quyền Công nợ | menu có 🏦 Sổ quỹ với 4 tab; Công nợ còn 4 tab; không ai mất phiếu thu/chi |
+| 2 | Sổ quỹ › Phiếu thu › Tạo › Loại đối tượng = Chuyển quỹ nội bộ, TỪ quỹ = ngân hàng X, Hình thức = Tiền mặt, 50 tr | toast "Đã lập cặp phiếu chuyển quỹ: PC… (trừ X) và PT… (cộng Quỹ tiền mặt)"; danh sách có PT gắn 🔄; sổ quỹ két +50, X −50 |
+| 3 | Phiếu chi › Chi cho = Chuyển quỹ nội bộ, Hình thức = Tiền mặt, ĐẾN quỹ = ngân hàng Y | cặp PC (két) + PT (Y); không vào công nợ, không vào chi phí |
+| 4 | Chọn TỪ = ĐẾN cùng quỹ / ngân hàng chưa chọn số TK / để "Chuyển thẳng" | báo lỗi ngay trên form, không gửi; "Chuyển thẳng" bị mờ |
+| 5 | Sửa phiếu thu của cặp | form tự chọn "Chuyển quỹ nội bộ", bấm Lưu báo "xoá phiếu thu của cặp rồi lập lại" |
+| 6 | Tab Phiếu thu | không còn nút "🔄 Chuyển quỹ nội bộ" riêng |
+| 7 | Dashboard bấm thẻ quỹ | mở sổ quỹ chi tiết như cũ (cache cũ ⇒ lùi về #SOQUY/soquy) |
+| 8 | Chưa chạy migration mà đã copy mã | phiếu thu/chi vẫn dùng được dưới menu Công nợ cũ? **Không** — tab đã sang Sổ quỹ nhưng menu Sổ quỹ chỉ hiện khi có module ⇒ phải chạy migration + đăng nhập lại (đường lùi chỉ giữ API sống cho Dashboard/Zalo) |
+
+**Giả định để Nguyen bác**: (a) quyền SOQUY khởi đầu = bản sao CONGNO (không phải "ai cũng thấy"); (b) chuyển quỹ vẫn sinh **cặp** phiếu buộc
+nhau như v7.95 và vẫn không sửa trực tiếp; (c) menu Sổ quỹ đứng ngay trước Quản lý công nợ; (d) URL API giữ nguyên `/api/congno/...`.

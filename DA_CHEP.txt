@@ -156,3 +156,20 @@ set DS=!DS! backend\utils\pcccYolo.js
 set DS=!DS! backend\utils\kiem_pccc.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
 rem ===== 24/12/2026 20:52:40.79 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+rem ===== 25/12/2026  1:20:31.20 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+set DS=!DS! backend\routes\khoanvay.js
+set DS=!DS! backend\routes\marap.js
+set DS=!DS! backend\routes\pccc.js
+set DS=!DS! backend\routes\phanbovip.js
+set DS=!DS! backend\routes\qlsx.js
+set DS=!DS! backend\server.js
+set DS=!DS! backend\utils\chotLuong.js
+set DS=!DS! backend\utils\pcccGiamSat.js
+set DS=!DS! backend\utils\zaloCaNhan.js
+set DS=!DS! frontend\js\module.aiaudit.js
+set DS=!DS! frontend\js\module.marap.js
+set DS=!DS! frontend\js\module.pccc.js
+set DS=!DS! frontend\js\module.qlsx.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md

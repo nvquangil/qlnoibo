@@ -14,6 +14,9 @@ const MODULES = [
   { code: 'PHUKIEN', label: 'Quản lý phụ kiện', icon: '🧷', mod: window.ModulePhuKien },
   { code: 'KHOHANG', label: 'Thẻ kho hàng hóa', icon: '📦', mod: window.ModuleKhoHang },
   // v6.23: phân hệ công nợ (phiếu thu / phiếu chi / công nợ khách hàng / công nợ NCC)
+  /* v11.58 (Nguyen 25/12): SỔ QUỸ — phiếu thu, phiếu chi, sổ quỹ, khoản vay tách khỏi Công nợ (migration_v942 thêm Modules SOQUY, sao chép
+     quyền từ CONGNO, chuyển 4 dòng ChucNang). Mã nằm chung module.congno.js (ModuleCongNo.soQuy) — bản cũ còn cache thì mod rỗng, bị lọc ở dưới. */
+  { code: 'SOQUY', label: 'Sổ quỹ', icon: '🏦', mod: window.ModuleCongNo && window.ModuleCongNo.soQuy },
   { code: 'CONGNO', label: 'Quản lý công nợ', icon: '💵', mod: window.ModuleCongNo },
   // v8.36: hóa đơn điện tử - kết nối cổng Tổng cục thuế (tải HĐ đầu vào/đầu ra)
   { code: 'HOADON', label: 'Hóa đơn điện tử', icon: '🧾', mod: window.ModuleHoaDon },
@@ -38,7 +41,7 @@ const MODULES = [
      không nên phân quyền lắt nhắt: file .bak chứa TOÀN BỘ dữ liệu công ty. Backend
      (routes/saoluu.js) chặn độc lập bằng `isAdmin` — màn hình ẩn mà máy chủ hở thì vẫn thủng. */
   { code: 'SAOLUU', label: 'Sao lưu dữ liệu', icon: '💾', mod: window.ModuleSaoLuu }
-];
+].filter(m => m.mod);   // v11.58: file module chưa copy / còn cache cũ ⇒ bỏ mục đó thay vì sập cả menu (m.mod.getTabs của undefined)
 
 let currentUser = null;
 

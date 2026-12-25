@@ -56,6 +56,20 @@ function requirePermission(moduleCode, action) {
   };
 }
 
+/* v11.58: route DÙNG CHUNG cho hai phân hệ (export / chứng từ / sổ kế toán phục vụ cả Công nợ lẫn Sổ quỹ) — qua nếu có quyền ở
+   BẤT KỲ phân hệ nào trong danh sách. Không nới cho route riêng của một phân hệ. */
+function requirePermissionAny(moduleCodes, action) {
+  return (req, res, next) => {
+    const user = req.session && req.session.user;
+    if (!user) return res.status(401).json({ success: false, message: 'Chưa đăng nhập.' });
+    if (user.isAdmin) return next();
+    const key = 'can' + action.charAt(0).toUpperCase() + action.slice(1);
+    const ok = (moduleCodes || []).some(mc => { const p = user.permissions && user.permissions[mc]; return !!(p && p[key]); });
+    if (ok) return next();
+    return res.status(403).json({ success: false, message: 'Tài khoản của bạn không có quyền thực hiện thao tác này.' });
+  };
+}
+
 // Kiem tra user co duoc cap nhat 1 cong doan san xuat cu the khong (dung rieng cho QLSX)
 // v5.9 (yeu cau "Mã công đoạn... mở rộng thành sửa lại toàn bộ các chỗ so sánh trực tiếp theo TÊN công
 // đoạn... sang so sánh theo mã/StageID"): stageId gio la StageID (so), khong con la TEN cong doan nhu
@@ -181,4 +195,4 @@ function coQuyenChucNang(user, moduleCode, maChucNang) {
   return !!(cn && cn.canView === true);
 }
 
-module.exports = { requireAuth, requirePermission, canUpdateStage, requireChucNang, requireChucNangAny, coQuyenChucNang, lamMoiQuyen };
+module.exports = { requireAuth, requirePermission, requirePermissionAny, canUpdateStage, requireChucNang, requireChucNangAny, coQuyenChucNang, lamMoiQuyen };

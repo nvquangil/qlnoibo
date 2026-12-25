@@ -164,8 +164,9 @@ if (sDash.indexOf(RETURN_GOC) > 0) {
     'phep tinh so du van nam MOT cho o backend (tinhSoQuy)');
   /* Quyen giu nguyen, khong noi long vi dashboard. */
   const dongRoute = (sCongNo.match(/router\.get\('\/soquy',[^\n]*/) || [''])[0];
-  kiem(/requirePermission\('CONGNO', 'view'\)/.test(dongRoute) && /requireChucNang\('CONGNO', 'soquy'\)/.test(dongRoute),
-    'route /soquy VAN gate quyen CONG NO + chuc nang soquy (khong noi long cho dashboard)');
+  /* v11.58: so quy sang phan he SOQUY (migration_v942) — gate theo SOQUY, van KHONG noi long cho dashboard (phep kiem doi theo, §5). */
+  kiem(/requirePermission\('SOQUY', 'view'\)/.test(dongRoute) && /requireChucNang\('SOQUY', 'soquy'\)/.test(dongRoute),
+    'route /soquy VAN gate quyen (nay la SOQUY) + chuc nang soquy (khong noi long cho dashboard)');
 
   console.log('\n=== 5. Bump ?v= ===');
   const v = (sIndex.match(/module\.dashboard\.js\?v=([\d.]+)/) || [])[1];

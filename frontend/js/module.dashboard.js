@@ -286,7 +286,7 @@
       const mo = () => {
         if (!window.ModuleCongNo || typeof window.ModuleCongNo.soChiTietQuy !== 'function') {
           toast('Đang mở Sổ quỹ (bấm Ctrl+F5 một lần để mở thẳng sổ từng quỹ).', 'info');
-          location.hash = '#CONGNO/soquy'; location.reload(); return;
+          location.hash = '#SOQUY/soquy'; location.reload(); return;   // v11.58: sổ quỹ thuộc phân hệ Sổ quỹ
         }
         window.ModuleCongNo.soChiTietQuy(el.dataset.loai, el.dataset.id || null).catch(e => toast(e.message, 'error'));
       };

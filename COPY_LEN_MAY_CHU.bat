@@ -147,21 +147,20 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
+set DS=!DS! backend\middleware\auth.js
+set DS=!DS! backend\utils\loadUserContext.js
+set DS=!DS! backend\routes\congno.js
 set DS=!DS! backend\routes\khoanvay.js
-set DS=!DS! backend\routes\marap.js
-set DS=!DS! backend\routes\pccc.js
-set DS=!DS! backend\routes\phanbovip.js
-set DS=!DS! backend\routes\qlsx.js
-set DS=!DS! backend\server.js
-set DS=!DS! backend\utils\chotLuong.js
-set DS=!DS! backend\utils\pcccGiamSat.js
-set DS=!DS! backend\utils\zaloCaNhan.js
-set DS=!DS! frontend\js\module.aiaudit.js
-set DS=!DS! frontend\js\module.marap.js
-set DS=!DS! frontend\js\module.pccc.js
-set DS=!DS! frontend\js\module.qlsx.js
+set DS=!DS! frontend\js\module.congno.js
+set DS=!DS! frontend\js\app.js
+set DS=!DS! frontend\js\module.dashboard.js
 set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html
+set DS=!DS! database\migration_v942.sql
+set DS=!DS! database\CAI_DAT_DAY_DU.sql
+set DS=!DS! database\tao_file_cai_dat.js
+set DS=!DS! backend\utils\kiem_so_quy_phan_he.js
+set DS=!DS! backend\utils\kiem_so_quy_tren_dashboard.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
 
 rem ---- Buoc 0: danh sach co gi khong? TRONG = lan truoc da chep sach va tu don, khong co file moi ----
@@ -364,7 +363,7 @@ echo.
 echo --- Buoc 4c: bo kiem ^(chi in chi tiet khi HONG^) ---
 set /a KIEMLOI=0
 pushd "%DICH%\backend"
-for %%K in (kiem_qlsx_v1091.js kiem_qlsx_v1092.js kiem_qlsx_v1093.js kiem_sua_phieu_bh_tu_congno.js kiem_gia_vai_gia_cong_dong_goi.js kiem_dinh_dang_khoi_tem.js kiem_kho_giay_ban_in.js kiem_khoan_vay.js kiem_gia_ban_theo_nhom.js kiem_o_chon_ngan.js kiem_o_chon_so_danh_sach.js kiem_dashboard_the_chi_tiet.js kiem_quyen_tu_lam_moi.js kiem_danh_muc_ma_rap.js kiem_tem_nhieu_cot.js kiem_phan_bo_vip.js kiem_khoa_tai_khoan_dang_nhap.js kiem_pccc.js kiem_kiem_vai.js) do (
+for %%K in (kiem_qlsx_v1091.js kiem_qlsx_v1092.js kiem_qlsx_v1093.js kiem_sua_phieu_bh_tu_congno.js kiem_gia_vai_gia_cong_dong_goi.js kiem_dinh_dang_khoi_tem.js kiem_kho_giay_ban_in.js kiem_khoan_vay.js kiem_gia_ban_theo_nhom.js kiem_o_chon_ngan.js kiem_o_chon_so_danh_sach.js kiem_dashboard_the_chi_tiet.js kiem_quyen_tu_lam_moi.js kiem_danh_muc_ma_rap.js kiem_tem_nhieu_cot.js kiem_phan_bo_vip.js kiem_khoa_tai_khoan_dang_nhap.js kiem_pccc.js kiem_kiem_vai.js kiem_so_quy_phan_he.js) do (
   node "utils\%%K" > "%TEMP%\__kiem_%%K.txt" 2>&1
   if errorlevel 1 (
     set /a KIEMLOI+=1

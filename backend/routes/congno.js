@@ -20,7 +20,11 @@
 const express = require('express');
 const ExcelJS = require('exceljs');
 const { sql, getPool } = require('../db');
-const { requireAuth, requirePermission, requireChucNang } = require('../middleware/auth');
+/* v11.58 (Nguyen 25/12: "thêm phân hệ Sổ Quỹ chuyển chức năng phiếu thu, phiếu chi, sổ quỹ, khoản vay ngân hàng trong quản lý công nợ sang"):
+   các route phieuthu / chuyenquy / phieuchi / nhanvien / soquy gate bằng quyền SOQUY (migration_v942 thêm module + sao chép quyền từ CONGNO,
+   đổi 4 dòng ChucNang). Mount vẫn /api/congno (không đổi URL — màn hình, Dashboard, Zalo đang gọi). /export, /chungtu, /so-ke-toan phục vụ
+   cả hai phân hệ ⇒ requirePermissionAny(['CONGNO', 'SOQUY']). */
+const { requireAuth, requirePermission, requirePermissionAny, requireChucNang } = require('../middleware/auth');
 /* v7.53: MOT ban cong thuc luong gia cong / in theu — dung CHUNG voi routes/payroll.js. So cong no
    nha gia cong phai ra DUNG con so cua bang luong; doc ghi chu dau file util truoc khi sua. */
 const { loadGiaCong, loadInThe } = require('../utils/luongGiaCongInThe');
@@ -460,7 +464,7 @@ router.delete('/taikhoannganhang/:id', requireAuth, requirePermission('DANHMUC',
 /* ================================================================================================
    3. PHIEU THU
    ================================================================================================ */
-router.get('/phieuthu', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
+router.get('/phieuthu', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'phieuthu'), async (req, res) => {
   const pool = await getPool();
   const coNH = await coBangTKNH(pool);   // v6.24
   /* v7.83: phiếu thu "Chuyển thẳng" (v6.54) tự sinh một PHIẾU CHI đi kèm — cặp chứng từ đó phải
@@ -484,7 +488,7 @@ router.get('/phieuthu', requireAuth, requirePermission('CONGNO', 'view'), requir
     ORDER BY t.NgayThu DESC, t.PhieuThuID DESC`)).recordset;
   res.json({ success: true, data: rows, soPhieuTiepTheo: await sinhSoPhieu(pool, 'PhieuThu', 'SoPhieu', 'PT') });
 });
-router.post('/phieuthu', requireAuth, requirePermission('CONGNO', 'create'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
+router.post('/phieuthu', requireAuth, requirePermission('SOQUY', 'create'), requireChucNang('SOQUY', 'phieuthu'), async (req, res) => {
   const pool = await getPool();
   const b = req.body || {};
   if (so(b.soTien) <= 0) return res.status(400).json({ success: false, message: 'Số tiền phải lớn hơn 0.' });
@@ -647,7 +651,7 @@ async function taoPhieuChiKemChuyenThang(pool, o) {
     .query('UPDATE PhieuThu SET PhieuChiKemID=@pc WHERE PhieuThuID=@id');
   return pcId;
 }
-router.put('/phieuthu/:id', requireAuth, requirePermission('CONGNO', 'edit'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
+router.put('/phieuthu/:id', requireAuth, requirePermission('SOQUY', 'edit'), requireChucNang('SOQUY', 'phieuthu'), async (req, res) => {
   const pool = await getPool();
   const b = req.body || {};
   /* v6.54: phiếu thu CHUYỂN THẲNG đi theo cặp với 1 phiếu chi. Cho sửa tay ở đây thì phải đồng bộ
@@ -700,7 +704,7 @@ router.put('/phieuthu/:id', requireAuth, requirePermission('CONGNO', 'edit'), re
             WHERE PhieuThuID=@id`);
   res.json({ success: true });
 });
-router.delete('/phieuthu/:id', requireAuth, requirePermission('CONGNO', 'delete'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
+router.delete('/phieuthu/:id', requireAuth, requirePermission('SOQUY', 'delete'), requireChucNang('SOQUY', 'phieuthu'), async (req, res) => {
   const pool = await getPool();
   /* v6.54: xóa phiếu thu CHUYỂN THẲNG thì xóa LUÔN phiếu chi đi kèm. Để lại phiếu chi mồ côi là
      công nợ NCC bị giảm bởi một khoản không còn nguồn — kiểu lệch không ai tự tìm ra. */
@@ -727,7 +731,7 @@ router.delete('/phieuthu/:id', requireAuth, requirePermission('CONGNO', 'delete'
    LaChuyenQuy.
    ================================================================================================ */
 const QUY_TIEN_MAT = 'TienMat', QUY_NGAN_HANG = 'NganHang';
-router.post('/chuyenquy', requireAuth, requirePermission('CONGNO', 'create'), requireChucNang('CONGNO', 'phieuthu'), async (req, res) => {
+router.post('/chuyenquy', requireAuth, requirePermission('SOQUY', 'create'), requireChucNang('SOQUY', 'phieuthu'), async (req, res) => {
   try {
     const pool = await getPool();
     const b = req.body || {};
@@ -832,7 +836,7 @@ router.post('/chuyenquy', requireAuth, requirePermission('CONGNO', 'create'), re
 /* ================================================================================================
    4. PHIEU CHI
    ================================================================================================ */
-router.get('/phieuchi', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'phieuchi'), async (req, res) => {
+router.get('/phieuchi', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'phieuchi'), async (req, res) => {
   const pool = await getPool();
   const coNH = await coBangTKNH(pool);   // v6.24
   /* v7.83: chiều NGƯỢC của cột "phiếu chi kèm" ở danh sách phiếu thu — cùng một cặp chứng từ, nhìn
@@ -859,7 +863,7 @@ router.get('/phieuchi', requireAuth, requirePermission('CONGNO', 'view'), requir
     ORDER BY c.NgayChi DESC, c.PhieuChiID DESC`)).recordset;
   res.json({ success: true, data: rows, soPhieuTiepTheo: await sinhSoPhieu(pool, 'PhieuChi', 'SoPhieu', 'PC') });
 });
-router.post('/phieuchi', requireAuth, requirePermission('CONGNO', 'create'), requireChucNang('CONGNO', 'phieuchi'), async (req, res) => {
+router.post('/phieuchi', requireAuth, requirePermission('SOQUY', 'create'), requireChucNang('SOQUY', 'phieuchi'), async (req, res) => {
   const pool = await getPool();
   const b = req.body || {};
   if (so(b.soTien) <= 0) return res.status(400).json({ success: false, message: 'Số tiền phải lớn hơn 0.' });
@@ -910,7 +914,7 @@ router.post('/phieuchi', requireAuth, requirePermission('CONGNO', 'create'), req
    mà người lập phiếu chi thường chỉ có quyền CONGNO ⇒ danh sách rỗng, không chọn được ai, và không
    một thông báo nào. Cùng bài học v9.27 (màn hình khóa chặt hơn việc đang làm).
    Chỉ trả ba trường cần cho ô chọn — không phải lương, không phải hồ sơ. */
-router.get('/nhanvien', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'phieuchi'), async (req, res) => {
+router.get('/nhanvien', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'phieuchi'), async (req, res) => {
   try {
     const pool = await getPool();
     /* 🔴 NhanVien KHÔNG có cột `BoPhan` — chỉ có `BoPhanID`; tên nằm ở bảng BoPhan (payroll.js và
@@ -983,7 +987,7 @@ async function chanPhieuChiKem(pool, phieuChiId) {
   const cq = await laCapChuyenQuy(pool, r.PhieuThuKemID);   // v7.95: gọi đúng tên loại cặp
   return `Phiếu chi này do phiếu thu ${cq ? 'CHUYỂN QUỸ NỘI BỘ' : 'CHUYỂN THẲNG'} ${t ? t.SoPhieu : ''} sinh ra. Muốn sửa hoặc xóa thì thao tác trên phiếu thu đó — cả cặp sẽ đi cùng nhau.`;
 }
-router.put('/phieuchi/:id', requireAuth, requirePermission('CONGNO', 'edit'), requireChucNang('CONGNO', 'phieuchi'), async (req, res) => {
+router.put('/phieuchi/:id', requireAuth, requirePermission('SOQUY', 'edit'), requireChucNang('SOQUY', 'phieuchi'), async (req, res) => {
   const pool = await getPool();
   const b = req.body || {};
   const chan = await chanPhieuChiKem(pool, req.params.id);
@@ -1041,7 +1045,7 @@ router.put('/phieuchi/:id', requireAuth, requirePermission('CONGNO', 'edit'), re
   }
   res.json({ success: true });
 });
-router.delete('/phieuchi/:id', requireAuth, requirePermission('CONGNO', 'delete'), requireChucNang('CONGNO', 'phieuchi'), async (req, res) => {
+router.delete('/phieuchi/:id', requireAuth, requirePermission('SOQUY', 'delete'), requireChucNang('SOQUY', 'phieuchi'), async (req, res) => {
   const pool = await getPool();
   const chan = await chanPhieuChiKem(pool, req.params.id);   // v6.54
   if (chan) return res.status(400).json({ success: false, message: chan });
@@ -1851,7 +1855,7 @@ async function tinhSoQuy(pool) {
   quy.forEach(q => { q.soDu = Math.round((q.dauKy + q.thu - q.chi + (q.giaiNganVay || 0)) * 100) / 100; });
   return { quy, coNH };
 }
-router.get('/soquy', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'soquy'), async (req, res) => {
+router.get('/soquy', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'soquy'), async (req, res) => {
   const pool = await getPool();
   const kq = await tinhSoQuy(pool);
   res.json({
@@ -1966,7 +1970,7 @@ async function duLieuSoQuy(pool, opt) {
   };
 }
 
-router.get('/soquy/chitiet', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'soquy'), async (req, res) => {
+router.get('/soquy/chitiet', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'soquy'), async (req, res) => {
   try {
     const pool = await getPool();
     res.json({ success: true, data: await duLieuSoQuy(pool, {
@@ -2165,7 +2169,7 @@ router.get('/congnogiacong/chitiet', requireAuth, requirePermission('CONGNO', 'v
    chi lam mot viec: gate quyen roi goi docChungTu(). Them loai chung tu moi thi sua utils/chungTu.js,
    KHONG sua o day — sua mot ben la lech ngay.
    ================================================================================================ */
-router.get('/chungtu', requireAuth, requirePermission('CONGNO', 'view'), async (req, res) => {
+router.get('/chungtu', requireAuth, requirePermissionAny(['CONGNO', 'SOQUY'], 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const kq = await docChungTu(pool, req.query.loai, req.query.id);
@@ -2970,7 +2974,7 @@ async function duLieuSoKeToan(pool, opt) {
   };
 }
 
-router.get('/so-ke-toan', requireAuth, requirePermission('CONGNO', 'view'), async (req, res) => {
+router.get('/so-ke-toan', requireAuth, requirePermissionAny(['CONGNO', 'SOQUY'], 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const loai = req.query.loai === 'ncc' ? 'ncc' : 'kh';
@@ -2990,7 +2994,7 @@ router.get('/so-ke-toan', requireAuth, requirePermission('CONGNO', 'view'), asyn
   }
 });
 
-router.get('/export', requireAuth, requirePermission('CONGNO', 'view'), async (req, res) => {
+router.get('/export', requireAuth, requirePermissionAny(['CONGNO', 'SOQUY'], 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     /* v7.32: them 2 nhanh 'phieuthu' / 'phieuchi' — xuat THANG danh sach chung tu, khong kem cong no.

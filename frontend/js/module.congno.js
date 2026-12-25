@@ -1,29 +1,45 @@
 // Phan he QUAN LY CONG NO (v6.23): Phieu thu / Phieu chi / Cong no khach hang / Cong no NCC / Dieu chinh
+/* v11.58 (Nguyen 25/12/2026: "thêm phân hệ Sổ Quỹ chuyển chức năng phiếu thu, phiếu chi, sổ quỹ, khoản vay ngân hàng trong quản lý
+   công nợ sang"): CÙNG FILE NÀY phục vụ HAI phân hệ — SOQUY (phieuthu, phieuchi, soquy, khoanvay) và CONGNO (congnokh, congnoncc,
+   congnogiacong, dieuchinh). Không tách file: mã dùng chung (danh mục dm, in phiếu, sổ chi tiết, chứng từ) sẽ thành hai bản (§0.2).
+   window.ModuleSoQuy = ModuleCongNo.soQuy (app.js đăng ký mã SOQUY). Quyền đọc theo phân hệ ĐANG MỞ (maPhanHe trong render). */
 window.ModuleCongNo = (function () {
   let activeTab = 'phieuthu';
+  const TAB_SOQUY = ['phieuthu', 'phieuchi', 'soquy', 'khoanvay'];   // v11.58: bốn tab thuộc phân hệ Sổ quỹ
   let container, currentUser;
   let dm = { khachHang: [], ncc: [], nhaGiaCong: [], taiKhoan: [], nganHang: [], nhanVien: [] };
 
+  /* v11.58: tab của phân hệ CONGNO — phiếu thu/chi, sổ quỹ, khoản vay đã sang SOQUY (getTabsSoQuy). */
   function getTabs() {
     return [
-      { key: 'phieuthu', label: 'Phiếu thu' },
-      { key: 'phieuchi', label: 'Phiếu chi' },
       { key: 'congnokh', label: 'Công nợ khách hàng' },
       { key: 'congnoncc', label: 'Công nợ nhà cung cấp' },
       // v7.53 (migration_v691): phải trả lấy từ chính Bảng lương gia công / in thêu (SL NHẬN × đơn giá).
       { key: 'congnogiacong', label: 'Công nợ nhà gia công / in thêu' },
-      { key: 'dieuchinh', label: 'Điều chỉnh công nợ' },
+      { key: 'dieuchinh', label: 'Điều chỉnh công nợ' }
+    ];
+  }
+  /* v11.58: tab của phân hệ SOQUY (mã chức năng giữ nguyên — migration_v942 chỉ đổi ModuleCode của 4 dòng ChucNang). */
+  function getTabsSoQuy() {
+    return [
+      { key: 'phieuthu', label: 'Phiếu thu' },
+      { key: 'phieuchi', label: 'Phiếu chi' },
       { key: 'soquy', label: 'Sổ quỹ' },
       // v11.21 (Nguyen: "vậy theo dõi các khoản vay ở đâu"): danh sách + lịch trả từng khoản vay.
       { key: 'khoanvay', label: '🏦 Khoản vay ngân hàng' }
     ];
   }
 
-  async function render(el, user, tabKey) {
+  async function render(el, user, tabKey, maPhanHe) {
     container = el; currentUser = user;
     if (tabKey) activeTab = tabKey;
-    const rawPerm = user.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true } : (user.permissions.CONGNO || {});
-    const perm = effectivePerm(user, 'CONGNO', activeTab, rawPerm);
+    /* v11.58: quyền đọc theo phân hệ đang mở — SOQUY cho 4 tab quỹ, CONGNO cho phần công nợ; không truyền thì suy từ tab.
+       Mở CONGNO với tab quỹ (bookmark cũ #CONGNO/phieuthu) ⇒ về Công nợ khách hàng; mở SOQUY với tab công nợ ⇒ về Phiếu thu. */
+    const ma = maPhanHe || (TAB_SOQUY.includes(activeTab) ? 'SOQUY' : 'CONGNO');
+    if (ma === 'CONGNO' && TAB_SOQUY.includes(activeTab)) activeTab = 'congnokh';
+    if (ma === 'SOQUY' && !TAB_SOQUY.includes(activeTab)) activeTab = 'phieuthu';
+    const rawPerm = user.isAdmin ? { canView: true, canCreate: true, canEdit: true, canDelete: true } : (user.permissions[ma] || {});
+    const perm = effectivePerm(user, ma, activeTab, rawPerm);
     container.innerHTML = '<div id="cnBody"><div class="empty-hint">Đang tải...</div></div>';
 
     // Danh mục dùng chung cho mọi tab (tải lại mỗi lần render để không hiện danh mục cũ).
@@ -56,6 +72,52 @@ window.ModuleCongNo = (function () {
   const HINH_THUC = ['Tiền mặt', 'Chuyển khoản'];
   // v6.54: chỉ PHIẾU THU có thêm hình thức này (phiếu chi không tự chuyển thẳng cho ai được).
   const HT_CHUYEN_THANG = 'Chuyển thẳng';
+  /* ---- v11.58: CHUYỂN QUỸ NỘI BỘ nằm NGAY TRONG phiếu thu (Loại đối tượng) và phiếu chi (Chi cho) — không còn nút riêng.
+     Nguyen 25/12: "phần chuyển quỹ nội bộ không làm chức năng riêng mà làm cả 2 trong phiếu thu và phiếu chi".
+     Vẫn đi ĐÚNG route POST /api/congno/chuyenquy (v7.95: backend sinh CẶP phiếu chi + thu buộc nhau, kiểm tài khoản thật, chặn cùng quỹ)
+     — form chỉ gom tham số. Ở phiếu THU: phiếu này là quỹ ĐÍCH (Hình thức + số TK), ô thêm = quỹ NGUỒN. Ở phiếu CHI: phiếu này là
+     quỹ NGUỒN, ô thêm = quỹ ĐÍCH. thamSoChuyenQuy là hàm THUẦN (bộ kiểm chạy thật). */
+  const NHAN_CHUYEN_QUY = 'Chuyển quỹ nội bộ';
+  const LOI_SUA_CQ = 'Cặp phiếu chuyển quỹ nội bộ không sửa trực tiếp được — xoá PHIẾU THU của cặp (phiếu chi đi kèm tự mất) rồi lập lại.';
+  function oQuyHtml(pre, loaiMacDinh, nh) {
+    const ds = nh || dm.nganHang || [];
+    const optNH = ds.map(t => `<option value="${t.TaiKhoanNHID}"${t.MacDinh ? ' selected' : ''}>${escapeHtml(t.TenNganHang + ' — ' + t.SoTaiKhoan + (t.ChuTaiKhoan ? ' (' + t.ChuTaiKhoan + ')' : ''))}</option>`).join('');
+    return `<select name="${pre}Loai" id="${pre}Loai">
+        <option value="TienMat"${loaiMacDinh === 'TienMat' ? ' selected' : ''}>Quỹ tiền mặt (két)</option>
+        <option value="NganHang"${loaiMacDinh === 'NganHang' ? ' selected' : ''}>Tài khoản ngân hàng</option>
+      </select>
+      <select name="${pre}TaiKhoanNHID" id="${pre}NH" style="margin-top:6px;"><option value="">-- chọn tài khoản ngân hàng --</option>${optNH}</select>`;
+  }
+  /* Ô số tài khoản chỉ có nghĩa khi quỹ là NGÂN HÀNG — ẩn/hiện theo ô loại (pattern v6.24). */
+  function ganDongBoQuy(modal, pre) {
+    const oL = modal.querySelector('#' + pre + 'Loai'), oN = modal.querySelector('#' + pre + 'NH');
+    if (!oL || !oN) return;
+    const dongBo = () => { const hien = oL.value === 'NganHang'; oN.style.display = hien ? '' : 'none'; if (!hien) oN.value = ''; };
+    oL.addEventListener('change', dongBo);
+    dongBo();
+  }
+  /* THUẦN: gom tham số cho POST /chuyenquy. nguon / dich = { loai: 'TienMat'|'NganHang', tknh }. Trả { loi } khi thiếu số TK ngân hàng,
+     hai quỹ là một, hay số tiền ≤ 0 (backend chặn lại lần nữa — đây để người dùng thấy ngay). */
+  function thamSoChuyenQuy(chung, nguon, dich) {
+    const q = (o, nhan) => {
+      const loai = o && o.loai === 'NganHang' ? 'NganHang' : 'TienMat';
+      const tknh = loai === 'NganHang' ? String((o && o.tknh) || '') : '';
+      if (loai === 'NganHang' && !tknh) return { loi: 'Chọn NGÂN HÀNG cho ' + nhan + ' thì phải chọn số tài khoản.' };
+      return { loai, tknh };
+    };
+    const n = q(nguon, 'quỹ nguồn'); if (n.loi) return { loi: n.loi };
+    const d = q(dich, 'quỹ đích'); if (d.loi) return { loi: d.loi };
+    if (n.loai === d.loai && n.tknh === d.tknh) return { loi: 'Quỹ nguồn và quỹ đích đang là cùng một quỹ — chọn hai quỹ khác nhau.' };
+    if (!(Number(chung && chung.soTien) > 0)) return { loi: 'Số tiền phải lớn hơn 0.' };
+    return { ngay: chung.ngay, soTien: chung.soTien, tuLoai: n.loai, tuTaiKhoanNHID: n.tknh || null,
+      denLoai: d.loai, denTaiKhoanNHID: d.tknh || null, dienGiai: String((chung && chung.dienGiai) || '').trim() };
+  }
+  async function guiChuyenQuy(b) {
+    const kq = await apiPost('/api/congno/chuyenquy', b);
+    const d = (kq && kq.data) || {};
+    toast(`Đã lập cặp phiếu chuyển quỹ: ${d.soPhieuChi || ''} (trừ ${d.tuQuy || ''}) và ${d.soPhieuThu || ''} (cộng ${d.denQuy || ''}).`, 'success', 6000);
+    return d;
+  }
   /* v6.25: PHIẾU THU chỉ hiện tài khoản thuộc loại "Thu", PHIẾU CHI chỉ hiện loại "Chi"
      (loại khai "Cả hai" thì hiện ở cả 2). Khai ở Danh mục → Loại tài khoản, cột "Dùng cho phiếu".
      Backend cũng chặn lại khi lưu, không chỉ ẩn trên form. */
@@ -370,10 +432,7 @@ window.ModuleCongNo = (function () {
         ${searchBoxHtml()}
         ${khoiLocNgayHtml('pt', kyThu)}
         ${perm.canCreate ? '<button class="btn" id="btnAddThu">+ Tạo phiếu thu</button>' : ''}
-        ${/* v7.95: CHUYỂN QUỸ NỘI BỘ. Đặt ở đây (tab Phiếu thu) vì cặp phiếu do backend sinh ra lấy
-             PHIẾU THU làm vế chủ — xóa phiếu thu là mất cả cặp, còn vế chi thì không xóa/sửa lẻ được.
-             Người dùng cần tìm nó ở đúng nơi họ sẽ phải quay lại để xóa. */''}
-        ${perm.canCreate ? '<button class="btn small secondary" id="btnChuyenQuy" title="Rút tiền từ ngân hàng về két, hoặc chuyển khoản giữa 2 tài khoản">🔄 Chuyển quỹ nội bộ</button>' : ''}
+        ${/* v11.58: nút "Chuyển quỹ nội bộ" riêng (v7.95) đã bỏ — chọn ngay trong form phiếu thu (Loại đối tượng) hoặc phiếu chi (Chi cho). */''}
         ${/* v7.32: xuất chi tiết PHIẾU THU ra Excel. Dùng CHUNG route /api/congno/export của công nợ
              (chỉ khác tham số) nên định dạng file, đầu trang, kẻ bảng đồng nhất với các file kia. */''}
         <button class="btn small secondary" id="btnXuatThu">⬇️ Xuất Excel</button>
@@ -408,8 +467,7 @@ window.ModuleCongNo = (function () {
     if (coLocThu) body.querySelector('#btnXuatThu').title = 'Xuất TOÀN BỘ phiếu thu — KHÔNG áp lọc ngày đang chọn';
     const btn = body.querySelector('#btnAddThu');
     if (btn) btn.addEventListener('click', () => formPhieuThu(null, perm));
-    const btnCQ = body.querySelector('#btnChuyenQuy');   // v7.95
-    if (btnCQ) btnCQ.addEventListener('click', () => formChuyenQuy(perm));
+    /* v11.58: không còn nút chuyển quỹ riêng — xem formPhieuThu / formPhieuChi (loại "Chuyển quỹ nội bộ"). */
     body.querySelectorAll('.act-in').forEach(b => b.addEventListener('click', () =>
       inPhieuThuChi(rows.find(r => String(r.PhieuThuID) === b.dataset.id), 'Thu')));
     noiDaySoPhieu(body, () => renderPhieuThu(perm));   // v6.56: bấm số phiếu xem chi tiết
@@ -422,85 +480,9 @@ window.ModuleCongNo = (function () {
     }));
   }
 
-  /* ================================================================================================
-     v7.95 — FORM CHUYỂN QUỸ NỘI BỘ. MỘT form, backend sinh CẶP phiếu chi + phiếu thu.
-
-     Không cho khai hai phiếu rời ở đây, và cũng không mở đường "chỉ ghi một vế": một vế đứng lẻ là
-     quỹ lệch đúng bằng số tiền đó và không còn dấu vết để truy. Đó chính là tình trạng trước v7.95
-     khi phải gõ tay hai phiếu.
-
-     Sửa: KHÔNG sửa được (backend chặn). Muốn đổi thì xóa phiếu thu — phiếu chi đi kèm tự mất — rồi
-     lập lại. Nói thẳng điều đó ngay trên form để người dùng không mất công đi tìm nút Sửa.
-     ================================================================================================ */
-  async function formChuyenQuy(perm) {
-    if (!perm.canCreate) return;
-    const nh = (dm.nganHang || []);
-    const optNH = (macDinh) => nh.map(t => `<option value="${t.TaiKhoanNHID}"${macDinh && t.MacDinh ? ' selected' : ''}>${escapeHtml(t.TenNganHang + ' — ' + t.SoTaiKhoan + (t.ChuTaiKhoan ? ' (' + t.ChuTaiKhoan + ')' : ''))}</option>`).join('');
-    const oQuy = (pre, loaiMacDinh) => `
-      <select name="${pre}Loai" id="${pre}Loai">
-        <option value="TienMat"${loaiMacDinh === 'TienMat' ? ' selected' : ''}>Quỹ tiền mặt (két)</option>
-        <option value="NganHang"${loaiMacDinh === 'NganHang' ? ' selected' : ''}>Tài khoản ngân hàng</option>
-      </select>
-      <select name="${pre}TaiKhoanNHID" id="${pre}NH" style="margin-top:6px;">
-        <option value="">-- chọn tài khoản ngân hàng --</option>${optNH(true)}
-      </select>`;
-    const modal = openModal(`
-      <h3>🔄 Chuyển quỹ nội bộ</h3>
-      <p class="empty-hint" style="text-align:left;">Tiền <b>đổi chỗ giữa hai quỹ của mình</b>, không phải thu hay chi của công ty:
-        rút tiền từ ngân hàng về két, hoặc chuyển khoản giữa hai tài khoản.
-        Hệ thống sinh <b>1 phiếu chi</b> (trừ quỹ nguồn) và <b>1 phiếu thu</b> (cộng quỹ đích) buộc vào nhau.
-        <br>⚠️ Cặp phiếu này <b>không sửa trực tiếp</b> được. Cần đổi thì xóa phiếu thu (phiếu chi đi kèm tự mất) rồi lập lại.</p>
-      <form id="fCQ">
-        <div class="form-grid">
-          <div class="form-row"><label>Ngày *</label><input type="date" name="ngay" required value="${homNayISO()}"></div>
-          <div class="form-row"><label>Số tiền *</label><input type="number" step="1" min="1" name="soTien" required placeholder="VD: 50000000"></div>
-          <div class="form-row"><label>TỪ quỹ (bị trừ) *</label>${oQuy('tu', 'NganHang')}</div>
-          <div class="form-row"><label>ĐẾN quỹ (được cộng) *</label>${oQuy('den', 'TienMat')}</div>
-          <div class="form-row" style="grid-column:1/-1;"><label>Diễn giải thêm</label><input name="dienGiai" placeholder="VD: rút tiền trả lương công nhân"></div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn secondary" id="cqDong">Đóng</button>
-          <button type="submit" class="btn">💾 Lập cặp phiếu</button>
-        </div>
-      </form>`);
-    /* Ô chọn tài khoản ngân hàng chỉ có nghĩa khi quỹ là NGÂN HÀNG — ẩn/hiện theo ô loại, giống
-       pattern đã dùng cho ô số tài khoản của phiếu thu/chi (v6.24). */
-    function dongBo(pre) {
-      const oL = modal.querySelector('#' + pre + 'Loai');
-      const oN = modal.querySelector('#' + pre + 'NH');
-      const hien = oL.value === 'NganHang';
-      oN.style.display = hien ? '' : 'none';
-      if (!hien) oN.value = '';
-    }
-    ['tu', 'den'].forEach(pre => {
-      const oL = modal.querySelector('#' + pre + 'Loai');
-      oL.addEventListener('change', () => dongBo(pre));
-      dongBo(pre);
-    });
-    modal.querySelector('#cqDong').addEventListener('click', closeModal);
-    modal.querySelector('#fCQ').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
-      const b = {
-        ngay: f.get('ngay'), soTien: f.get('soTien'),
-        tuLoai: f.get('tuLoai'), tuTaiKhoanNHID: f.get('tuTaiKhoanNHID') || null,
-        denLoai: f.get('denLoai'), denTaiKhoanNHID: f.get('denTaiKhoanNHID') || null,
-        dienGiai: f.get('dienGiai') || ''
-      };
-      /* Chặn ngay ở đây cho người dùng thấy lỗi tức thì; backend VẪN kiểm lại y hệt (không tin
-         client) — xem POST /chuyenquy. */
-      if (b.tuLoai === b.denLoai && String(b.tuTaiKhoanNHID || '') === String(b.denTaiKhoanNHID || '')) {
-        toast('Quỹ nguồn và quỹ đích đang là cùng một quỹ — chọn hai quỹ khác nhau.', 'error'); return;
-      }
-      try {
-        const kq = await apiPost('/api/congno/chuyenquy', b);
-        const d = kq.data || {};
-        closeModal();
-        toast(`Đã lập ${d.soPhieuChi || ''} (trừ ${d.tuQuy || ''}) và ${d.soPhieuThu || ''} (cộng ${d.denQuy || ''}).`, 'success');
-        renderPhieuThu(perm);
-      } catch (err) { toast(err.message, 'error'); }
-    });
-  }
+  /* v11.58: hộp "Chuyển quỹ nội bộ" riêng của v7.95 đã bỏ (Nguyen 25/12: "không làm chức năng riêng mà làm cả 2 trong phiếu thu và
+     phiếu chi"). Phần dựng ô chọn quỹ + gom tham số nay là oQuyHtml / ganDongBoQuy / thamSoChuyenQuy / guiChuyenQuy ở đầu file,
+     dùng chung cho formPhieuThu và formPhieuChi; route POST /chuyenquy giữ nguyên. */
 
   /* ==============================================================================================
      v11.19 — KHOẢN VAY NGÂN HÀNG gắn vào phiếu thu / phiếu chi (Nguyen 22/12/2026).
@@ -649,6 +631,9 @@ window.ModuleCongNo = (function () {
               ${/* v11.19: THU TỪ VAY. Hình thức quyết tiền về đâu: Tiền mặt → két, Chuyển khoản → TK,
                    Chuyển thẳng + NCC → trả thẳng nhà cung cấp (không qua quỹ). */''}
               <option value="VayNganHang" ${isEdit && row.LoaiDoiTuong === 'VayNganHang' ? 'selected' : ''}>🏦 Vay ngân hàng (thu từ vay / giải ngân)</option>
+              ${/* v11.58: CHUYỂN QUỸ NỘI BỘ — tiền từ quỹ khác của mình chuyển VÀO quỹ của phiếu này (rút ngân hàng về két…).
+                   Đứng CUỐI để khi sửa phiếu cặp (LaChuyenQuy, LoaiDoiTuong = 'Khac') nó thắng option "Khác" cũng đang selected. */''}
+              <option value="ChuyenQuy" ${isEdit && Number(row.LaChuyenQuy) === 1 ? 'selected' : ''}>🔄 Chuyển quỹ nội bộ (tiền từ quỹ khác chuyển vào)</option>
             </select></div>
           ${/* v11.20 (Nguyen: "sao ko làm hàng ngang, 1 bên trống 1 bên kéo mãi"): ô này TRÙM CẢ HAI CỘT
                của .form-grid — không thì khối "tạo khoản vay mới" (có lưới 2 cột riêng) bị nhét vào
@@ -663,7 +648,11 @@ window.ModuleCongNo = (function () {
           <div class="form-row" id="thuONcc" style="display:none;"><label>Nhà cung cấp *</label>
             <select name="nccId" id="thuNcc"><option value="">-- chọn nhà cung cấp --</option>${opt(dm.ncc, 'NCC_ID', 'TenNCC', isEdit ? (row.NCC_ID || '') : '')}</select>
             <div class="empty-hint" style="margin-top:2px;">Công nợ NCC nhóm theo <b>nhà cung cấp đã chọn</b> (không theo tên gõ tay) — bắt buộc chọn.</div></div>
-          <div class="form-row"><label>Tên khách / người nộp *</label>
+          ${/* v11.58: ô quỹ NGUỒN khi chọn "Chuyển quỹ nội bộ" (quỹ ĐÍCH = Hình thức + số TK của chính phiếu này). */''}
+          <div class="form-row" id="thuOCQ" style="display:none;grid-column:1 / -1;"><label>TỪ quỹ (bị trừ) *</label>${oQuyHtml('cqTu', 'NganHang')}
+            <div class="empty-hint" style="margin-top:2px;">Tiền <b>đổi chỗ giữa hai quỹ của mình</b>, không phải thu của công ty. Quỹ <b>nhận</b> = Hình thức bên dưới (Tiền mặt → két, Chuyển khoản → tài khoản đã chọn).
+              Lưu xong hệ thống sinh <b>1 phiếu chi</b> (trừ quỹ nguồn) + <b>1 phiếu thu</b> (cộng quỹ đích) buộc vào nhau; cặp này không sửa trực tiếp — xoá phiếu thu rồi lập lại.</div></div>
+          <div class="form-row" id="thuOTen"><label>Tên khách / người nộp *</label>
             <input name="tenDoiTuong" id="thuTen" required value="${escapeHtml(isEdit ? (row.TenDoiTuong || '') : '')}" placeholder="Gõ đúng tên khách như trên phiếu bán hàng">
             <div class="empty-hint" id="thuTenTT" style="margin-top:2px;">Công nợ khách hàng nhóm theo <b>TÊN KHÁCH</b> — phải gõ giống tên trên phiếu bán hàng mới trừ đúng nợ.</div></div>
           ${/* v6.24.5: chỉ hiện PHIẾU XUẤT CỦA CHÍNH KHÁCH ĐANG CHỌN (trước liệt kê tất cả, rất dễ
@@ -671,7 +660,7 @@ window.ModuleCongNo = (function () {
           <div class="form-row"><label>Phiếu xuất kho của khách này (nếu thu cho 1 phiếu)</label>
             <select name="phieuBHID" id="thuPhieuBH"></select>
             <div class="empty-hint" id="thuPhieuBHTT" style="margin-top:2px;"></div></div>
-          <div class="form-row"><label>Tài khoản thu</label>
+          <div class="form-row" id="thuOTK"><label>Tài khoản thu</label>
             ${oTaiKhoanHtml('Thu', isEdit ? row.TaiKhoanID : '')}</div>
           <div class="form-row"><label>Số tiền *</label><input type="number" name="soTien" step="0.01" min="0" required value="${isEdit ? row.SoTien : ''}"></div>
           <div class="form-row"><label>Hình thức</label><select name="hinhThuc" id="thuHT">${/* value đặt rõ ràng: nhãn có thêm chữ "(không qua quỹ)" nên KHÔNG được để trình duyệt lấy nhãn làm giá trị */''}${[...HINH_THUC, HT_CHUYEN_THANG].map(h => `<option value="${escapeHtml(h)}" ${isEdit && row.HinhThuc === h ? 'selected' : ''}>${h}${h === HT_CHUYEN_THANG ? ' (không qua quỹ)' : ''}</option>`).join('')}</select></div>
@@ -770,15 +759,35 @@ window.ModuleCongNo = (function () {
       const v = (__dsVay || []).find(x => String(x.KhoanVayID) === selVay.value);
       if (v) { modal.querySelector('#thuTen').value = v.TenKhoanVay; if (chkVayMoi) { chkVayMoi.checked = false; khoiVayMoi.style.display = 'none'; } }
     });
+    /* v11.58: ô quỹ nguồn của nhánh chuyển quỹ. */
+    const oCQ = modal.querySelector('#thuOCQ'), oTenThu = modal.querySelector('#thuOTen'), oTKThu = modal.querySelector('#thuOTK');
+    ganDongBoQuy(modal, 'cqTu');
     function dongBoLoaiThu() {
       const l = selLoai.value;
       const laNcc = l === 'NhaCungCap';
       const laVay = l === 'VayNganHang';
-      oKH.style.display = (laNcc || laVay) ? 'none' : '';
+      const laCQ = l === 'ChuyenQuy';
+      /* v11.58: chuyển quỹ — ẩn khách / NCC / phiếu BH / tài khoản thu / tên; tên = nhãn cố định (ô bị ẩn vẫn required);
+         không cho "Chuyển thẳng" (chuyển quỹ phải vào một quỹ của mình). */
+      if (oCQ) oCQ.style.display = laCQ ? '' : 'none';
+      if (oTenThu) oTenThu.style.display = laCQ ? 'none' : '';
+      if (oTKThu) oTKThu.style.display = laCQ ? 'none' : '';
+      const oTenInp = modal.querySelector('#thuTen');
+      if (laCQ) oTenInp.value = NHAN_CHUYEN_QUY; else if (oTenInp.value === NHAN_CHUYEN_QUY) oTenInp.value = '';
+      Array.from(selHT.options).forEach(o => { if (o.value === HT_CHUYEN_THANG) o.disabled = laCQ; });
+      oKH.style.display = (laNcc || laVay || laCQ) ? 'none' : '';
       oNcc.style.display = laNcc ? '' : 'none';
       // Gán phiếu bán hàng chỉ có nghĩa với khoản thu CỦA KHÁCH.
-      if (oPhieuBH) oPhieuBH.style.display = (laNcc || laVay) ? 'none' : '';
+      if (oPhieuBH) oPhieuBH.style.display = (laNcc || laVay || laCQ) ? 'none' : '';
       dongBoVay();
+      if (laCQ) {
+        modal.querySelector('#thuKH').value = '';
+        modal.querySelector('#thuPhieuBH').value = '';
+        modal.querySelector('#thuNcc').value = '';
+        const sTK = modal.querySelector('[name="taiKhoanId"]'); if (sTK) sTK.value = '';
+        if (selHT.value === HT_CHUYEN_THANG) { selHT.value = HINH_THUC[0]; dongBoCT(); }
+        return;
+      }
       if (laVay) {
         modal.querySelector('#thuKH').value = '';
         modal.querySelector('#thuPhieuBH').value = '';
@@ -820,6 +829,16 @@ window.ModuleCongNo = (function () {
         // v6.54: đối tượng nhận tiền khi chuyển thẳng (backend tự sinh phiếu chi tương ứng)
         ctNccId: fd.get('ctNccId') || null, ctTaiKhoanChiId: fd.get('ctTaiKhoanChiId') || null
       };
+      /* v11.58: CHUYỂN QUỸ NỘI BỘ — vế THU (phiếu này) là quỹ ĐÍCH, ô "TỪ quỹ" là quỹ NGUỒN. Đi ĐÚNG route /chuyenquy, không POST /phieuthu. */
+      if (payload.loaiDoiTuong === 'ChuyenQuy') {
+        if (isEdit) { toast(LOI_SUA_CQ, 'error'); return; }
+        const b = thamSoChuyenQuy({ ngay: payload.ngay, soTien: payload.soTien, dienGiai: payload.dienGiai || '' },
+          { loai: fd.get('cqTuLoai'), tknh: fd.get('cqTuTaiKhoanNHID') },
+          { loai: payload.hinhThuc === 'Chuyển khoản' ? 'NganHang' : 'TienMat', tknh: payload.taiKhoanNHID });
+        if (b.loi) { toast(b.loi, 'error'); return; }
+        try { await guiChuyenQuy(b); closeModal(); renderPhieuThu(perm); } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
       /* v11.19: thu từ vay — chọn khoản có sẵn HOẶC khai khoản mới (backend tạo + sinh lịch). */
       if (payload.loaiDoiTuong === 'VayNganHang' && !isEdit) {
         const taoMoi = !!(chkVayMoi && chkVayMoi.checked);
@@ -922,7 +941,7 @@ window.ModuleCongNo = (function () {
 
   function formPhieuChi(row, perm) {
     const isEdit = !!row;
-    const loai = isEdit ? (row.LoaiDoiTuong || 'NhaCungCap') : 'NhaCungCap';
+    const loai = isEdit ? (Number(row.LaChuyenQuy) === 1 ? 'ChuyenQuy' : (row.LoaiDoiTuong || 'NhaCungCap')) : 'NhaCungCap';   // v11.58: cặp chuyển quỹ hiện đúng loại
     const modal = openModal(`
       <h3>${isEdit ? 'Sửa phiếu chi ' + escapeHtml(row.SoPhieu) : 'Tạo phiếu chi'}</h3>
       <form id="fChi">
@@ -934,6 +953,8 @@ window.ModuleCongNo = (function () {
               <option value="NhaGiaCong" ${loai === 'NhaGiaCong' ? 'selected' : ''}>Nhà gia công / in thêu</option>
               <option value="NhanVien" ${loai === 'NhanVien' ? 'selected' : ''}>Nhân viên</option>
               <option value="Khac" ${loai === 'Khac' ? 'selected' : ''}>Khác</option>
+              ${/* v11.58: CHUYỂN QUỸ NỘI BỘ — tiền từ quỹ của phiếu chi này chuyển SANG quỹ khác của mình (két → ngân hàng, TK này → TK kia). */''}
+              <option value="ChuyenQuy" ${loai === 'ChuyenQuy' ? 'selected' : ''}>🔄 Chuyển quỹ nội bộ (chuyển sang quỹ khác của mình)</option>
               ${/* v11.19: TRẢ NỢ VAY — tích kỳ lãi/gốc, backend sinh MỘT phiếu chi cho các kỳ đã tích. */''}
               <option value="TraNoVay" ${loai === 'TraNoVay' ? 'selected' : ''}>🏦 Trả nợ vay ngân hàng (lãi / gốc theo kỳ)</option>
             </select></div>
@@ -949,6 +970,10 @@ window.ModuleCongNo = (function () {
               <select name="taiKhoanGocId" class="o-ky"><option value="">-- không vào chi phí --</option>${tkTheoPhieu('Chi').map(t => `<option value="${t.TaiKhoanID}">${escapeHtml(t.MaTK + ' - ' + t.TenTK)}</option>`).join('')}</select>
               <div class="empty-hint" style="margin-top:2px;">Lưu xong hệ thống lập <b>hai phiếu chi</b>: phiếu <b>lãi</b> theo ô "Tài khoản chi" ở trên (chi phí lãi vay), phiếu <b>gốc</b> theo ô này. Chọn "Chỉ lãi" hoặc "Chỉ gốc" thì một phiếu.</div></div>
           </div>
+          ${/* v11.58: ô quỹ ĐÍCH khi chọn "Chuyển quỹ nội bộ" (quỹ NGUỒN = Hình thức + số TK của chính phiếu chi này). */''}
+          <div class="form-row" id="chiOCQ" style="display:none;grid-column:1 / -1;"><label>ĐẾN quỹ (được cộng) *</label>${oQuyHtml('cqDen', 'TienMat')}
+            <div class="empty-hint" style="margin-top:2px;">Tiền <b>đổi chỗ giữa hai quỹ của mình</b>, không phải chi của công ty. Quỹ <b>bị trừ</b> = Hình thức bên dưới (Tiền mặt → két, Chuyển khoản → tài khoản đã chọn).
+              Lưu xong hệ thống sinh <b>1 phiếu chi</b> (trừ quỹ nguồn) + <b>1 phiếu thu</b> (cộng quỹ đích) buộc vào nhau; cặp này không sửa trực tiếp — xoá phiếu thu của cặp rồi lập lại.</div></div>
           <div class="form-row" id="oNCC"><label>Nhà cung cấp</label>
             <select name="nccId" id="chiNCC"><option value="">-- không chọn --</option>${opt(dm.ncc, 'NCC_ID', 'TenNCC', isEdit ? row.NCC_ID : '')}</select>
             <div class="empty-hint" style="margin-top:2px;">Chọn NCC thì tiền này mới trừ vào <b>công nợ nhà cung cấp</b>.</div></div>
@@ -981,8 +1006,8 @@ window.ModuleCongNo = (function () {
               <input type="number" name="truLuongNam" id="chiTLNam" min="2000" max="2100" style="width:90px;">
             </div>
             <div class="empty-hint" style="margin-top:2px;">Mặc định theo ngày chi. Bảng lương tháng này sẽ tự cộng số tạm ứng — <b>không phải gõ tay</b>.</div></div>
-          <div class="form-row"><label>Tên đối tượng nhận</label><input name="tenDoiTuong" id="chiTen" value="${escapeHtml(isEdit ? (row.TenDoiTuong || '') : '')}"></div>
-          <div class="form-row"><label>Tài khoản chi (quyết định có tính chi phí KD)</label>
+          <div class="form-row" id="chiOTen"><label>Tên đối tượng nhận</label><input name="tenDoiTuong" id="chiTen" value="${escapeHtml(isEdit ? (row.TenDoiTuong || '') : '')}"></div>
+          <div class="form-row" id="chiOTK"><label>Tài khoản chi (quyết định có tính chi phí KD)</label>
             ${oTaiKhoanHtml('Chi', isEdit ? row.TaiKhoanID : '')}</div>
           <div class="form-row"><label>Số tiền *</label><input type="number" name="soTien" step="0.01" min="0" required value="${isEdit ? row.SoTien : ''}"></div>
           <div class="form-row"><label>Hình thức</label><select name="hinhThuc" id="chiHT">${HINH_THUC.map(h => `<option ${isEdit && row.HinhThuc === h ? 'selected' : ''}>${h}</option>`).join('')}</select></div>
@@ -1029,10 +1054,20 @@ window.ModuleCongNo = (function () {
       }
       veKyVay(modal, selVayChi.value);
     });
+    ganDongBoQuy(modal, 'cqDen');   // v11.58
     const dongBoO = () => {
       const l = modal.querySelector('#chiLoai').value;
       const oNCC = modal.querySelector('#oNCC'), oNGC = modal.querySelector('#oNGC');
       const oNV = modal.querySelector('#oNV'), oLoaiNV = modal.querySelector('#oLoaiNV'), oTL = modal.querySelector('#oTruLuong');
+      /* v11.58: chuyển quỹ — hiện ô quỹ đích, ẩn tên người nhận + tài khoản chi (cặp phiếu không vào chi phí, không vào công nợ). */
+      const laCQ = l === 'ChuyenQuy';
+      const oCQ = modal.querySelector('#chiOCQ'), oTenChi = modal.querySelector('#chiOTen'), oTKChi = modal.querySelector('#chiOTK');
+      if (oCQ) oCQ.style.display = laCQ ? '' : 'none';
+      if (oTenChi) oTenChi.style.display = laCQ ? 'none' : '';
+      if (oTKChi) oTKChi.style.display = laCQ ? 'none' : '';
+      const oTenInp = modal.querySelector('#chiTen');
+      if (laCQ) { oTenInp.value = NHAN_CHUYEN_QUY; const sTK = modal.querySelector('[name="taiKhoanId"]'); if (sTK) sTK.value = ''; }
+      else if (oTenInp.value === NHAN_CHUYEN_QUY) oTenInp.value = '';
       dongBoVayChi(l === 'TraNoVay');
       oNCC.style.display = l === 'NhaCungCap' ? '' : 'none';
       oNGC.style.display = l === 'NhaGiaCong' ? '' : 'none';
@@ -1089,6 +1124,16 @@ window.ModuleCongNo = (function () {
         nhanVienId: fd.get('nhanVienId') || null, loaiChiNV: fd.get('loaiChiNV') || null,
         truLuongThang: fd.get('truLuongThang') || null, truLuongNam: fd.get('truLuongNam') || null
       };
+      /* v11.58: CHUYỂN QUỸ NỘI BỘ — vế CHI (phiếu này) là quỹ NGUỒN, ô "ĐẾN quỹ" là quỹ ĐÍCH. Đi ĐÚNG route /chuyenquy, không POST /phieuchi. */
+      if (payload.loaiDoiTuong === 'ChuyenQuy') {
+        if (isEdit) { toast(LOI_SUA_CQ, 'error'); return; }
+        const b = thamSoChuyenQuy({ ngay: payload.ngay, soTien: payload.soTien, dienGiai: payload.dienGiai || '' },
+          { loai: payload.hinhThuc === 'Chuyển khoản' ? 'NganHang' : 'TienMat', tknh: payload.taiKhoanNHID },
+          { loai: fd.get('cqDenLoai'), tknh: fd.get('cqDenTaiKhoanNHID') });
+        if (b.loi) { toast(b.loi, 'error'); return; }
+        try { await guiChuyenQuy(b); closeModal(); renderPhieuChi(perm); } catch (err) { toast(err.message, 'error'); }
+        return;
+      }
       if (payload.loaiDoiTuong === 'NhanVien' && !payload.nhanVienId) {
         toast('Chi cho nhân viên thì phải chọn nhân viên.', 'error'); return;
       }
@@ -2763,5 +2808,13 @@ window.ModuleCongNo = (function () {
     });
   }
 
-  return { render, getTabs, soChiTietKH, nhanGuiMau, bangCongNoHtml, soChiTietQuy };   // v11.38: Dashboard bấm thẻ quỹ ⇒ sổ quỹ
+  /* v11.58: hai "mặt" của cùng một file. render của ModuleCongNo ép phân hệ CONGNO; soQuy.render ép SOQUY (app.js đăng ký
+     window.ModuleSoQuy = ModuleCongNo.soQuy). __kiem: hàm thuần cho bộ kiểm. */
+  const renderCongNo = (el, user, tabKey) => render(el, user, tabKey, 'CONGNO');
+  const __kiem = { thamSoChuyenQuy, TAB_SOQUY };
+  const soQuy = { render: (el, user, tabKey) => render(el, user, tabKey, 'SOQUY'), getTabs: getTabsSoQuy, __kiem };
+  /* Dòng return giữ PHẲNG (không ngoặc lồng) và kết bằng soChiTietQuy — ba bộ kiểm cũ canh hình dạng này. */
+  return { render: renderCongNo, getTabs, getTabsSoQuy, soQuy, __kiem, nhanGuiMau, bangCongNoHtml, soChiTietKH, soChiTietQuy };   // v11.38: Dashboard bấm thẻ quỹ ⇒ sổ quỹ
 })();
+/* v11.58: phân hệ Sổ quỹ dùng chung mã với Công nợ — app.js đăng ký { code: 'SOQUY', mod: window.ModuleSoQuy }. */
+window.ModuleSoQuy = window.ModuleCongNo.soQuy;

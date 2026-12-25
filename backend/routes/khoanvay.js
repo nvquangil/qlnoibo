@@ -24,6 +24,7 @@
 'use strict';
 const express = require('express');
 const { sql, getPool } = require('../db');
+/* v11.58: khoản vay thuộc phân hệ SỔ QUỸ (migration_v942) — gate bằng SOQUY/khoanvay; URL /api/khoanvay không đổi. */
 const { requireAuth, requirePermission, requireChucNang } = require('../middleware/auth');
 const C = require('../utils/congThucLai');
 
@@ -257,7 +258,7 @@ async function chenKy(tx, id, k) {
 /* ================================================================================================
    1. DANH SÁCH  (cũng là nguồn cho ô "chọn khoản vay" ở phiếu thu / phiếu chi)
    ================================================================================================ */
-router.get('/', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.get('/', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   try {
     const pool = await getPool();
     if (!(await canBang(pool, res))) return;
@@ -298,7 +299,7 @@ router.get('/', requireAuth, requirePermission('CONGNO', 'view'), requireChucNan
 /* ================================================================================================
    2. CHI TIẾT = khoản vay + lịch + các lần giải ngân
    ================================================================================================ */
-router.get('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.get('/:id(\\d+)', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   try {
     const pool = await getPool();
     if (!(await canBang(pool, res))) return;
@@ -320,7 +321,7 @@ router.get('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'view'), requi
 /* ================================================================================================
    3. XEM THỬ CÔNG THỨC — gõ tới đâu thấy số tới đó, KHÔNG ghi gì.
    ================================================================================================ */
-router.post('/thu-cong-thuc', requireAuth, requirePermission('CONGNO', 'view'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.post('/thu-cong-thuc', requireAuth, requirePermission('SOQUY', 'view'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const b = req.body || {};
   const loi = loiCongThuc(b.congThucLai);
   if (loi) return res.status(400).json({ success: false, message: loi });
@@ -341,7 +342,7 @@ router.post('/thu-cong-thuc', requireAuth, requirePermission('CONGNO', 'view'), 
 /* ================================================================================================
    4. TẠO KHOẢN VAY (không kèm phiếu thu — dùng khi khai lại khoản vay cũ đã giải ngân từ trước)
    ================================================================================================ */
-router.post('/', requireAuth, requirePermission('CONGNO', 'create'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.post('/', requireAuth, requirePermission('SOQUY', 'create'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   try {
     const pool = await getPool();
     if (!(await canBang(pool, res))) return;
@@ -359,7 +360,7 @@ router.post('/', requireAuth, requirePermission('CONGNO', 'create'), requireChuc
    Sinh lại là xoá sạch các kỳ, mà kỳ đã trả đang NỐI tới phiếu chi có thật ⇒ mất dấu tiền đã chi.
    Khi đó chỉ cho sửa phần không ảnh hưởng số: tên, số HĐ, tài khoản, nhắc trước, trạng thái, ghi chú.
    ================================================================================================ */
-router.put('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'edit'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.put('/:id(\\d+)', requireAuth, requirePermission('SOQUY', 'edit'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const b = req.body || {};
   const id = parseInt(req.params.id, 10);
   const pool = await getPool();
@@ -429,7 +430,7 @@ router.put('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'edit'), requi
 /* ================================================================================================
    6. XOÁ — chặn khi đã có đường tiền thật nối vào (phiếu thu giải ngân / phiếu chi trả nợ).
    ================================================================================================ */
-router.delete('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'delete'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.delete('/:id(\\d+)', requireAuth, requirePermission('SOQUY', 'delete'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const id = parseInt(req.params.id, 10);
   const pool = await getPool();
   if (!(await canBang(pool, res))) return;
@@ -459,7 +460,7 @@ router.delete('/:id(\\d+)', requireAuth, requirePermission('CONGNO', 'delete'), 
    🔴 Ô TRỐNG ≠ SỐ 0: rỗng ⇒ NULL ⇒ quay về số dự tính; gõ đúng 0 ⇒ ngân hàng miễn kỳ đó.
    ================================================================================================ */
 const rong = (v) => v === undefined || v === null || String(v).trim() === '';
-router.put('/:id(\\d+)/ky/:kyId(\\d+)', requireAuth, requirePermission('CONGNO', 'edit'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.put('/:id(\\d+)/ky/:kyId(\\d+)', requireAuth, requirePermission('SOQUY', 'edit'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const b = req.body || {};
   const pool = await getPool();
   if (!(await canBang(pool, res))) return;
@@ -490,7 +491,7 @@ router.put('/:id(\\d+)/ky/:kyId(\\d+)', requireAuth, requirePermission('CONGNO',
    · Ghi phiếu + đánh dấu kỳ trong MỘT giao dịch: hỏng nửa chừng là hai sổ nói hai chuyện.
    Chưa chạy migration_v935 (chưa tách lãi/gốc) thì chỉ nhận phan='cahai'.
    ================================================================================================ */
-router.post('/:id(\\d+)/tra', requireAuth, requirePermission('CONGNO', 'create'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.post('/:id(\\d+)/tra', requireAuth, requirePermission('SOQUY', 'create'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const b = req.body || {};
   const id = parseInt(req.params.id, 10);
   const pool = await getPool();
@@ -629,7 +630,7 @@ router.post('/:id(\\d+)/tra', requireAuth, requirePermission('CONGNO', 'create')
    9. BỎ ĐÁNH DẤU ĐÃ TRẢ — theo PHIẾU CHI: gỡ dấu ở mọi kỳ phiếu đó đã trả, rồi xoá phiếu.
    Để lại phiếu chi mồ côi là quỹ thiếu tiền mà sổ vay bảo chưa trả.
    ================================================================================================ */
-router.delete('/:id(\\d+)/tra/:pcId(\\d+)', requireAuth, requirePermission('CONGNO', 'delete'), requireChucNang('CONGNO', 'khoanvay'), async (req, res) => {
+router.delete('/:id(\\d+)/tra/:pcId(\\d+)', requireAuth, requirePermission('SOQUY', 'delete'), requireChucNang('SOQUY', 'khoanvay'), async (req, res) => {
   const id = parseInt(req.params.id, 10), pcId = parseInt(req.params.pcId, 10);
   const pool = await getPool();
   if (!(await canBang(pool, res))) return;

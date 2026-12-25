@@ -136,6 +136,16 @@ async function loadUserContext(userId) {
     }
   }
 
+  /* v11.58: ĐƯỜNG LÙI khi máy chủ CHƯA chạy migration_v942 (bảng Modules chưa có SOQUY): quyền SOQUY = quyền CONGNO, vì các route phiếu
+     thu / phiếu chi / sổ quỹ / khoản vay đã gate bằng SOQUY từ v11.58 — không có dòng này thì copy mã trước khi chạy migration là cả
+     kế toán mất phiếu thu/chi (§0.1-4). Modules ĐÃ có SOQUY thì KHÔNG đụng: nhóm không được cấp SOQUY là cố ý của quản trị. */
+  if (!isAdmin && !permissions.SOQUY && permissions.CONGNO) {
+    try {
+      const coMod = (await pool.request().query("SELECT 1 AS co FROM Modules WHERE ModuleCode = N'SOQUY'")).recordset.length > 0;
+      if (!coMod) permissions.SOQUY = Object.assign({}, permissions.CONGNO);
+    } catch (e) { /* bỏ qua — không vì đường lùi mà hỏng đăng nhập */ }
+  }
+
   /* ================================================================================================
      v9.59 — Nguyen 14/11/2026: "Bảng lương của tôi mặc định tự phân quyền cho user được gán mã nhân viên".
      v9.52 mới chỉ GHI DÒNG ghi đè riêng đúng lúc gắn (tạo / sửa user — routes/users.js moBangLuongCuaToi):
