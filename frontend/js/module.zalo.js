@@ -1402,59 +1402,90 @@ window.ModuleZalo = (function () {
     return mcn.bangCongNoHtml(d, d.ten, { choAnh: true });
   }
 
+  /* v11.59 (Nguyen 25/12/2026: "gửi công nợ cho khách thêm chọn thời gian từ ngày đến ngày xong mới bấm chụp ảnh gửi"):
+     hộp có TỪ NGÀY + ĐẾN NGÀY, bảng XEM TRƯỚC ngay trong hộp = đúng HTML sẽ chụp (ModuleCongNo.bangCongNoHtml), rồi mới 📸 Chụp ảnh gửi.
+     Số theo kỳ (dư đầu kỳ / phát sinh trong kỳ / dư cuối kỳ / còn nợ hiện tại) do soChiTietKH → catTheoKy (v8.87) cắt ở MÁY CHỦ qua
+     GET …/congno/du-lieu?tuNgay=&denNgay= — màn này không cắt, không cộng. Gửi dùng ĐÚNG số liệu đang xem (không lấy lại): đổi ngày là
+     bảng tải lại và nút gửi khoá cho tới khi có bảng mới. kyGuiCongNo là hàm THUẦN (bộ kiểm chạy thật). */
+  function kyGuiCongNo(tu, den, homNay) {
+    const hl = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+    const d = hl(den) ? String(den) : String(homNay || '');
+    const t = hl(tu) ? String(tu) : '';
+    if (t && t > d) return { loi: 'Từ ngày phải nhỏ hơn hoặc bằng đến ngày.' };
+    if (homNay && d > homNay) return { loi: 'Đến ngày không được sau hôm nay.' };
+    return { tu: t, den: d };
+  }
   function moGuiCongNo() {
     if (!ht || !tenKhachCua(ht)) { toast('Gắn khách hàng cho hội thoại này trước.', 'error'); return; }
     const hThread = ht;
     const d0 = new Date(); const pad = (n) => String(n).padStart(2, '0');
     const homNay = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`;
     const kh = tenKhachCua(ht);
+    const ddmmyyyy = (s) => { const x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return x ? `${x[3]}/${x[2]}/${x[1]}` : ''; };
     const m = openModal(`<h3>📊 Gửi ảnh công nợ — ${esc(kh)}</h3>
-      <div class="form-row"><label>Tính đến ngày</label><input type="date" id="zlCnNgay" value="${homNay}" max="${homNay}"></div>
-      ${/* v11.05: ẢNH luôn là SỔ CÔNG NỢ (chụp đúng bảng của màn Công nợ). Hai lựa chọn dưới đây
-           nay CHỈ áp cho file Excel tải về — để nhãn "Kiểu ảnh" là nói dối người dùng. */''}
-      <div class="empty-hint" style="text-align:left;margin-bottom:4px;">📸 <b>Ảnh gửi khách</b> là <b>sổ công nợ</b> — đúng bảng anh đang xem ở phân hệ Công nợ (từng chứng từ, luỹ kế, dòng gửi mẫu).</div>
-      <div class="form-row"><label>Kiểu file Excel</label>
-        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="tonghop" checked> <b>Tổng hợp</b> — một trang: tổng bán, đã thu, hàng trả, điều chỉnh, <b>còn nợ đến ngày</b> + diễn biến theo tháng <i>(chỉ ảnh hưởng file Excel)</i></label>
-        <label style="font-weight:normal;display:block;"><input type="radio" name="zlCnKieu" value="chitiet"> <b>Chi tiết</b> — sổ chi tiết công nợ (từng chứng từ, luỹ kế) + từng dòng hàng của phiếu bán + từng phiếu thu <i>(chỉ ảnh hưởng file Excel)</i></label></div>
-      <div class="form-row"><label>Lời nhắn gửi kèm</label><textarea id="zlCnChu" style="width:100%;min-height:90px;"></textarea></div>
-      <div class="empty-hint" style="text-align:left;">Số liệu lấy từ đúng sổ công nợ của phân hệ Công nợ (Bán + điều chỉnh − đã thu − hàng trả lại). File gửi vào ${ht.LaNhom ? '<b>NHÓM</b> — mọi người trong nhóm đều tải được' : 'hội thoại với khách'}.</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <label style="display:flex;flex-direction:column;font-size:12.5px;">Từ ngày<input type="date" id="zlCnTu" value="" max="${homNay}"></label>
+        <label style="display:flex;flex-direction:column;font-size:12.5px;">Đến ngày<input type="date" id="zlCnDen" value="${homNay}" max="${homNay}"></label>
+        <button type="button" class="btn small secondary" id="zlCnXemLai" title="Tải lại bảng theo kỳ đang chọn">👁️ Xem</button>
+      </div>
+      <div class="empty-hint" style="text-align:left;margin:4px 0;">Để trống <b>Từ ngày</b> = từ đầu. Chọn kỳ thì ảnh có <b>dư đầu kỳ</b>, phát sinh trong kỳ, <b>dư cuối kỳ</b> và còn nợ hiện tại — đúng bảng sổ công nợ của phân hệ Công nợ. Xem bảng dưới đây rồi mới bấm chụp gửi.</div>
+      <div id="zlCnXem" style="margin:6px 0 10px;border:1px solid #dadce0;border-radius:8px;overflow:auto;max-height:46vh;background:#fff;padding:8px;"><span style="color:#9aa0a6;">đang tải bảng…</span></div>
+      <div class="form-row"><label>Lời nhắn gửi kèm</label><textarea id="zlCnChu" style="width:100%;min-height:70px;"></textarea></div>
+      <div class="form-row"><label>Kiểu file Excel <span style="font-weight:400;color:#5f6368;">(chỉ cho nút ⬇️ tải về; file tính <b>đến ngày</b>, không theo kỳ)</span></label>
+        <label style="font-weight:normal;display:inline-block;margin-right:12px;"><input type="radio" name="zlCnKieu" value="tonghop" checked> Tổng hợp</label>
+        <label style="font-weight:normal;display:inline-block;"><input type="radio" name="zlCnKieu" value="chitiet"> Chi tiết</label></div>
       <div class="modal-actions">
         <button type="button" class="btn secondary" id="zlCnHuy">Đóng</button>
-        <a class="btn secondary" id="zlCnTai" href="#" target="_blank" rel="noopener" title="Tải file về máy để xem trước (không bắt buộc)">⬇️ Tải Excel (mình xem)</a>
+        <a class="btn secondary" id="zlCnTai" href="#" target="_blank" rel="noopener" title="Tải file Excel về máy để xem (không gửi cho khách)">⬇️ Tải Excel (mình xem)</a>
         <span style="flex:1;"></span>
-        <button type="button" class="btn" id="zlCnGui">📨 Gửi ảnh cho khách qua Zalo</button></div>`);
-    const oNgay = m.querySelector('#zlCnNgay'), oChu = m.querySelector('#zlCnChu'), aTai = m.querySelector('#zlCnTai');
+        <button type="button" class="btn" id="zlCnGui" disabled>📸 Chụp ảnh gửi</button></div>`, { rong: true });
+    const oTu = m.querySelector('#zlCnTu'), oDen = m.querySelector('#zlCnDen'), oXem = m.querySelector('#zlCnXem');
+    const oChu = m.querySelector('#zlCnChu'), aTai = m.querySelector('#zlCnTai'), bGui = m.querySelector('#zlCnGui');
     const kieu = () => (m.querySelector('input[name="zlCnKieu"]:checked') || {}).value || 'tonghop';
-    const ddmmyyyy = (s) => { const x = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return x ? `${x[3]}/${x[2]}/${x[1]}` : ''; };
-    let chuTuSoan = false;
-    const capNhat = () => {
-      const ng = oNgay.value || homNay;
-      if (!chuTuSoan) oChu.value = `Em gửi anh/chị sổ công nợ tính đến ngày ${ddmmyyyy(ng)}. Anh/chị kiểm tra giúp em ạ.`;
-      aTai.href = API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID) + '/congno/excel?denNgay=' + encodeURIComponent(ng) + '&kieu=' + kieu();
-    };
+    let d = null, chuTuSoan = false, dangTai = 0;
     oChu.addEventListener('input', () => { chuTuSoan = true; });
-    oNgay.addEventListener('change', capNhat);
-    m.querySelectorAll('input[name="zlCnKieu"]').forEach(r => r.addEventListener('change', capNhat));
-    capNhat();
-    m.querySelector('#zlCnHuy').onclick = () => closeModal();
-    /* v10.96 — GỬI ẢNH, KHÔNG gửi Excel nữa (Nguyen 21/12/2026 chốt "thay hẳn Excel bằng ảnh").
-       Đường đi y hệt ảnh phiếu bán hàng: lấy số liệu → dựng HTML → guiAnhTuHtml() chụp và gửi.
-       POST /congno/gui (gửi Excel) CỐ Ý GIỮ LẠI ở máy chủ: nút ⬇️ bên cạnh vẫn tải Excel cho mình
-       xem, và nếu anh đổi ý thì lùi lại chỉ là đổi một lời gọi ở đây. */
-    m.querySelector('#zlCnGui').onclick = async () => {
-      const b = m.querySelector('#zlCnGui'); b.disabled = true; b.textContent = 'Đang dựng ảnh và gửi…';
+    const capNhatExcel = () => {
+      const ky = kyGuiCongNo(oTu.value, oDen.value, homNay);
+      aTai.href = API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID) + '/congno/excel?denNgay=' + encodeURIComponent(ky.den || oDen.value || homNay) + '&kieu=' + kieu();
+    };
+    async function taiXem() {
+      d = null; bGui.disabled = true;
+      const ky = kyGuiCongNo(oTu.value, oDen.value, homNay);
+      if (ky.loi) { oXem.innerHTML = `<span style="color:#c5221f;">${esc(ky.loi)}</span>`; return; }
+      const lan = ++dangTai;
+      oXem.innerHTML = '<span style="color:#9aa0a6;">đang tải bảng…</span>';
       try {
-        const ng = oNgay.value || homNay;
-        const d = (await apiGet(API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID)
-          + '/congno/du-lieu?denNgay=' + encodeURIComponent(ng) + '&kieu=' + kieu())).data;
-        if (!d) throw new Error('Không lấy được số liệu công nợ của khách này.');
-        const tenFile = 'SoCongNo_'
-          + boDau(String(d.ten || '')).replace(/[^\w]+/g, '_') + '_' + String(ng).replace(/-/g, '') + '.png';
+        const kq = (await apiGet(API + '/hoithoai/' + encodeURIComponent(hThread.ThreadID)
+          + '/congno/du-lieu?tuNgay=' + encodeURIComponent(ky.tu) + '&denNgay=' + encodeURIComponent(ky.den) + '&kieu=' + kieu())).data;
+        if (lan !== dangTai) return;   // người dùng đã đổi ngày trong lúc chờ — bỏ kết quả cũ
+        if (!kq) throw new Error('Không lấy được số liệu công nợ của khách này.');
+        d = kq;
+        oXem.innerHTML = htmlCongNoKhach(d);
+        if (!chuTuSoan) oChu.value = ky.tu
+          ? `Em gửi anh/chị sổ công nợ từ ngày ${ddmmyyyy(ky.tu)} đến ngày ${ddmmyyyy(ky.den)}: dư đầu kỳ ${fmtTien(d.duDauKy)} đ, dư cuối kỳ ${fmtTien(d.duCuoiKy)} đ. Anh/chị kiểm tra giúp em ạ.`
+          : `Em gửi anh/chị sổ công nợ tính đến ngày ${ddmmyyyy(ky.den)}: còn nợ ${fmtTien(d.duCuoiKy)} đ. Anh/chị kiểm tra giúp em ạ.`;
+        bGui.disabled = false;
+      } catch (e) { if (lan === dangTai) oXem.innerHTML = `<span style="color:#c5221f;">${esc(e.message)}</span>`; }
+    }
+    [oTu, oDen].forEach(o => o.addEventListener('change', () => { capNhatExcel(); taiXem(); }));
+    m.querySelectorAll('input[name="zlCnKieu"]').forEach(r => r.addEventListener('change', capNhatExcel));
+    m.querySelector('#zlCnXemLai').onclick = () => taiXem();
+    m.querySelector('#zlCnHuy').onclick = () => closeModal();
+    capNhatExcel();
+    taiXem();
+    /* Gửi ĐÚNG số liệu đang xem — đường đi y hệt ảnh phiếu bán hàng: HTML của ModuleCongNo → guiAnhTuHtml() chụp và gửi. */
+    bGui.onclick = async () => {
+      if (!d) { toast('Chưa có bảng để chụp — chọn kỳ rồi bấm 👁️ Xem.', 'error'); return; }
+      if (ht !== hThread) { toast('Đã chuyển sang hội thoại khác — không gửi.', 'error'); return; }
+      bGui.disabled = true; bGui.textContent = 'Đang dựng ảnh và gửi…';
+      try {
+        const tenFile = 'SoCongNo_' + boDau(String(d.ten || '')).replace(/[^\w]+/g, '_')
+          + (d.tuNgay ? '_' + String(d.tuNgay).replace(/-/g, '') : '') + '_' + String(d.denNgay || homNay).replace(/-/g, '') + '.png';
         await guiAnhTuHtml(htmlCongNoKhach(d), tenFile, oChu.value.trim());
         closeModal();
-        toast(`Đã gửi ảnh công nợ cho khách — còn nợ đến ${ddmmyyyy(ng)}: ${fmtTien(d.conNo)} đ (${d.soChungTu || 0} chứng từ).`, 'success');
+        toast(`Đã gửi ảnh công nợ cho khách — ${d.tuNgay ? 'dư cuối kỳ ' : 'còn nợ đến '}${ddmmyyyy(d.denNgay || homNay)}: ${fmtTien(d.duCuoiKy)} đ (${d.soChungTu || 0} chứng từ).`, 'success');
         doiXem('chat');
-      } catch (e) { b.disabled = false; b.textContent = '📨 Gửi ảnh cho khách qua Zalo'; toast(e.message, 'error'); }
+      } catch (e) { bGui.disabled = false; bGui.textContent = '📸 Chụp ảnh gửi'; toast(e.message, 'error'); }
     };
   }
 

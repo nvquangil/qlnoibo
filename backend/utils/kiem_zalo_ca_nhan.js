@@ -336,7 +336,7 @@ kiem('🔴 zalocanhan: POST /hoithoai/:tid/congno/gui dung Zc.guiTin voi buffer 
    "/congno/gui" để giải thích vì sao giữ route đó ở máy chủ — soi bản thô là đỏ oan (§2). */
 kiem('frontend v10.96: hop Gui ANH cong no (den ngay, tong hop/chi tiet, loi nhan) -> GET …/congno/du-lieu + guiAnhTuHtml; KHONG con goi POST …/congno/gui; nut o cot phai + link o dau chat; cong no hien tai co cache 2 phut + ↻',
   /function moGuiCongNo\(\)/.test(fZ) && /function htmlCongNoKhach\(d\)/.test(fZ)
-  && /\/congno\/du-lieu\?denNgay=/.test(fZS) && /guiAnhTuHtml\(htmlCongNoKhach\(d\)/.test(fZS)
+  && /\/congno\/du-lieu\?tuNgay=/.test(fZS) && /guiAnhTuHtml\(htmlCongNoKhach\(d\)/.test(fZS)   /* v11.59: URL co tuNgay truoc denNgay (phep kiem doi theo, §5) */
   && !/congno\/gui', \{ denNgay/.test(fZS)
   && /name="zlCnKieu" value="tonghop" checked/.test(fZ) && /class="btn small secondary zl-congno-gui"/.test(fZ) && /class="zl-congno-gui" style="font-size:12px;"/.test(fZ)
   && /const congNoTheoThread = new Map\(\)/.test(fZ) && /2 \* 60e3/.test(fZ) && /\/congno'\)\)\.data/.test(fZ));
@@ -354,6 +354,41 @@ kiem('v11.05 frontend: anh cong no van di qua guiAnhTuHtml, va BANG do ModuleCon
   fZS.indexOf('await guiAnhTuHtml(htmlCongNoKhach(d), tenFile, oChu.value.trim())') >= 0
   && fZS.indexOf('mcn.bangCongNoHtml(d, d.ten, { choAnh: true })') >= 0
   && fZ.indexOf('<th>Phát sinh</th>') < 0);
+
+/* ---- v11.59 (Nguyen 25/12: "gui cong no cho khach them chon thoi gian tu ngay den ngay xong moi bam chup anh gui") ---- */
+const fCN_ = doc('frontend', 'js', 'module.congno.js');
+kiem('v11.59 backend: soLieuCongNoKhach nhan tuNgay -> soChiTietKH(pool, ten, tuNgay, denNgay) (cat ky MOT cho: catTheoKy); tra tuNgay, duDauKy that, conNo = hom nay, duCuoiKy = den ngay',
+  /const tuNgay = \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(String\(\(opt && opt\.tuNgay\) \|\| ''\)\) \? String\(opt\.tuNgay\) : '';/.test(rCNS) && /const d = await soChiTietKH\(pool, ten, tuNgay, denNgay\);/.test(rCNS)
+  && /const t = tomTatCongNoKH\(rows, coKy \? d\.duCuoiKy : d\.conNo\);/.test(rCNS) && /conNo: lam2\(d\.conNo\), conNoDenNgay: t\.conNo, duDauKy: lam2\(d\.duDauKy \|\| 0\), duCuoiKy: lam2\(d\.duCuoiKy\),/.test(rCNS)
+  && /ten, kieu,\s*\n\s*tuNgay, denNgay,/.test(rCNS));
+kiem('v11.59 backend: route /congno/du-lieu chuyen tuNgay cua query vao soLieuCongNoKhach', /soLieuCongNoKhach\(pool, \{ ten: String\(kh\.TenKhachHang \|\| ''\)\.trim\(\), tuNgay: q\.tuNgay, denNgay: q\.denNgay, kieu: q\.kieu \}\)/.test(rZS));
+kiem('v11.59 module.congno: anh "den ngay" in CON NO DEN NGAY DO (duCuoiKy), khong in con no hom nay canh bang da cat', /Còn nợ: <b style="color:#c0392b;font-size:16px;">\$\{fmtNumber\(d\.duCuoiKy != null \? d\.duCuoiKy : d\.conNo\)\}<\/b> đ`/.test(fCN_));
+{
+  const mK = fZ.match(/  function kyGuiCongNo\(tu, den, homNay\) \{[\s\S]*?\n  \}/);
+  kiem('v11.59 frontend: ham thuan kyGuiCongNo cat duoc', !!mK);
+  if (mK) {
+    const vm = require('vm'); const ctx = vm.createContext({ String });
+    vm.runInContext(mK[0] + '\n;__k = kyGuiCongNo;', ctx);
+    const k = ctx.__k;
+    const a = k('2026-12-01', '2026-12-25', '2026-12-25');
+    kiem('kyGuiCongNo: tu <= den => {tu, den}', a.tu === '2026-12-01' && a.den === '2026-12-25' && !a.loi);
+    kiem('kyGuiCongNo: tu trong => tu = "" (tu dau), den trong => hom nay, tu sai dinh dang => bo', k('', '', '2026-12-25').tu === '' && k('', '', '2026-12-25').den === '2026-12-25' && k('bay', '2026-12-25', '2026-12-25').tu === '');
+    kiem('kyGuiCongNo: tu > den => loi; den sau hom nay => loi', /nhỏ hơn hoặc bằng/.test(k('2026-12-26', '2026-12-25', '2026-12-25').loi || '') && /sau hôm nay/.test(k('', '2026-12-26', '2026-12-25').loi || ''));
+  }
+}
+kiem('v11.59 frontend: hop co TU NGAY + DEN NGAY + bang XEM TRUOC (#zlCnXem) + nut "Chup anh gui" KHOA toi khi co bang; doi ngay => tai lai; URL du-lieu co tuNgay & denNgay',
+  /id="zlCnTu"/.test(fZ) && /id="zlCnDen"/.test(fZ) && /id="zlCnXem"/.test(fZ) && /id="zlCnGui" disabled>📸 Chụp ảnh gửi<\/button>/.test(fZ)
+  && /\[oTu, oDen\]\.forEach\(o => o\.addEventListener\('change', \(\) => \{ capNhatExcel\(\); taiXem\(\); \}\)\);/.test(fZS)
+  && /'\/congno\/du-lieu\?tuNgay=' \+ encodeURIComponent\(ky\.tu\) \+ '&denNgay=' \+ encodeURIComponent\(ky\.den\)/.test(fZS)
+  && /oXem\.innerHTML = htmlCongNoKhach\(d\);/.test(fZS) && /d = null; bGui\.disabled = true;/.test(fZS));
+{
+  const a = fZS.indexOf('bGui.onclick = async () => {');
+  const than = a > 0 ? fZS.slice(a, fZS.indexOf('\n    };', a)) : '';
+  kiem('v11.59 frontend: GUI dung so lieu DANG XEM (trong onclick khong apiGet lai), chan khi chua co bang / da doi hoi thoai; toast noi du cuoi ky',
+    a > 0 && !/apiGet\(/.test(than) && /if \(!d\) \{ toast\(/.test(than) && /if \(ht !== hThread\)/.test(than) && /fmtTien\(d\.duCuoiKy\)/.test(than) && /await guiAnhTuHtml\(htmlCongNoKhach\(d\), tenFile, oChu\.value\.trim\(\)\)/.test(than));
+}
+kiem('v11.59 frontend: loi nhan mac dinh theo ky (du dau ky / du cuoi ky) hoac den ngay (con no); Excel van chi "den ngay" va noi ro; khong con o zlCnNgay cu',
+  /dư đầu kỳ \$\{fmtTien\(d\.duDauKy\)\} đ, dư cuối kỳ \$\{fmtTien\(d\.duCuoiKy\)\} đ/.test(fZ) && /không theo kỳ/.test(fZ) && /congno\/excel\?denNgay=/.test(fZS) && !/id="zlCnNgay"/.test(fZS));
 
 kiem('frontend: cuoc goi ve bong bong "goi" (xam, nghieng), tin cu "sendBubbleMessage" doi luc ve; tin cuoi o danh sach cung doi', /const laGoi = \/call\/i\.test\(loai\) \|\| laChuCuocGoi\(t\.NoiDung\);/.test(fZ) && /\.zl-b\.goi\{/.test(fZ) && /chuTinCuoi\(h\.TinCuoi\)/.test(fZ));
 /* ---- v10.41: canh don dat → SSE 'don-dat-doi' (Nguyen 30/11: "luon luon dong bo don dat") ---- */

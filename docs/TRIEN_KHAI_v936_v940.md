@@ -10686,3 +10686,43 @@ quỹ, kiểm tài khoản thật). Phần việc là: (1) đổi chỗ chức n
 
 **Giả định để Nguyen bác**: (a) quyền SOQUY khởi đầu = bản sao CONGNO (không phải "ai cũng thấy"); (b) chuyển quỹ vẫn sinh **cặp** phiếu buộc
 nhau như v7.95 và vẫn không sửa trực tiếp; (c) menu Sổ quỹ đứng ngay trước Quản lý công nợ; (d) URL API giữ nguyên `/api/congno/...`.
+
+## §135. v11.59 — Zalo bán hàng › Gửi ảnh công nợ: chọn **từ ngày → đến ngày**, xem bảng trước, rồi mới **📸 Chụp ảnh gửi**
+
+> Nguyen 25/12/2026: *"zalo bán hàng: gửi công nợ cho khách thêm chọn thời gian từ ngày đến ngày xong mới bấm chụp ảnh gửi"*
+
+**Trước (v11.05)**: hộp chỉ có "Tính đến ngày", bấm gửi là chụp ngay (không thấy bảng trước). Máy chủ `soLieuCongNoKhach` gọi
+`soChiTietKH(pool, ten, '', denNgay)` — không có từ ngày, `duDauKy` luôn 0.
+
+**Nay**
+1. **Máy chủ** (`routes/congno.js` `soLieuCongNoKhach`): nhận thêm `tuNgay` ⇒ `soChiTietKH(pool, ten, tuNgay, denNgay)` — cắt kỳ, dư đầu/cuối kỳ
+   do `catTheoKy` (v8.87) làm, **một chỗ** cho màn Công nợ, sổ kế toán và ảnh Zalo (§0.2). Trả `tuNgay`, `duDauKy` thật, `duCuoiKy` = còn nợ
+   đến ngày, và `conNo` nay đúng nghĩa = **còn nợ hôm nay** (trước đây trường này bị gán số đến ngày; `conNoDenNgay` giữ số đó). Route
+   `/hoithoai/:tid/congno/du-lieu` chuyển `tuNgay` của query. `tu > den` ⇒ `catTheoKy` ném lỗi nhập liệu ⇒ 400.
+2. **Bảng** (`module.congno.js` `bangCongNoHtml`): bản ảnh "đến ngày" (không có từ ngày) in **còn nợ đến ngày đó** (`duCuoiKy`), không in
+   còn nợ hôm nay cạnh bảng đã cắt; không chọn ngày thì `duCuoiKy = conNo` nên màn hình không đổi. Có từ ngày ⇒ đúng khuôn v8.87: "Dư cuối
+   kỳ … · Còn nợ hiện tại …", dòng **DƯ ĐẦU KỲ** dưới cùng, chú thích đọc luỹ kế từ dưới lên.
+3. **Hộp gửi** (`module.zalo.js`): **Từ ngày** (trống = từ đầu) + **Đến ngày** (mặc định hôm nay, không quá hôm nay) + 👁️ Xem; **bảng xem trước**
+   ngay trong hộp = đúng HTML sẽ chụp; đổi ngày là bảng tải lại và nút **📸 Chụp ảnh gửi** khoá tới khi có bảng mới (kết quả về muộn của kỳ
+   cũ bị bỏ). Gửi dùng **đúng số liệu đang xem**, không lấy lại. Lời nhắn mặc định theo kỳ ("từ ngày … đến ngày …: dư đầu kỳ …, dư cuối kỳ …")
+   hoặc đến ngày ("còn nợ …"). Tên file `SoCongNo_<khách>_<từ>_<đến>.png`. Nút ⬇️ Tải Excel giữ nguyên, **vẫn tính đến ngày** (không theo
+   kỳ) và ghi rõ trên hộp — Excel chi tiết có 3 sheet, cắt theo kỳ là bản khác, chưa làm. `kyGuiCongNo` là hàm thuần (chặn từ > đến, đến
+   sau hôm nay).
+4. **Bộ kiểm** `kiem_zalo_ca_nhan.js`: phép kiểm v10.96 ghim URL `du-lieu?denNgay=` đổi theo (§5) thành `du-lieu?tuNgay=`; thêm khối v11.59:
+   chạy thật `kyGuiCongNo`, máy chủ truyền `tuNgay` tới `soChiTietKH`, route chuyển query, hộp có hai ô ngày + bảng xem trước + nút khoá, onclick
+   không `apiGet` lại, lời nhắn theo kỳ, không còn ô `zlCnNgay` cũ. Kết quả **5 đỏ cũ** không đổi. 21 bộ kiểm 0 lỗi. Trình duyệt (stub API):
+   mở hộp ⇒ bảng tải với đến-ngày hôm nay, nút khoá rồi mở; chọn từ ngày ⇒ bảng có DƯ ĐẦU KỲ + "Dư cuối kỳ · Còn nợ hiện tại"; từ > đến ⇒
+   báo lỗi, không gọi máy chủ; bấm chụp ⇒ `guiAnhTuHtml` nhận đúng HTML đang xem, tên file có hai mốc.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (8 file, có backend ⇒ restart) → Ctrl+F5 → Zalo bán hàng › hội thoại đã gắn khách › 💰 Nợ › link/nút gửi.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Mở hộp gửi công nợ | bảng sổ công nợ hiện ngay (đến hôm nay), nút 📸 sáng |
+| 2 | Chọn Từ ngày 01/12 → Đến ngày 25/12 | bảng tải lại: chỉ chứng từ trong kỳ, dòng DƯ ĐẦU KỲ dưới cùng, "Dư cuối kỳ … · Còn nợ hiện tại …"; lời nhắn tự đổi |
+| 3 | Từ ngày > Đến ngày | dòng đỏ trong khung bảng, nút 📸 khoá, không gọi máy chủ |
+| 4 | 📸 Chụp ảnh gửi | ảnh vào hội thoại đúng như bảng đang xem; toast "dư cuối kỳ 25/12: … đ (n chứng từ)" |
+| 5 | Màn Công nợ › Công nợ KH › sổ chi tiết (không chọn ngày) | "Còn nợ: …" vẫn như cũ (duCuoiKy = conNo) |
+
+**Giả định để Nguyen bác**: (a) Excel tải về vẫn "đến ngày", chưa theo kỳ; (b) lời nhắn mặc định nêu dư đầu/cuối kỳ; (c) không có nút
+"Xem" tách rời bước gửi — bảng tự tải khi đổi ngày, nút 👁️ chỉ để tải lại tay.

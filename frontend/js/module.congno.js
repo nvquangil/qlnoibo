@@ -1298,7 +1298,9 @@ window.ModuleCongNo = (function () {
     const dongSo = coKyThat
       ? `Dư cuối kỳ: <b style="color:#c0392b;font-size:16px;">${fmtNumber(d.duCuoiKy)}</b> đ
          <span style="color:#5f6368;margin-left:14px;">Còn nợ hiện tại: <b>${fmtNumber(d.conNo)}</b> đ</span>`
-      : `Còn nợ: <b style="color:#c0392b;font-size:16px;">${fmtNumber(d.conNo)}</b> đ`;
+      /* v11.59: ảnh "đến ngày" (không có từ ngày) in số CÒN NỢ ĐẾN NGÀY ĐÓ = duCuoiKy (soLieuCongNoKhach nay trả conNo = hôm nay);
+         không chọn ngày thì duCuoiKy = conNo nên màn hình không đổi. */
+      : `Còn nợ: <b style="color:#c0392b;font-size:16px;">${fmtNumber(d.duCuoiKy != null ? d.duCuoiKy : d.conNo)}</b> đ`;
     const oSo = (r) => (o.choAnh ? `<b>${escapeHtml(r.SoPhieu || '')}</b>` : oSoPhieu(r));
     const bang = `
       <table><thead><tr><th>Ngày</th><th>Loại</th><th>Số phiếu</th><th>Phát sinh</th><th>Thanh toán</th><th>Còn nợ lũy kế</th><th>Diễn giải</th></tr></thead>

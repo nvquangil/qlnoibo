@@ -431,7 +431,8 @@ router.get('/hoithoai/:tid/congno/du-lieu', BAO_VE, async (req, res) => {
     /* Máy chủ mới copy thiếu routes\congno.js thì nói THẲNG phải copy file nào, không để màn trắng (§0.1-4). */
     if (typeof soLieuCongNoKhach !== 'function') return res.status(503).json({ success: false, message: 'routes/congno.js trên máy chủ chưa có soLieuCongNoKhach — copy lại backend\\routes\\congno.js (v10.96) rồi pm2 restart.' });
     const q = req.query || {};
-    const d = await soLieuCongNoKhach(pool, { ten: String(kh.TenKhachHang || '').trim(), denNgay: q.denNgay, kieu: q.kieu });
+    /* v11.59: + tuNgay — kỳ từ ngày → đến ngày cho ảnh gửi khách; cắt kỳ ở congno.js (catTheoKy), route chỉ chuyển tham số. */
+    const d = await soLieuCongNoKhach(pool, { ten: String(kh.TenKhachHang || '').trim(), tuNgay: q.tuNgay, denNgay: q.denNgay, kieu: q.kieu });
     res.json({ success: true, data: d });
   } catch (e) { loi(res, e, e.ma); }
 });

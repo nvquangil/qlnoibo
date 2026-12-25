@@ -2722,10 +2722,14 @@ async function soLieuCongNoKhach(pool, opt) {
   const ten = String((opt && opt.ten) || '').trim();
   if (!ten) throw new Error('Thiếu tên khách.');
   const denNgay = /^\d{4}-\d{2}-\d{2}$/.test(String((opt && opt.denNgay) || '')) ? String(opt.denNgay) : '';
+  /* v11.59 (Nguyen 25/12: ảnh công nợ gửi Zalo "chọn thời gian từ ngày đến ngày"): + tuNgay. Cắt kỳ, dư đầu / cuối kỳ do soChiTietKH →
+     catTheoKy (v8.87) — MỘT chỗ cắt cho màn Công nợ, sổ kế toán và ảnh Zalo. tu > den ⇒ catTheoKy ném lỗi nhập liệu (route trả 400). */
+  const tuNgay = /^\d{4}-\d{2}-\d{2}$/.test(String((opt && opt.tuNgay) || '')) ? String(opt.tuNgay) : '';
   const kieu = (opt && opt.kieu) === 'tonghop' ? 'tonghop' : 'chitiet';
-  const d = await soChiTietKH(pool, ten, '', denNgay);
+  const d = await soChiTietKH(pool, ten, tuNgay, denNgay);
   const rows = Array.isArray(d.rows) ? d.rows : [];
-  const t = tomTatCongNoKH(rows, denNgay ? d.duCuoiKy : d.conNo);
+  const coKy = !!(tuNgay || denNgay);
+  const t = tomTatCongNoKH(rows, coKy ? d.duCuoiKy : d.conNo);
   /* DATE qua useUTC = nửa đêm UTC ⇒ cắt chuỗi ISO là ĐÚNG ngày. KHÔNG dùng toLocaleDateString ở
      máy chủ (múi giờ tiến trình khác múi giờ người xem là lệch một ngày — bài học §5 về DATE). */
   const ngayChuoi = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10));
@@ -2737,8 +2741,10 @@ async function soLieuCongNoKhach(pool, opt) {
      chụp bảng công nợ. Hai kiểu tổng hợp/chi tiết chỉ còn dùng cho FILE EXCEL tải về. */
   return {
     ten, kieu,
-    tuNgay: '', denNgay,
-    conNo: t.conNo, duDauKy: 0, duCuoiKy: lam2(d.duCuoiKy),
+    tuNgay, denNgay,
+    /* v11.59: conNo = còn nợ HÔM NAY (đúng nghĩa trường conNo của soChiTietKH — bangCongNoHtml in "Còn nợ hiện tại" khi có kỳ);
+       duCuoiKy = còn nợ đến `denNgay` (= conNo khi không chọn ngày); duDauKy = luỹ kế trước `tuNgay` (0 khi không chọn). */
+    conNo: lam2(d.conNo), conNoDenNgay: t.conNo, duDauKy: lam2(d.duDauKy || 0), duCuoiKy: lam2(d.duCuoiKy),
     soChungTu: t.soChungTu,
     ban: t.ban, dieuChinh: t.dieuChinh, daThu: t.daThu, traLai: t.traLai,
     theoThang: t.theoThang,
