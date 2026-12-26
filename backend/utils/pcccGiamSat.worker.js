@@ -49,11 +49,13 @@ const nhatKy = (m) => bao({ kieu: 'nhatky', m });
 
 /* Vùng loại trừ: hộp theo TỶ LỆ 0..1, so bằng TÂM của hộp phát hiện — y hệt bản Python cũ, để hai
    bản cho cùng kết quả nếu sau này quay lại phương án A. */
-function trongVungLoaiTru(hop, zones, W, H) {
+/* v11.61: z[4] (tuỳ chọn) = lớp bị bỏ ('SMOKE' | 'FIRE'). Vùng có lớp chỉ bỏ phát hiện CÙNG lớp — "chỉ KHÓI" thì LỬA thật trong vùng vẫn báo.
+   Không lớp = bỏ mọi phát hiện như trước. */
+function trongVungLoaiTru(hop, zones, W, H, loai) {
   if (!zones || !zones.length) return false;
   const cx = ((hop[0] + hop[2]) / 2) / W;
   const cy = ((hop[1] + hop[3]) / 2) / H;
-  return zones.some(z => cx >= z[0] && cx <= z[2] && cy >= z[1] && cy <= z[3]);
+  return zones.some(z => (!z[4] || z[4] === loai) && cx >= z[0] && cx <= z[2] && cy >= z[1] && cy <= z[3]);
 }
 
 function ghiAtomic(duongDan, buf) {
@@ -96,7 +98,7 @@ async function xetMotCamera(muc) {
 
   const sharp = require('sharp');
   const mt = await sharp(r.buf, { failOn: 'none' }).metadata();
-  const giuLai = ds.filter(d => !trongVungLoaiTru(d.hop, cam.IgnoreZones, mt.width || 1, mt.height || 1));
+  const giuLai = ds.filter(d => !trongVungLoaiTru(d.hop, cam.IgnoreZones, mt.width || 1, mt.height || 1, d.loai));
 
   const co = { FIRE: giuLai.filter(d => d.loai === 'FIRE'), SMOKE: giuLai.filter(d => d.loai === 'SMOKE') };
   for (const loai of ['FIRE', 'SMOKE']) muc.lienTiep[loai] = co[loai].length ? muc.lienTiep[loai] + 1 : 0;

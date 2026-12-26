@@ -215,10 +215,11 @@ def suy_luan(frame, nguong):
             ra.append((loai, float(b.conf[0]), (x1, y1, x2, y2)))
     return ra
 
-def trong_vung_loai_tru(hop, zones, w, h):
+def trong_vung_loai_tru(hop, zones, w, h, loai=None):
+    # v11.61: z[4] (tuy chon) = lop bi bo ('SMOKE' | 'FIRE') - cung luat voi pcccGiamSat.worker.js trongVungLoaiTru
     cx = ((hop[0] + hop[2]) / 2) / w
     cy = ((hop[1] + hop[3]) / 2) / h
-    return any(z[0] <= cx <= z[2] and z[1] <= cy <= z[3] for z in zones)
+    return any((len(z) < 5 or z[4] == loai) and z[0] <= cx <= z[2] and z[1] <= cy <= z[3] for z in zones)
 
 # ------------------------------------------------------------------ ảnh & webhook
 def ghi_atomic(duong_dan, anh):
@@ -310,7 +311,7 @@ class LuongCamera(threading.Thread):
                     except Exception as e: log.error('%s: snapshot: %s', self.cam['ten'], e)
 
                 try:
-                    ph = [p for p in suy_luan(frame, self.cam['nguong']) if not trong_vung_loai_tru(p[2], self.cam['zones'], w, h)]
+                    ph = [p for p in suy_luan(frame, self.cam['nguong']) if not trong_vung_loai_tru(p[2], self.cam['zones'], w, h, p[0])]
                 except Exception as e:
                     self.tt['loi'] = f'suy luận: {e}'; log.error('%s: suy luận: %s', self.cam['ten'], e); continue
                 self.tt['khungDaXet'] += 1

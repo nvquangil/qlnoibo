@@ -10778,3 +10778,40 @@ chạy lại; cấu hình `gomPhut` kẹp; giamSat gom (UPDATE đếm, xoá 2 �
 
 **Giả định để Nguyen bác**: (a) cửa sổ gom 60 phút; (b) vùng loại trừ nới 3 % mỗi cạnh; (c) tôi không tự chạy script sửa dữ liệu — anh chạy
 sau khi chép (chạy trước thì dòng ghi tiếp bằng mã cũ lại lệch).
+
+## §137. v11.61 — Vùng loại trừ **theo lớp** (chỉ bỏ KHÓI, LỬA thật vẫn báo) + AI tự động lỗi phải **nhìn thấy được**
+
+> Nguyen 26/12/2026: *"AI phải bấm hỏi AI mới chạy. nếu loại bỏ vùng đó, khi có khói thật, lửa thật ở vùng đó có báo được không"*
+
+**Trả lời thẳng**: với vùng loại trừ cũ — **không**. Vùng bỏ mọi phát hiện có tâm nằm trong đó, không phân biệt khói/lửa, không phân biệt độ tin cậy;
+cháy thật ở đó camera này sẽ im, chỉ camera khác còn thấy mới báo. Vì thế v11.61 cho vùng mang **lớp**:
+- `IgnoreZones` nhận phần tử thứ 5 tuỳ chọn `'SMOKE' | 'FIRE'` (`chuanZones` chuẩn hoá, bỏ nhãn lạ); không nhãn = bỏ mọi lớp như trước — dữ liệu cũ
+  không đổi nghĩa. Worker (`trongVungLoaiTru(hop, zones, W, H, loai)`) chỉ bỏ phát hiện **cùng lớp** với nhãn của vùng; Python worker ngoài
+  cũng sửa cho cùng luật (`loai=None` = chỉ khớp vùng không nhãn — hướng an toàn).
+- Lịch sử › 🚫 Loại trừ vùng này: mở hộp chọn, **mặc định chỉ bỏ lớp của cảnh báo đó** (ca Kênh 2: chỉ bỏ KHÓI ⇒ **lửa thật ở đó vẫn báo**); "bỏ
+  mọi phát hiện" phải tự chọn và được nói rõ là mù hẳn. Hộp ≥ 50 % khung vẫn cảnh báo "gần như tắt phần phát hiện đó".
+- Tab Camera: ô vùng ghi "N vùng (k chỉ khói, j chỉ lửa)"; hộp vẽ vùng có ô "Vùng mới: bỏ mọi / chỉ KHÓI / chỉ LỬA", nhãn vẽ trên canvas, chip
+  liệt kê có lớp; vùng cũ giữ nguyên khi sửa (`z.slice()` giữ phần tử thứ 5).
+
+**AI "phải bấm Hỏi AI mới chạy"**: AI tự động vẫn chạy ở `phatSauKhiGhi` cho cảnh báo **không khớp mẫu**, nhưng khi lỗi (hết giờ 15 s, chưa khoá,
+SDK, JSON) chỉ ghi `pm2 logs` rồi báo to (fail-open) — Lịch sử không có dòng 🤖 nào ⇒ nhìn như không chạy. Nay: lỗi ghi **"AI lỗi (báo như thường):
+…"** vào `AIKetLuan` của dòng (hiện ở Ghi chú) và `tt.aiCuoi`; Kênh báo hiện "AI tự động lần gần nhất: OK (x s) / LỖI: …"; dòng trạng thái giám sát
+cũng ghi. Hết giờ mặc định **15 → 25 s** (kẹp 5..90): mô hình có ảnh qua mạng xưởng hay quá 15 s. Gọi điện/Telegram chậm thêm tương ứng — ghi rõ
+trên ô. Nếu hoá ra Kênh báo đang **tắt** AI thì cũng thấy ngay ở đó.
+
+**Bộ kiểm** `kiem_pccc.js` mục 21: chạy thật `chuanZones` (cắt ra, vm) với nhãn hợp lệ / lạ / vùng 4 số; worker có tham số `loai` và điều kiện
+`(!z[4] || z[4] === loai)`; call site truyền `d.loai`; Python đổi theo; route nhận `loai`; UI hộp chọn lớp (`pcLtLop`), mặc định lớp của cảnh báo;
+`ghiAILoi` + `tt.aiCuoi`; hết giờ 25/90 (phép kiểm v11.54 đổi theo, §5); catch vẫn rơi xuống `phatTatCa` (fail-open giữ nguyên). 21 bộ kiểm 0 lỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (restart) → Ctrl+F5. Không migration (vùng lưu trong cột JSON cũ). Nếu đã bấm "Loại trừ vùng này" ở v11.60
+cho Kênh 2 thì vào tab Camera › Vùng loại trừ xoá vùng đó rồi thêm lại kiểu "chỉ KHÓI".
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Lịch sử › dòng KHÓI › 🚫 Loại trừ vùng này | hộp chọn, mặc định "Chỉ bỏ qua KHÓI — LỬA thật vẫn báo"; Thêm ⇒ Camera "1 vùng (1 chỉ khói)" |
+| 2 | Đốt giấy trong vùng đó | vẫn báo LỬA (popup/Telegram) |
+| 3 | Khói giả trong vùng | không ghi dòng nào |
+| 4 | Kênh báo | "AI tự động lần gần nhất: …" — OK kèm giây, hoặc LỖI kèm lý do; ô chờ AI 25 s |
+| 5 | Cảnh báo mới khi AI lỗi | vẫn báo to; Ghi chú có "🤖 AI lỗi (báo như thường): …" |
+
+**Giả định để Nguyen bác**: (a) mặc định hộp chọn là "chỉ bỏ lớp của cảnh báo"; (b) 25 s chờ AI; (c) vùng cũ (không nhãn) giữ nghĩa cũ.

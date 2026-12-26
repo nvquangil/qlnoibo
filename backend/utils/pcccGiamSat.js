@@ -232,6 +232,15 @@ async function ghiCanhBao(pool, m) {
     ThoiGianPhatHien: luc };
 }
 
+/* v11.61 (Nguyen 26/12: "AI phải bấm hỏi AI mới chạy"): AI tự động lỗi (hết giờ, chưa khoá, SDK, JSON) trước đây chỉ vào pm2 log ⇒ Lịch sử không
+   có dòng 🤖 nào, nhìn như AI không chạy. Nay ghi "AI lỗi (báo như thường): …" vào AIKetLuan của dòng + tt.aiCuoi cho màn Kênh báo. Fail-open giữ. */
+async function ghiAILoi(pool, cb, e) {
+  const chu = ('AI lỗi (báo như thường): ' + String((e && e.message) || e)).slice(0, 500);
+  tt.aiCuoi = { luc: new Date().toISOString().slice(0, 19), ok: false, chu };
+  try { if (await coCotV941(pool)) await pool.request().input('id', sql.Int, cb.Id).input('ai', sql.NVarChar(500), chu).query('UPDATE CanhBaoChay SET AIKetLuan = @ai WHERE Id = @id'); }
+  catch (e2) { console.error('[pccc] ghi AI loi:', e2.message); }
+}
+
 /* ---- v11.54: QUYẾT rồi PHÁT. (A) khớp mẫu báo giả ⇒ hạ cấp. (C) AI bật ⇒ hỏi AI trên ảnh GỐC; AI nói KHÔNG lửa/khói và chắc ⇒ hạ cấp.
    Còn lại ⇒ phatTatCa (5 kênh) như trước. 🔴 AI lỗi / hết giờ / chưa khoá / JSON hỏng ⇒ BÁO TO (fail-open). ---- */
 async function phatSauKhiGhi(pool, cb) {
@@ -253,6 +262,7 @@ async function phatSauKhiGhi(pool, cb) {
         const vung = goc && Array.isArray(cb.Hop) && cb.Hop.length === 4 ? cb.Hop.map(v => Math.round(Number(v) * 100)) : (goc ? null : 'khung');
         const kq = await pcccAI.xacMinh(pool, { buffer: anh.buffer, mime: anh.mime, vung }, cb, ch.ai);
         cb.AIKetLuan = kq.chu;
+        tt.aiCuoi = { luc: new Date().toISOString().slice(0, 19), ok: true, ms: kq.ms, chu: kq.chu };   // v11.61
         if (kq.loc) cb.TuLoc = kq.chu.slice(0, 200);
         await pool.request().input('id', sql.Int, cb.Id).input('ai', sql.NVarChar(500), kq.chu).input('tuLoc', sql.NVarChar(200), kq.loc ? cb.TuLoc : null)
           .query('UPDATE CanhBaoChay SET AIKetLuan = @ai, TuLoc = @tuLoc WHERE Id = @id');
@@ -263,7 +273,10 @@ async function phatSauKhiGhi(pool, cb) {
         }
         console.log(`[pccc] #${cb.Id}: ${kq.chu} (${kq.nha} ${kq.model} ${kq.ms} ms) — bao to`);
       }
-    } catch (e) { console.error(`[pccc] #${cb.Id} AI xác minh lỗi — báo như thường:`, e.message); }
+    } catch (e) {
+      console.error(`[pccc] #${cb.Id} AI xác minh lỗi — báo như thường:`, e.message);
+      await ghiAILoi(pool, cb, e);   // v11.61: ghi lý do vào dòng + trạng thái — không nuốt im
+    }
   }
   const kq = await thongBao.phatTatCa(pool, cb);
   console.log(`[pccc] #${cb.Id} ${cb.LoaiCanhBao} ${cb.TenCamera}: sse=${kq.trongApp.sse} push=${kq.trongApp.push} `
@@ -386,6 +399,7 @@ function trangThai() {
     soCanhBao: tt.soCanhBao, lanCuoi: tt.lanCuoi, soLanDungLai: tt.soLanDungLai,
     soMauGia: tt.soMauGia, hocBat: tt.hocBat, aiBat: tt.aiBat, hocThieuCot: tt.hocThieuCot,   // v11.54
     soTuLocGom: tt.soTuLocGom || 0,   // v11.60
+    aiCuoi: tt.aiCuoi || null,   // v11.61: { luc, ok, ms?, chu } lần AI tự động gần nhất
     cameras: tt.cameras
   };
 }

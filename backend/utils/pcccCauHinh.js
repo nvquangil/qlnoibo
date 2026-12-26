@@ -24,7 +24,7 @@ const GOI_MAC_DINH = Object.freeze({ bat: false, nhaCungCap: '', soDienThoai: Ob
            (trống = theo AI rà soát). Khoá API vẫn chỉ ở AI_AUDIT / .env — không cấu hình AI thứ hai.
    Mặc định BẬT cả hai: Nguyen đã chấp nhận ảnh camera đi ra Google/OpenAI; chưa có khoá thì AI tự bỏ qua (fail-open). */
 const HOC_MAC_DINH = Object.freeze({ bat: true, nguongKhac: 10, soNgay: 30, gomPhut: 60 });   // v11.60: gomPhut — cửa sổ gom lần lọc trùng
-const AI_MAC_DINH = Object.freeze({ bat: true, nguongTinCay: 0.7, hetGioGiay: 15, model: '' });
+const AI_MAC_DINH = Object.freeze({ bat: true, nguongTinCay: 0.7, hetGioGiay: 25, model: '' });   // v11.61: 15 → 25 s (model có ảnh qua mạng xưởng hay quá 15 s)
 const MAC_DINH = Object.freeze({ zaloNguoiGuiUserId: 0, zaloThreads: [], coiBaoDong: true, goi: GOI_MAC_DINH, hoc: HOC_MAC_DINH, ai: AI_MAC_DINH });
 let _cache = null;
 
@@ -62,7 +62,7 @@ function chuanAI(a) {
   return {
     bat: o.bat !== false,
     nguongTinCay: Number.isFinite(tc) ? Math.min(1, Math.max(0.5, tc)) : AI_MAC_DINH.nguongTinCay,
-    hetGioGiay: Number.isFinite(hg) ? Math.min(60, Math.max(5, hg)) : AI_MAC_DINH.hetGioGiay,
+    hetGioGiay: Number.isFinite(hg) ? Math.min(90, Math.max(5, hg)) : AI_MAC_DINH.hetGioGiay,   // v11.61: kẹp 5..90
     model: String(o.model == null ? '' : o.model).trim().replace(/[^\w.\-:\/]/g, '').slice(0, 80)
   };
 }

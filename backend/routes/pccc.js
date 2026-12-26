@@ -54,9 +54,17 @@ function chuanZones(v) {
   let a = v;
   if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = []; } }
   if (!Array.isArray(a)) return [];
-  return a.map(b => Array.isArray(b) && b.length === 4 ? b.map(Number) : null)
-    .filter(b => b && b.every(n => Number.isFinite(n) && n >= 0 && n <= 1) && b[0] < b[2] && b[1] < b[3])
-    .map(b => b.map(n => Math.round(n * 10000) / 10000))
+  /* v11.61 (Nguyen 26/12: "nếu loại bỏ vùng đó, khi có khói thật, lửa thật ở vùng đó có báo được không"): phần tử thứ 5 TUỲ CHỌN = LỚP bị bỏ
+     ('SMOKE' | 'FIRE'); không có = bỏ mọi phát hiện như trước (dữ liệu cũ không đổi nghĩa). Vùng "chỉ KHÓI" thì LỬA thật trong vùng vẫn báo. */
+  const LOP = { SMOKE: 'SMOKE', FIRE: 'FIRE' };
+  return a.map(b => {
+      if (!Array.isArray(b) || (b.length !== 4 && b.length !== 5)) return null;
+      const so = b.slice(0, 4).map(Number);
+      const lop = b.length === 5 ? LOP[String(b[4] || '').toUpperCase()] : undefined;
+      return lop ? [...so, lop] : so;
+    })
+    .filter(b => b && b.slice(0, 4).every(n => Number.isFinite(n) && n >= 0 && n <= 1) && b[0] < b[2] && b[1] < b[3])
+    .map(b => [...b.slice(0, 4).map(n => Math.round(n * 10000) / 10000), ...(b.length === 5 ? [b[4]] : [])])
     .slice(0, 20);
 }
 
@@ -196,7 +204,9 @@ router.put('/cameras/:id/vungloaitru/them', ...SUA, requireChucNang('PCCC', 'cam
     const cu = chuanZones(r.IgnoreZones);
     if (cu.length >= 20) return res.status(400).json({ success: false, message: 'Camera đã có 20 vùng loại trừ (tối đa) — vào tab Camera › Vùng loại trừ gộp bớt.' });
     const NOI = 0.03;
-    const moi = [Math.max(0, hop[0] - NOI), Math.max(0, hop[1] - NOI), Math.min(1, hop[2] + NOI), Math.min(1, hop[3] + NOI)];
+    /* v11.61: loai = 'SMOKE' | 'FIRE' ⇒ vùng chỉ bỏ lớp đó (lớp kia vẫn báo); rỗng ⇒ bỏ mọi phát hiện. */
+    const loai = ['SMOKE', 'FIRE'].includes(String((req.body && req.body.loai) || '').toUpperCase()) ? String(req.body.loai).toUpperCase() : '';
+    const moi = [Math.max(0, hop[0] - NOI), Math.max(0, hop[1] - NOI), Math.min(1, hop[2] + NOI), Math.min(1, hop[3] + NOI), ...(loai ? [loai] : [])];
     const zones = chuanZones([...cu, moi]);
     await pool.request().input('id', sql.Int, id).input('z', sql.NVarChar(sql.MAX), JSON.stringify(zones))
       .query('UPDATE CameraPCCC SET IgnoreZones=@z, UpdatedAt=SYSDATETIME() WHERE Id=@id');
@@ -505,6 +515,7 @@ router.get('/cauhinh', ...XEM, requireChucNang('PCCC', 'cauhinh'), async (req, r
     let hoc = { soMau: 0, thieuCot: true }, ai = { coKhoa: false, nha: '', model: '' };
     try { const m = await require('../utils/pcccGiamSat').dsMauGia(pool, ch); hoc = { soMau: m.ds.length, thieuCot: m.thieuCot }; } catch (e) { /* thiếu file — bỏ qua */ }
     try { ai = await require('../utils/pcccAI').trangThai(pool, ch.ai && ch.ai.model); } catch (e) { /* thiếu file — bỏ qua */ }
+    try { ai.aiCuoi = require('../utils/pcccGiamSat').trangThai().aiCuoi || null; } catch (e) { /* v11.61: chưa bật giám sát — bỏ qua */ }
     res.json({ success: true, data: { ...ch, kenh: Object.assign(cauHinh.trangThaiKenh(), { hoc, ai }), users, zaloPhien: zalo } });
   } catch (e) { loi(res, e); }
 });

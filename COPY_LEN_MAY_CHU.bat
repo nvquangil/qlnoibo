@@ -147,6 +147,7 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
+set DS=!DS! services\fire_detector\fire_worker.py
 set DS=!DS! backend\utils\pcccGiamSat.js
 set DS=!DS! backend\utils\pcccGiamSat.worker.js
 set DS=!DS! backend\utils\pcccCauHinh.js

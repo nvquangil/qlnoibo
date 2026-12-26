@@ -98,7 +98,7 @@ console.log('\n=== 8. Worker Python — DUONG LUI (kiem tinh) ===');
 kiem(/load_dotenv\(BACKEND \/ '\.env'\)/.test(sPy), '🔴 doc CHUNG backend\\.env voi Node (khong co cau hinh thu hai)');
 kiem(/WHERE TrangThai = 1/.test(sPy) && /RELOAD_SEC\s*= int\(env\('PCCC_RELOAD_SEC', '300'\)\)/.test(sPy), 'doc camera TrangThai=1, nap lai moi 300s');
 kiem(/CONSECUTIVE\s*= int\(env\('PCCC_CONSECUTIVE', '4'\)\)/.test(sPy) && /COOLDOWN_SECONDS\s*= int\(env\('PCCC_COOLDOWN', '60'\)\)/.test(sPy) && /FPS\s*= float\(env\('PCCC_FPS', '2\.5'\)\)/.test(sPy), '4 khung lien tiep · cooldown 60s · 2.5 fps (dung yeu cau)');
-kiem(/def trong_vung_loai_tru\(hop, zones, w, h\)/.test(sPy) && /cx = \(\(hop\[0\] \+ hop\[2\]\) \/ 2\) \/ w/.test(sPy), 'bo hop co TAM trong IgnoreZones (ty le)');
+kiem(/def trong_vung_loai_tru\(hop, zones, w, h, loai=None\)/.test(sPy) && /cx = \(\(hop\[0\] \+ hop\[2\]\) \/ 2\) \/ w/.test(sPy), 'bo hop co TAM trong IgnoreZones (ty le) — v11.61 them loai');
 kiem(/if frame\.ndim == 2:/.test(sPy) && /COLOR_GRAY2BGR/.test(sPy), 'khung IR xam -> 3 kenh');
 kiem(/rtsp_transport;tcp/.test(sPy) && /cap\.grab\(\)/.test(sPy) && /cap\.retrieve\(\)/.test(sPy), 'RTSP qua TCP, grab() lien tuc / retrieve() khi toi luot — khong don buffer');
 kiem(/format='openvino'/.test(sPy) && /OPENVINO\s*= env\('PCCC_OPENVINO', '0'\) == '1'/.test(sPy), 'OpenVINO tuy chon (export lan dau)');
@@ -210,7 +210,7 @@ kiem(/id = '__pcccAlert'/.test(sFe) && /z-index:99999/.test(sFe) && /rgba\(160,0
 kiem(/createOscillator\(\)/.test(sFe) && /\['click', 'keydown', 'touchstart'\]\.forEach\(ev => document\.addEventListener\(ev, moAudio, \{ once: true/.test(sFe), 'coi bang WebAudio (khong file), mo AudioContext o cu bam dau tien');
 kiem(/#pcccBatCoi/.test(sFe) && /🔊 Bật còi/.test(sFe), 'bi chan autoplay thi hien nut Bat coi');
 kiem(/apiGet\('\/api\/pccc\/alerts\/moi'\)/.test(sFe), 'nguoi vao muon van thay canh bao chua xac nhan');
-kiem(/cv\.addEventListener\('mousedown', batDau\)/.test(sFe) && /zones\.push\(\[x1, y1, x2, y2\]/.test(sFe) && /cv\.addEventListener\('touchstart', batDau/.test(sFe), 'keo chuot/cham tren snapshot de ve vung, luu ty le 0..1');
+kiem(/cv\.addEventListener\('mousedown', batDau\)/.test(sFe) && /zones\.push\(\[\.\.\.\[x1, y1, x2, y2\]\.map\(v => Math\.round\(v \* 10000\) \/ 10000\), \.\.\.\(lopMoi \? \[lopMoi\] : \[\]\)\]\)/.test(sFe) && /cv\.addEventListener\('touchstart', batDau/.test(sFe), 'keo chuot/cham tren snapshot de ve vung, luu ty le 0..1 (v11.61: push [...4 so, lop?])');
 kiem(/\{ code: 'PCCC', label: 'PCCC — Giám sát cháy', icon: '🚒', mod: window\.ModulePCCC \}/.test(sApp), 'app.js co muc PCCC');
 const vPc = (sIndex.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1], vPcM = (sM.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1];
 kiem(!!vPc && vPc === vPcM, '🔴 module.pccc.js CUNG ?v= o index.html va m.html', vPc + ' / ' + vPcM);
@@ -346,6 +346,44 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 21. v11.61 — vung loai tru THEO LOP (chi bo KHOI, LUA that van bao) + AI tu dong loi phai NHIN THAY ===');
+{
+  const vm = require('vm');
+  const mZ = sRoute.match(/function chuanZones\(v\) \{[\s\S]*?\n\}/);
+  kiem(!!mZ, 'cat duoc chuanZones');
+  if (mZ) {
+    const ctx = vm.createContext({ Array, Number, String, Math, JSON }); vm.runInContext(mZ[0] + '\n;__z = chuanZones;', ctx);
+    const z = ctx.__z([[0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3, 0.4, 'smoke'], [0.5, 0.5, 0.6, 0.6, 'FIRE'], [0.5, 0.5, 0.6, 0.6, 'bay'], [0.9, 0.9, 0.8, 0.8, 'SMOKE'], [0.1, 0.1, 0.2]]);
+    kiem(z.length === 4 && z[0].length === 4 && z[1].length === 5 && z[1][4] === 'SMOKE' && z[2][4] === 'FIRE' && z[3].length === 4, 'chuanZones: 4 so = moi lop; nhan smoke/FIRE giu (viet hoa); nhan la => bo nhan; x1>x2 / thieu so => bo vung', JSON.stringify(z));
+    kiem(JSON.stringify(ctx.__z('[[0.1,0.2,0.3,0.4,"SMOKE"]]')) === '[[0.1,0.2,0.3,0.4,"SMOKE"]]', 'chuanZones nhan chuoi JSON tu CSDL, giu nhan');
+  }
+  const mW = sGsW.match(/function trongVungLoaiTru\(hop, zones, W, H, loai\) \{[\s\S]*?\n\}/);
+  kiem(!!mW && /zones\.some\(z => \(!z\[4\] \|\| z\[4\] === loai\) && cx >= z\[0\]/.test(sGsW) && /trongVungLoaiTru\(d\.hop, cam\.IgnoreZones, mt\.width \|\| 1, mt\.height \|\| 1, d\.loai\)/.test(sGsW),
+    'worker: vung co nhan chi bo phat hien CUNG LOP; call site truyen d.loai');
+  if (mW) {
+    const ctx = vm.createContext({}); vm.runInContext(mW[0] + '\n;__t = trongVungLoaiTru;', ctx);
+    const zones = [[0, 0, 0.5, 0.5, 'SMOKE'], [0.5, 0.5, 1, 1]];
+    kiem(ctx.__t([10, 10, 30, 30], zones, 100, 100, 'SMOKE') === true && ctx.__t([10, 10, 30, 30], zones, 100, 100, 'FIRE') === false, '🔴 vung "chi KHOI": khoi trong vung bi bo, LUA trong vung VAN BAO');
+    kiem(ctx.__t([60, 60, 90, 90], zones, 100, 100, 'FIRE') === true && ctx.__t([60, 60, 90, 90], zones, 100, 100, 'SMOKE') === true, 'vung khong nhan: bo ca hai lop (nhu cu)');
+    kiem(ctx.__t([10, 10, 30, 30], [], 100, 100, 'FIRE') === false && ctx.__t([10, 10, 30, 30], null, 100, 100, 'FIRE') === false, 'khong vung => khong bo');
+  }
+}
+kiem(/\(len\(z\) < 5 or z\[4\] == loai\)/.test(sPy) && /trong_vung_loai_tru\(p\[2\], self\.cam\['zones'\], w, h, p\[0\]\)/.test(sPy), 'python worker ngoai: cung luat lop (p[0] = loai)');
+kiem(/const loai = \['SMOKE', 'FIRE'\]\.includes\(String\(\(req\.body && req\.body\.loai\) \|\| ''\)\.toUpperCase\(\)\)/.test(sRoute) && /\.\.\.\(loai \? \[loai\] : \[\]\)\];/.test(sRoute), 'route them vung: nhan loai (SMOKE/FIRE/rong)');
+kiem(/name="pcLtLop" value="\$\{lopNay\}" checked/.test(sFe) && /name="pcLtLop" value=""/.test(sFe) && /thật vẫn báo/.test(sFe) && !/if \(!confirm\(`Thêm vùng loại trừ/.test(sFe),
+  'man Lich su: hop chon lop, mac dinh chi bo lop cua canh bao, bo moi lop phai tu chon; het confirm() cu');
+kiem(/id="pcLoaiVungMoi"/.test(sFe) && /\.\.\.\(lopMoi \? \[lopMoi\] : \[\]\)/.test(sFe) && /z\.slice\(0, 4\)\.map\(v => v\.toFixed\(2\)\)/.test(sFe) && /chỉ khói/.test(sFe) && /zones = \(c\.IgnoreZones \|\| \[\]\)\.map\(z => z\.slice\(\)\);/.test(sFe),
+  'hop ve vung: chon lop cho vung moi, chip/canvas hien lop, vung cu giu nhan (slice())');
+kiem(/async function ghiAILoi\(pool, cb, e\)/.test(sGs) && /AI lỗi \(báo như thường\): /.test(sGs) && /tt\.aiCuoi = \{ luc: new Date\(\)\.toISOString\(\)\.slice\(0, 19\), ok: false, chu \};/.test(sGs) && /UPDATE CanhBaoChay SET AIKetLuan = @ai WHERE Id = @id/.test(sGs),
+  'AI tu dong loi => ghi "AI loi (bao nhu thuong): …" vao dong + tt.aiCuoi');
+kiem(/tt\.aiCuoi = \{ luc: new Date\(\)\.toISOString\(\)\.slice\(0, 19\), ok: true, ms: kq\.ms, chu: kq\.chu \};/.test(sGs) && /aiCuoi: tt\.aiCuoi \|\| null,/.test(sGs), 'AI tu dong OK => tt.aiCuoi ok + ms; trangThai() tra aiCuoi');
+kiem(/ai\.aiCuoi = require\('\.\.\/utils\/pcccGiamSat'\)\.trangThai\(\)\.aiCuoi \|\| null;/.test(sRoute) && /AI tự động lần gần nhất/.test(sFe) && /ka\.aiCuoi/.test(sFe) && /AI lần gần nhất/.test(sFe), 'Kenh bao + dong trang thai: AI tu dong lan gan nhat OK/LOI');
+try {
+  const CH = require('./pcccCauHinh');
+  kiem(CH.chuan({}).ai.hetGioGiay === 25 && CH.chuan({ ai: { hetGioGiay: 999 } }).ai.hetGioGiay === 90 && CH.chuan({ ai: { hetGioGiay: 1 } }).ai.hetGioGiay === 5, 'het gio AI: mac dinh 25 s, kep 5..90');
+} catch (e) { NO('chay that chuanAI hetGio: ' + e.message); }
+kiem(/max="90" value="\$\{Number\(a\.hetGioGiay\)\}"/.test(sFe) && /hetGioGiay: 25, model: ''/.test(sFe), 'o cho AI: max 90, mac dinh 25');
+
 console.log('\n=== 20. v11.60 — (a) gio ghi CSDL bi UTC (lech -7h) tu v11.54; (b) GOM lan tu loc trung; (c) nut loai tru vung tu canh bao ===');
 const sMig943 = doc('../database/migration_v943.sql');
 const sSuaGio = doc('../database/sua_gio_canhbao_v1160.sql');
@@ -389,7 +427,7 @@ kiem(/router\.put\('\/cameras\/:id\/vungloaitru\/them', \.\.\.SUA, requireChucNa
   && /const NOI = 0\.03;/.test(sRoute) && /const zones = chuanZones\(\[\.\.\.cu, moi\]\);/.test(sRoute) && /lamTuoiGiamSat\(\);\s*\n\s*res\.json\(\{ success: true, data: \{ soVung: zones\.length/.test(sRoute),
   'route them vung loai tru tu hop: kiem hop, dung lai chuanZones, gioi han 20, noi 3%, giam sat nhan ngay');
 kiem(/const COT_CB_V943 = `, c\.TuLocSoLan, CONVERT\(varchar\(19\), c\.TuLocLanCuoi, 120\) AS TuLocLanCuoi`;/.test(sRoute) && /\(\(await coV943\(pool\)\) \? COT_CB_V943 : ''\)/.test(sRoute), 'lich su tra TuLocSoLan / TuLocLanCuoi (chuoi CONVERT 120) khi co cot');
-kiem(/lặp \$\{fmtNumber\(r\.TuLocSoLan\)\} lần/.test(sFe) && /act-vung/.test(sFe) && /vungloaitru\/them`, \{ hop \}/.test(sFe) && /kể cả cháy thật/.test(sFe) && /pt >= 50/.test(sFe)
+kiem(/lặp \$\{fmtNumber\(r\.TuLocSoLan\)\} lần/.test(sFe) && /act-vung/.test(sFe) && /vungloaitru\/them`, \{ hop, loai \}/.test(sFe) && /mù cả cháy thật/.test(sFe) && /pt >= 50/.test(sFe)
   && /id="chHocGom"/.test(sFe) && /gomPhut: Number\(body\.querySelector\('#chHocGom'\)\.value\)/.test(sFe) && /gom ' \+ w\.soTuLocGom \+ ' lần lọc trùng/.test(sFe),
   'man hinh: dong tu loc dem "lap N lan"; nut Loai tru vung nay (hoi lai, canh bao vung >= 50%); o Gom ... phut; dong trang thai dem gom');
 kiem(['TuLocSoLan INT NULL', 'TuLocLanCuoi DATETIME2 NULL'].every(c => sMig943.indexOf('ADD ' + c) > 0) && (sMig943.match(/IF COL_LENGTH\('dbo\.CanhBaoChay', '\w+'\) IS NULL/g) || []).length === 2 && !/\/\*/.test(sMig943),
@@ -484,9 +522,9 @@ try {
 try {
   const CH = require('./pcccCauHinh');
   const c0 = CH.chuan({});
-  kiem(c0.hoc.bat === true && c0.hoc.nguongKhac === 10 && c0.hoc.soNgay === 30 && c0.ai.bat === true && c0.ai.nguongTinCay === 0.7 && c0.ai.hetGioGiay === 15 && c0.ai.model === '', 'mac dinh: hoc bat, 10 bit, 30 ngay; AI bat, chac 0.7, 15 s (Nguyen chap nhan gui anh ra AI)');
+  kiem(c0.hoc.bat === true && c0.hoc.nguongKhac === 10 && c0.hoc.soNgay === 30 && c0.ai.bat === true && c0.ai.nguongTinCay === 0.7 && c0.ai.hetGioGiay === 25 && c0.ai.model === '', 'mac dinh: hoc bat, 10 bit, 30 ngay; AI bat, chac 0.7, 25 s (v11.61: 15 → 25) (Nguyen chap nhan gui anh ra AI)');
   const c1 = CH.chuan({ hoc: { bat: false, nguongKhac: 99, soNgay: 0 }, ai: { bat: false, nguongTinCay: 0.2, hetGioGiay: 999, model: 'gemini-2.5 flash!' } });
-  kiem(c1.hoc.bat === false && c1.hoc.nguongKhac === 32 && c1.hoc.soNgay === 1 && c1.ai.bat === false && c1.ai.nguongTinCay === 0.5 && c1.ai.hetGioGiay === 60 && c1.ai.model === 'gemini-2.5flash', 'kep: bit 0..32, ngay 1..365, chac 0.5..1, gio 5..60, model chi ky tu an toan', JSON.stringify([c1.hoc, c1.ai]));
+  kiem(c1.hoc.bat === false && c1.hoc.nguongKhac === 32 && c1.hoc.soNgay === 1 && c1.ai.bat === false && c1.ai.nguongTinCay === 0.5 && c1.ai.hetGioGiay === 90 && c1.ai.model === 'gemini-2.5flash', 'kep: bit 0..32, ngay 1..365, chac 0.5..1, gio 5..90 (v11.61), model chi ky tu an toan', JSON.stringify([c1.hoc, c1.ai]));
   kiem(!!c0.goi && Array.isArray(c0.zaloThreads) && c0.coiBaoDong === true, 'khong lam hong cau hinh cu (goi, zalo, coi)');
 } catch (e) { NO('chay that pcccCauHinh v11.54: ' + e.message); }
 /* 17d. worker */
@@ -501,8 +539,9 @@ kiem(/async function ghiCanhBao\(pool, m\)/.test(sGs) && /async function phatSau
 kiem(/if \(cb\.TuLoc\) \{\s*\n\s*const q = await thongBao\.phatTuLoc\(pool, cb\);/.test(sGs) && /return \{ tuLoc: true, trongApp: q \};/.test(sGs), 'giamSat: khop mau => CHI phatTuLoc (bao nhe) roi return — khong phatTatCa');
 kiem(/ch\.ai\.bat && cb\.Id > 0 && \(await coCotV941\(pool\)\)/.test(sGs) && /const kq = await pcccAI\.xacMinh\(pool, \{ buffer: anh\.buffer, mime: anh\.mime, vung \}, cb, ch\.ai\);/.test(sGs) && /if \(kq\.loc\) \{[\s\S]*?phatTuLoc\(pool, cb\)[\s\S]*?return \{ tuLoc: true, ai: kq/.test(sGs),
   'giamSat: AI bat + co cot => xacMinh; AI noi KHONG va chac => phatTuLoc + return');
-kiem(/catch \(e\) \{ console\.error\(`\[pccc\] #\$\{cb\.Id\} AI xác minh lỗi — báo như thường:`, e\.message\); \}\s*\n\s*\}\s*\n\s*const kq = await thongBao\.phatTatCa\(pool, cb\);/.test(sGs),
-  '🔴 FAIL-OPEN: AI loi / het gio / chua khoa => catch => roi xuong phatTatCa (bao to)');
+/* v11.61: catch ghi them ghiAILoi (de nguoi dung thay ly do) nhung VAN roi xuong phatTatCa — phep kiem doi theo hinh dang moi (§5). */
+kiem(/catch \(e\) \{\s*\n\s*console\.error\(`\[pccc\] #\$\{cb\.Id\} AI xác minh lỗi — báo như thường:`, e\.message\);\s*\n\s*await ghiAILoi\(pool, cb, e\);[^\n]*\n\s*\}\s*\n\s*\}\s*\n\s*const kq = await thongBao\.phatTatCa\(pool, cb\);/.test(sGs),
+  '🔴 FAIL-OPEN: AI loi / het gio / chua khoa => catch (ghi ly do) => roi xuong phatTatCa (bao to)');
 kiem(/const goc = thongBao\.docAnh\(cb\.AnhGoc\);\s*\n\s*const anh = goc \|\| thongBao\.docAnh\(cb\.DuongDanAnh\);/.test(sGs) && /\(goc \? null : 'khung'\)/.test(sGs), 'giamSat: AI xem anh GOC; khong co (worker ngoai) thi anh co khung + noi "trong khung mau"');
 kiem(/NguoiXacNhan IS NOT NULL AND AnhHash IS NOT NULL AND BoMau = 0/.test(sGs) && /ThoiGianXacNhan >= DATEADD\(day, -@ngay, SYSDATETIME\(\)\)/.test(sGs) && /SELECT TOP 500 Id, CameraId, AnhHash FROM CanhBaoChay/.test(sGs),
   'mau = dong NGUOI xac nhan Bao gia (khong lay dong may tu loc), co hash, chua bo, trong N ngay, toi da 500');
