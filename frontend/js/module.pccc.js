@@ -8,7 +8,7 @@
         không cần file âm thanh) + nút xác nhận. Lúc tải trang hỏi /alerts/moi để người vào muộn vẫn thấy.
      B. TRANG QUẢN LÝ — mục menu PCCC, 3 tab: camera · lichsu · cauhinh (key = MaChucNang, migration_v930).
      v11.54 (Nguyen 24/12: "A+C — nhớ báo giả chỉ theo hình ảnh, ảnh gửi AI để xác minh"): cảnh báo bị máy TỰ LỌC (giống báo giả
-        đã học / AI nói không) chỉ hiện toast nhẹ qua 'pccc_tu_loc' (không popup, không còi), nằm trong Lịch sử với badge "Tự lọc";
+        đã học / AI nói không) KHÔNG báo gì (v11.62: hết cả toast — Nguyen: "so sánh ảnh nếu giống báo giả thì bỏ qua"), chỉ nằm trong Lịch sử với badge "Tự lọc";
         bấm ✅ Cháy thật ở đó là máy bỏ mẫu đã lọc nhầm. Tab Kênh báo có mục 🧠 Học báo giả & AI; nút 🤖 Hỏi AI ở Lịch sử.
 
    Còi: trình duyệt chặn âm thanh khi chưa có thao tác người dùng. Mở AudioContext ở cú bấm/phím ĐẦU
@@ -17,6 +17,7 @@
 window.ModulePCCC = (function () {
   'use strict';
   let container = null, currentUser = null, activeTab = 'camera';
+  let lamTuoiLichSu = null;   // v11.62: Lịch sử đang mở thì SSE 'pccc_tu_loc' chỉ làm tươi bảng — không toast
 
   function getTabs() {
     return [
@@ -96,7 +97,7 @@ window.ModulePCCC = (function () {
     try {
       await apiPut(`/api/pccc/alerts/${id}/confirm`, { laChayThat, ghiChu: ghiChu || null });
       if (popupId === id) dongPopup();
-      toast(laChayThat ? 'Đã ghi nhận: cháy thật, đã xử lý.' : 'Đã ghi nhận: báo giả.', 'success');
+      toast(laChayThat ? 'Đã ghi nhận: cháy thật, đã xử lý.' : 'Đã ghi nhận: báo giả — máy đã nhớ hình này; lần sau thấy hình giống sẽ bỏ qua (chỉ ghi dòng "Tự lọc" trong Lịch sử). Khói/lửa trông khác vẫn báo.', 'success', 8000);
       return true;
     } catch (e) { toast('Không xác nhận được: ' + e.message, 'error'); return false; }
   }
@@ -105,14 +106,9 @@ window.ModulePCCC = (function () {
       if (!window.ChatNoiBo || typeof window.ChatNoiBo.nghe !== 'function') return false;
       window.ChatNoiBo.nghe('pccc_emergency', (ev) => { try { hienCanhBao(JSON.parse(ev.data || '{}')); } catch (e) { console.error('[pccc]', e); } });
       window.ChatNoiBo.nghe('pccc_da_xac_nhan', (ev) => { try { const d = JSON.parse(ev.data || '{}'); if (popupId && Number(d.id) === Number(popupId)) dongPopup(); } catch (e) { /* bỏ qua */ } });
-      /* v11.54: máy TỰ LỌC (giống báo giả đã học / AI nói không) — toast nhẹ, không popup, không còi; chỉ ai có mục PCCC trên menu. */
-      window.ChatNoiBo.nghe('pccc_tu_loc', (ev) => {
-        try {
-          const d = JSON.parse(ev.data || '{}');
-          if (!document.querySelector('#navMenu a.nav-fn[data-code="PCCC"]')) return;
-          toast(`🛈 Tự lọc cảnh báo #${d.id} — ${d.tenCamera || ''}: ${d.lyDo || ''}. Xem PCCC › Lịch sử; nếu là cháy thật hãy bấm ✅ Cháy thật ở đó.`, 'info', 9000);
-        } catch (e) { /* bỏ qua */ }
-      });
+      /* v11.54 cho máy TỰ LỌC (giống báo giả đã học / AI nói không) hiện toast nhẹ. v11.62 (Nguyen 26/12: "so sánh ảnh nếu giống báo giả
+         thì bỏ qua"): IM HẲN — 471 lần toast ở Kênh 2 chính là cái anh gọi "vẫn cảnh báo". Chỉ làm tươi bảng Lịch sử nếu đang mở. */
+      window.ChatNoiBo.nghe('pccc_tu_loc', () => { try { if (typeof lamTuoiLichSu === 'function') lamTuoiLichSu(); } catch (e) { /* bỏ qua */ } });
       return true;
     };
     if (!gan()) { let n = 0; const t = setInterval(() => { if (gan() || ++n > 20) clearInterval(t); }, 500); }
@@ -376,7 +372,7 @@ window.ModulePCCC = (function () {
   function moVungLoaiTru(c, perm) {
     let zones = (c.IgnoreZones || []).map(z => z.slice());
     const m = openModal(`<h3 style="margin:0 0 6px;">🖼️ Vùng loại trừ — ${escapeHtml(c.TenCamera)}</h3>
-      <div class="empty-hint" style="text-align:left;margin:0 0 6px;">Kéo chuột trên ảnh để khoanh vùng <b>bỏ qua</b> (bàn là hơi nước, cửa sổ nắng, đèn sưởi…). Phát hiện có <b>tâm</b> nằm trong vùng sẽ không báo — vùng gắn nhãn <b>chỉ KHÓI</b> / <b>chỉ LỬA</b> thì lớp kia trong vùng <b>vẫn báo</b> (v11.61). Ảnh chụp do worker cập nhật mỗi ~30 giây.</div>
+      <div class="empty-hint" style="text-align:left;margin:0 0 6px;"><b style="color:#c0392b;">Chỉ dành cho vật <b>đứng yên</b> luôn bốc hơi / phát sáng</b> (bàn là hơi nước, đèn sưởi, cửa sổ nắng). Báo giả thông thường: bấm 🚫 Báo giả ở Lịch sử — máy so ảnh, giống thì bỏ qua, khói/lửa trông khác vẫn báo. Vùng vẽ ở đây làm camera <b>mù</b> phần đó: phát hiện có <b>tâm</b> nằm trong vùng sẽ không báo — vùng gắn nhãn <b>chỉ KHÓI</b> / <b>chỉ LỬA</b> thì lớp kia trong vùng <b>vẫn báo</b>. Ảnh chụp do worker cập nhật mỗi ~30 giây.</div>
       <div id="pcKhung" style="position:relative;display:inline-block;max-width:100%;border:1px solid #ccc;background:#000;">
         <img id="pcAnh" src="/api/pccc/cameras/${c.Id}/snapshot?t=${Date.now()}" style="display:block;max-width:min(90vw,960px);max-height:60vh;" alt="">
         <canvas id="pcVe" style="position:absolute;left:0;top:0;cursor:crosshair;"></canvas>
@@ -474,6 +470,7 @@ window.ModulePCCC = (function () {
         </div>
       </div>
       <div id="lsBang"></div>`;
+    lamTuoiLichSu = () => { if (document.body.contains(body)) taiBang(); };   // v11.62: SSE tự lọc ⇒ dòng "Tự lọc" tự hiện, không toast
     const taiBang = async () => {
       const q = new URLSearchParams({ tu: body.querySelector('#lsTu').value, den: body.querySelector('#lsDen').value, cameraId: body.querySelector('#lsCam').value, trangThai: body.querySelector('#lsTT').value, limit: 500 });
       let d;
@@ -489,43 +486,18 @@ window.ModulePCCC = (function () {
           <td>${trangThaiHtml(r)}</td>
           <td>${escapeHtml(r.TenNguoiXacNhan || '')}${r.ThoiGianXacNhan ? '<div style="font-size:11px;color:#5f6368;">' + escapeHtml(r.ThoiGianXacNhan) + '</div>' : ''}</td>
           <td>${escapeHtml(r.GhiChuXuLy || '')}${r.AIKetLuan ? '<div style="font-size:11px;color:#5f6368;">🤖 ' + escapeHtml(r.AIKetLuan) + '</div>' : ''}</td>
-          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button> ` : ''}${perm.canEdit && r.DuongDanAnh ? `<button class="btn small secondary act-ai" data-id="${r.Id}" title="Gửi ảnh này cho AI hỏi có lửa/khói thật không — chỉ ghi kết luận, không đổi trạng thái">🤖 Hỏi AI</button>` : ''}${perm.canEdit && r.Hop ? ` <button class="btn small secondary act-vung" data-id="${r.Id}" title="Thêm hộp phát hiện của cảnh báo này vào vùng loại trừ của camera — mặc định chỉ bỏ lớp này (khói/lửa), lớp kia trong vùng vẫn báo; có thể chọn bỏ mọi phát hiện">🚫 Loại trừ vùng này</button>` : ''}</td>
+          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button> ` : ''}${perm.canEdit && r.DuongDanAnh ? `<button class="btn small secondary act-ai" data-id="${r.Id}" title="Gửi ảnh này cho AI hỏi có lửa/khói thật không — chỉ ghi kết luận, không đổi trạng thái">🤖 Hỏi AI</button>` : ''}</td>
         </tr>`).join('') || '<tr><td colspan="10" class="empty-hint">Không có cảnh báo trong khoảng này.</td></tr>'}</tbody></table>`;
       body.querySelectorAll('.ls-anh').forEach(a => a.addEventListener('click', () => {
         const r = rows.find(x => x.Id === Number(a.dataset.id));
         openModal(`<h3 style="margin:0 0 6px;">${nhanLoai(r.LoaiCanhBao)} — ${escapeHtml(r.TenCamera)} · ${escapeHtml(r.ThoiGianPhatHien)}</h3><img src="/api/pccc/alerts/${r.Id}/anh" style="max-width:min(92vw,1100px);max-height:75vh;display:block;" alt="">`);
       }));
-      const hoiGhiChu = (laThat) => laThat ? (prompt('Ghi chú xử lý (tuỳ chọn):') || '') : (prompt('Vì sao là báo giả? (tuỳ chọn — máy sẽ NHỚ hình này: lần sau thấy hình giống, ở bất kỳ đâu, sẽ hạ cấp cảnh báo)') || '');
+      const hoiGhiChu = (laThat) => laThat ? (prompt('Ghi chú xử lý (tuỳ chọn):') || '') : (prompt('Vì sao là báo giả? (tuỳ chọn — máy sẽ NHỚ hình này: lần sau thấy hình giống, ở bất kỳ đâu, sẽ BỎ QUA (không popup, không còi, không Telegram, không gọi), chỉ ghi dòng Tự lọc)') || '');
       body.querySelectorAll('.act-that').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), true, hoiGhiChu(true))) taiBang(); }));
       body.querySelectorAll('.act-gia').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), false, hoiGhiChu(false))) taiBang(); }));
       /* v11.54: hỏi AI tay — thử AI với chính các ảnh báo giả cũ trước khi tin nó. Chỉ ghi kết luận. */
-      /* v11.60 (Nguyen 26/12: "một điểm này đã báo cháy giả rất nhiều lần nhưng vẫn cảnh báo"): một nút thêm vùng loại trừ từ hộp của chính
-         cảnh báo — cho vật cố định cứ báo giả mãi. Nói rõ hậu quả: MÙ cả cháy thật trong vùng đó; hộp quá lớn (≥ 50 % khung) thì cảnh báo thêm. */
-      body.querySelectorAll('.act-vung').forEach(b => b.addEventListener('click', () => {
-        const r = rows.find(x => x.Id === Number(b.dataset.id)); let hop = null;
-        try { hop = JSON.parse((r && r.Hop) || 'null'); } catch (e) { hop = null; }
-        if (!Array.isArray(hop) || hop.length !== 4) { toast('Cảnh báo này không có hộp phát hiện.', 'error'); return; }
-        const pt = Math.round((hop[2] - hop[0]) * (hop[3] - hop[1]) * 100);
-        const lopNay = String(r.LoaiCanhBao || '').toUpperCase() === 'FIRE' ? 'FIRE' : 'SMOKE';
-        const tenLop = (l) => (l === 'FIRE' ? 'LỬA' : 'KHÓI');
-        /* v11.61 (Nguyen 26/12: "nếu loại bỏ vùng đó, khi có khói thật, lửa thật ở vùng đó có báo được không"): mặc định chỉ bỏ LỚP của cảnh
-           báo này — lớp kia (lửa thật khi vùng chỉ bỏ khói) vẫn báo. Bỏ mọi lớp = mù hẳn, phải tự chọn và được nói thẳng. */
-        const m = openModal(`<h3 style="margin:0 0 6px;">🚫 Loại trừ vùng — ${escapeHtml(r.TenCamera)}</h3>
-          <div style="font-size:13px;">Hộp của cảnh báo #${r.Id} chiếm ~<b>${pt}%</b> khung hình.${pt >= 50 ? ' <span style="color:#c0392b;">⚠️ Vùng rất lớn: gần như tắt phần phát hiện đó của camera. Nên để máy tự lọc theo mẫu, hoặc nâng ngưỡng tin cậy của camera (tab Camera › Sửa).</span>' : ''}</div>
-          <label style="display:block;margin-top:8px;font-weight:400;"><input type="radio" name="pcLtLop" value="${lopNay}" checked> Chỉ bỏ qua <b>${tenLop(lopNay)}</b> trong vùng này — <b>${tenLop(lopNay === 'FIRE' ? 'SMOKE' : 'FIRE')} thật vẫn báo</b> (khuyên dùng)</label>
-          <label style="display:block;margin-top:4px;font-weight:400;"><input type="radio" name="pcLtLop" value=""> Bỏ qua <b>mọi phát hiện</b> trong vùng — mù cả cháy thật ở đó (chỉ camera khác còn thấy mới báo)</label>
-          <div class="empty-hint" style="text-align:left;margin-top:6px;">Xem / sửa lại ở tab Camera › 🖼️ Vùng loại trừ. Giám sát nhận ngay.</div>
-          <div class="modal-actions"><button type="button" class="btn secondary" id="pcLtHuy">Huỷ</button><button type="button" class="btn" id="pcLtOk">Thêm vùng loại trừ</button></div>`);
-        m.querySelector('#pcLtHuy').onclick = () => closeModal();
-        m.querySelector('#pcLtOk').onclick = async () => {
-          const loai = (m.querySelector('input[name="pcLtLop"]:checked') || {}).value || '';
-          try {
-            const kq = (await apiPut(`/api/pccc/cameras/${r.CameraId}/vungloaitru/them`, { hop, loai })).data || {};
-            closeModal();
-            toast(`Đã thêm vùng loại trừ${loai ? ' (chỉ ' + tenLop(loai) + ')' : ' (mọi phát hiện)'} — camera có ${kq.soVung || '?'} vùng. Giám sát nhận ngay.`, 'success', 6000);
-          } catch (e) { toast(e.message, 'error'); }
-        };
-      }));
+      /* v11.60–v11.61 từng có nút "Loại trừ vùng này" ở đây (thêm hộp của cảnh báo vào vùng loại trừ camera). Nguyen 26/12 bác:
+         "sao ko chỉ bỏ ảnh đó, chứ bỏ vùng đó khi có khói ko báo cũng ko được" ⇒ v11.62 bỏ nút + route. Báo giả = nhớ THEO ẢNH (v11.54). */
       body.querySelectorAll('.act-ai').forEach(b => b.addEventListener('click', async () => {
         b.disabled = true; b.textContent = '🤖 Đang hỏi…';
         try {

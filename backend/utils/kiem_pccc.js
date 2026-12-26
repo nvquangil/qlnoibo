@@ -346,6 +346,22 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 22. v11.62 — Nguyen: "so sánh ảnh nếu giống báo giả thì bỏ qua" / "bỏ vùng đó … cũng ko được" — loc CHI THEO ANH, khop mau => IM HAN ===');
+kiem(!/class="btn small secondary act-vung" data-id="\$\{r\.Id\}"/.test(sFe) && !/name="pcLtLop"/.test(sFe) && !/vungloaitru\/them/.test(sFe),
+  'Lich su: KHONG con nut "Loai tru vung nay" (cu phap: khong nut act-vung theo r.Id, khong radio lop, khong goi route)');
+kiem(!/vungloaitru\/them'/.test(sRoute) && !/req\.body\.hop/.test(sRoute), 'route them vung tu canh bao da bo (khong con doc req.body.hop)');
+kiem(/class="btn small secondary act-vung" data-id="\$\{c\.Id\}"/.test(sFe) && /function moVungLoaiTru\(c, perm\)/.test(sFe) && /id="pcLoaiVungMoi"/.test(sFe),
+  'tab Camera: hop ve vung TAY (v10.90) van con, co lop (v11.61) — chi cho vat dung yen');
+kiem(/Chỉ dành cho vật <b>đứng yên<\/b>/.test(sFe) && /máy so ảnh, giống thì bỏ qua/.test(sFe), 'hop ve vung noi ro: chi cho vat dung yen; bao gia thuong => bam Bao gia (so anh)');
+kiem(/window\.ChatNoiBo\.nghe\('pccc_tu_loc', \(\) => \{ try \{ if \(typeof lamTuoiLichSu === 'function'\) lamTuoiLichSu\(\); \}/.test(sFe) && !/toast\(`🛈 Tự lọc cảnh báo/.test(sFe),
+  '🔴 khop mau bao gia => IM HAN tren man hinh: listener pccc_tu_loc chi goi lamTuoiLichSu, khong toast');
+kiem(/let lamTuoiLichSu = null;/.test(sFe) && /lamTuoiLichSu = \(\) => \{ if \(document\.body\.contains\(body\)\) taiBang\(\); \};/.test(sFe), 'Lich su dang mo thi dong "Tu loc" tu hien (lam tuoi bang), khong mo thi khong lam gi');
+kiem(/sẽ BỎ QUA \(không popup, không còi, không Telegram, không gọi\)/.test(sFe) && /máy đã nhớ hình này; lần sau thấy hình giống sẽ bỏ qua/.test(sFe),
+  'Bao gia: prompt + toast noi ro "nho HINH nay => lan sau giong thi bo qua, chi ghi dong Tu loc; khoi/lua trong khac van bao"');
+kiem(/const q = await thongBao\.phatTuLoc\(pool, cb\);/.test(sGs) && /hashVung/.test(sGsW) && /soKhop/.test(sGsW) && /phatTatCa\(pool, cb\)/.test(sGs),
+  'duong loc THEO ANH (v11.54) giu nguyen: worker hash vung => soKhop mau => phatTuLoc (SSE nhe); khong khop => phatTatCa (bao to)');
+kiem(/\?v=11\.62/.test(sIndex) && /\?v=11\.62/.test(sM), 'bump ?v=11.62 ca hai trang');
+
 console.log('\n=== 21. v11.61 — vung loai tru THEO LOP (chi bo KHOI, LUA that van bao) + AI tu dong loi phai NHIN THAY ===');
 {
   const vm = require('vm');
@@ -369,9 +385,8 @@ console.log('\n=== 21. v11.61 — vung loai tru THEO LOP (chi bo KHOI, LUA that 
   }
 }
 kiem(/\(len\(z\) < 5 or z\[4\] == loai\)/.test(sPy) && /trong_vung_loai_tru\(p\[2\], self\.cam\['zones'\], w, h, p\[0\]\)/.test(sPy), 'python worker ngoai: cung luat lop (p[0] = loai)');
-kiem(/const loai = \['SMOKE', 'FIRE'\]\.includes\(String\(\(req\.body && req\.body\.loai\) \|\| ''\)\.toUpperCase\(\)\)/.test(sRoute) && /\.\.\.\(loai \? \[loai\] : \[\]\)\];/.test(sRoute), 'route them vung: nhan loai (SMOKE/FIRE/rong)');
-kiem(/name="pcLtLop" value="\$\{lopNay\}" checked/.test(sFe) && /name="pcLtLop" value=""/.test(sFe) && /thật vẫn báo/.test(sFe) && !/if \(!confirm\(`Thêm vùng loại trừ/.test(sFe),
-  'man Lich su: hop chon lop, mac dinh chi bo lop cua canh bao, bo moi lop phai tu chon; het confirm() cu');
+kiem(!/req\.body\.loai/.test(sRoute), 'v11.61 route them vung nhan loai: DA BO cung route o v11.62 — phep kiem nguoc (§5)');
+kiem(!/name="pcLtLop"/.test(sFe) && !/if \(!confirm\(`Thêm vùng loại trừ/.test(sFe), 'v11.61 hop chon lop o Lich su: DA BO o v11.62 (Nguyen: bo vung la khong duoc) — phep kiem nguoc (§5)');
 kiem(/id="pcLoaiVungMoi"/.test(sFe) && /\.\.\.\(lopMoi \? \[lopMoi\] : \[\]\)/.test(sFe) && /z\.slice\(0, 4\)\.map\(v => v\.toFixed\(2\)\)/.test(sFe) && /chỉ khói/.test(sFe) && /zones = \(c\.IgnoreZones \|\| \[\]\)\.map\(z => z\.slice\(\)\);/.test(sFe),
   'hop ve vung: chon lop cho vung moi, chip/canvas hien lop, vung cu giu nhan (slice())');
 kiem(/async function ghiAILoi\(pool, cb, e\)/.test(sGs) && /AI lỗi \(báo như thường\): /.test(sGs) && /tt\.aiCuoi = \{ luc: new Date\(\)\.toISOString\(\)\.slice\(0, 19\), ok: false, chu \};/.test(sGs) && /UPDATE CanhBaoChay SET AIKetLuan = @ai WHERE Id = @id/.test(sGs),
@@ -423,13 +438,11 @@ kiem(/TuLocLanCuoi = SYSDATETIME\(\)/.test(sGs) && !/TuLocLanCuoi = @/.test(sGs)
   kiem(/muc\.coolTo = bayGio \+ COOLDOWN_MS; muc\.lienTiep = \{ FIRE: 0, SMOKE: 0 \}; muc\.tt\.coolTo = muc\.coolTo;/.test(sGsW), 'worker: nhanh dem van dat cooldown (khong quay dien)');
 }
 /* (c) route + man hinh */
-kiem(/router\.put\('\/cameras\/:id\/vungloaitru\/them', \.\.\.SUA, requireChucNang\('PCCC', 'camera'\)/.test(sRoute) && /const cu = chuanZones\(r\.IgnoreZones\);/.test(sRoute) && /if \(cu\.length >= 20\) return res\.status\(400\)/.test(sRoute)
-  && /const NOI = 0\.03;/.test(sRoute) && /const zones = chuanZones\(\[\.\.\.cu, moi\]\);/.test(sRoute) && /lamTuoiGiamSat\(\);\s*\n\s*res\.json\(\{ success: true, data: \{ soVung: zones\.length/.test(sRoute),
-  'route them vung loai tru tu hop: kiem hop, dung lai chuanZones, gioi han 20, noi 3%, giam sat nhan ngay');
+kiem(!/router\.put\('\/cameras\/:id\/vungloaitru\/them'/.test(sRoute) && /function chuanZones\(v\)/.test(sRoute), 'v11.60 route them vung tu canh bao: DA BO o v11.62 (chuanZones giu cho hop ve tay) — phep kiem nguoc (§5)');
 kiem(/const COT_CB_V943 = `, c\.TuLocSoLan, CONVERT\(varchar\(19\), c\.TuLocLanCuoi, 120\) AS TuLocLanCuoi`;/.test(sRoute) && /\(\(await coV943\(pool\)\) \? COT_CB_V943 : ''\)/.test(sRoute), 'lich su tra TuLocSoLan / TuLocLanCuoi (chuoi CONVERT 120) khi co cot');
-kiem(/lặp \$\{fmtNumber\(r\.TuLocSoLan\)\} lần/.test(sFe) && /act-vung/.test(sFe) && /vungloaitru\/them`, \{ hop, loai \}/.test(sFe) && /mù cả cháy thật/.test(sFe) && /pt >= 50/.test(sFe)
+kiem(/lặp \$\{fmtNumber\(r\.TuLocSoLan\)\} lần/.test(sFe) && !/act-vung" data-id="\$\{r\.Id\}"/.test(sFe) && !/pt >= 50/.test(sFe)
   && /id="chHocGom"/.test(sFe) && /gomPhut: Number\(body\.querySelector\('#chHocGom'\)\.value\)/.test(sFe) && /gom ' \+ w\.soTuLocGom \+ ' lần lọc trùng/.test(sFe),
-  'man hinh: dong tu loc dem "lap N lan"; nut Loai tru vung nay (hoi lai, canh bao vung >= 50%); o Gom ... phut; dong trang thai dem gom');
+  'v11.60 UI: lap N lan + o gomPhut + dong trang thai gom GIU; nut Loai tru vung nay o Lich su DA BO (v11.62, §5)');
 kiem(['TuLocSoLan INT NULL', 'TuLocLanCuoi DATETIME2 NULL'].every(c => sMig943.indexOf('ADD ' + c) > 0) && (sMig943.match(/IF COL_LENGTH\('dbo\.CanhBaoChay', '\w+'\) IS NULL/g) || []).length === 2 && !/\/\*/.test(sMig943),
   'migration_v943: 2 cot, gac COL_LENGTH, chi --');
 /* Phu dinh theo CU PHAP (bang sao luu cua script sua du lieu), KHONG theo ten file — chu thich cua migration_v943 co nhac ten file do (§2). */
@@ -572,7 +585,8 @@ kiem(/\{ hoc, ai \}/.test(sRoute) && /dsMauGia\(pool, ch\)/.test(sRoute) && /pcc
     'bao to: ket luan AI (khi AI noi CO chay) di kem popup + Telegram + Zalo; xuat phatTuLoc');
 }
 /* 17h. man hinh */
-kiem(/window\.ChatNoiBo\.nghe\('pccc_tu_loc'/.test(sFe) && /#navMenu a\.nav-fn\[data-code="PCCC"\]/.test(sFe) && /toast\(`🛈 Tự lọc cảnh báo/.test(sFe), 'man hinh: tu loc => toast nhe, chi ai co muc PCCC; khong popup, khong coi');
+/* v11.62: v11.54 cho toast nhe; Nguyen 26/12 "giong bao gia thi bo qua" => IM HAN. Phep kiem NGUOC (§5): listener con, toast het. */
+kiem(/window\.ChatNoiBo\.nghe\('pccc_tu_loc'/.test(sFe) && !/toast\(`🛈 Tự lọc cảnh báo/.test(sFe), 'man hinh: tu loc => v11.54 toast nhe, v11.62 IM HAN (khong popup, khong coi, khong toast)');
 kiem(/d\.aiKetLuan \? `<div[^`]*🤖 \$\{escapeHtml\(d\.aiKetLuan\)\}/.test(sFe) && /<option value="tuloc">/.test(sFe) && /class="badge" style="background:#eceff1;color:#455a64;">Tự lọc<\/span>/.test(sFe) && /\(mẫu đã bỏ\)/.test(sFe) && /act-ai/.test(sFe) && /alerts\/\$\{b\.dataset\.id\}\/ai/.test(sFe) && /anh\?goc=1/.test(sFe) && /máy đã lọc nhầm/.test(sFe),
   'man hinh: popup co dong AI; lich su loc "Tu loc", badge Tu loc + ly do, "(mau da bo)", "may da loc nham", nut Hoi AI, link anh goc');
 kiem(['chHocBat', 'chHocNguong', 'chHocNgay', 'chAiBat', 'chAiNguong', 'chAiGio', 'chAiModel'].every(id => sFe.indexOf('id="' + id + '"') > 0) && /migration_v941\.sql/.test(sFe) && /coiBaoDong: body\.querySelector\('#chCoi'\)\.checked, goi, hoc, ai \}/.test(sFe),

@@ -10815,3 +10815,35 @@ cho Kênh 2 thì vào tab Camera › Vùng loại trừ xoá vùng đó rồi th
 | 5 | Cảnh báo mới khi AI lỗi | vẫn báo to; Ghi chú có "🤖 AI lỗi (báo như thường): …" |
 
 **Giả định để Nguyen bác**: (a) mặc định hộp chọn là "chỉ bỏ lớp của cảnh báo"; (b) 25 s chờ AI; (c) vùng cũ (không nhãn) giữ nghĩa cũ.
+
+## §138. v11.62 — Lọc báo giả **chỉ theo ảnh**: bỏ nút "Loại trừ vùng này", khớp mẫu ⇒ **im hẳn**
+
+> Nguyen 26/12/2026: *"sao ko chỉ bỏ ảnh đó, chứ bỏ vùng đó khi có khói ko báo cũng ko được"* — *"so sánh ảnh nếu giống báo giả thì bỏ qua"*
+
+**Phân tích.** Đúng ý anh là đường v11.54 đang chạy: worker băm vùng phát hiện (dHash 64 bit) ⇒ so với các ảnh anh đã bấm 🚫 Báo giả ⇒ khớp
+≤ 10 bit thì **không popup / còi / Telegram / gọi**; khói/lửa trông khác thì không khớp ⇒ báo to (an toàn về phía báo). Hai chỗ tôi làm lệch:
+1. v11.60 thêm nút **"🚫 Loại trừ vùng này"** ở Lịch sử (v11.61 cho chọn lớp) — là bỏ theo **chỗ**, mù cháy thật ở đó. Anh bác ⇒ **bỏ nút + route**
+   `PUT /cameras/:id/vungloaitru/them`. Hộp vẽ vùng tay ở tab Camera (v10.90) **giữ** cho vật đứng yên (bàn là hơi nước, đèn sưởi); nhãn lớp
+   v11.61 giữ; hộp ghi rõ "chỉ cho vật đứng yên — báo giả thường thì bấm Báo giả".
+2. v11.54 cho cảnh báo khớp mẫu hiện **toast 9 giây** cho mọi người có mục PCCC — Kênh 2 khớp 471 lần = 471 toast = cái anh gọi "vẫn cảnh
+   báo". v11.62: **im hẳn** — không toast; nếu tab Lịch sử đang mở thì bảng tự làm tươi để dòng "Tự lọc" hiện ra. Vẫn ghi dòng (v11.60 gộp
+   một dòng/giờ) để kiểm lại và bấm ✅ Cháy thật nếu máy lọc nhầm.
+
+Chữ ở nút Báo giả và toast sau khi bấm nói thẳng: *máy đã nhớ hình này; lần sau giống sẽ bỏ qua, chỉ ghi dòng Tự lọc; khói/lửa trông khác vẫn báo*.
+
+**Bộ kiểm** `kiem_pccc.js` mục 22 + 5 phép kiểm cũ (v11.54 toast, v11.60 nút/route, v11.61 hộp lớp/route loai) đổi thành phép kiểm **ngược** (§5).
+Đường lọc theo ảnh được kiểm còn nguyên (hashVung → soKhop → phatTuLoc; không khớp → phatTatCa). 21 bộ kiểm 0 lỗi.
+
+**Nguyen làm**: `COPY_LEN_MAY_CHU.bat` (gồm cả v11.58 → v11.62) → migration v942, v943, rồi `sua_gio_canhbao_v1160.sql` → đăng nhập lại → Ctrl+F5.
+Với Kênh 2: dòng #421 đã bấm Báo giả là đủ — không cần làm gì thêm; nếu đã lỡ thêm vùng loại trừ ở v11.60/v11.61 thì vào Camera › Vùng loại trừ xoá.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Lịch sử | không còn nút "Loại trừ vùng này"; còn ✅ Cháy thật / 🚫 Báo giả / 🤖 Hỏi AI |
+| 2 | Bấm 🚫 Báo giả một dòng | toast "máy đã nhớ hình này; lần sau giống sẽ bỏ qua…" |
+| 3 | Khói giả cùng hình lặp lại | không popup, không còi, không toast, không Telegram; Lịch sử có 1 dòng "Tự lọc · lặp N lần" |
+| 4 | Khói thật trông khác ở cùng chỗ | báo to như thường |
+| 5 | Camera › Vùng loại trừ | hộp vẽ còn, chữ đỏ "Chỉ dành cho vật đứng yên…" |
+
+**Giả định để Nguyen bác**: (a) vẫn **ghi** dòng Tự lọc (gộp theo giờ) chứ không bỏ hẳn — để đếm và sửa khi lọc nhầm; (b) hộp vẽ vùng tay ở tab Camera
+giữ lại; (c) ngưỡng giống 10/64 bit (Kênh báo › Học báo giả) giữ nguyên.
