@@ -23,7 +23,7 @@ const GOI_MAC_DINH = Object.freeze({ bat: false, nhaCungCap: '', soDienThoai: Ob
      ai  — AI xác minh trước khi báo (pcccAI): bật, AI phải chắc ≥ nguongTinCay mới được hạ cấp, chờ tối đa hetGioGiay, model riêng
            (trống = theo AI rà soát). Khoá API vẫn chỉ ở AI_AUDIT / .env — không cấu hình AI thứ hai.
    Mặc định BẬT cả hai: Nguyen đã chấp nhận ảnh camera đi ra Google/OpenAI; chưa có khoá thì AI tự bỏ qua (fail-open). */
-const HOC_MAC_DINH = Object.freeze({ bat: true, nguongKhac: 10, soNgay: 30 });
+const HOC_MAC_DINH = Object.freeze({ bat: true, nguongKhac: 10, soNgay: 30, gomPhut: 60 });   // v11.60: gomPhut — cửa sổ gom lần lọc trùng
 const AI_MAC_DINH = Object.freeze({ bat: true, nguongTinCay: 0.7, hetGioGiay: 15, model: '' });
 const MAC_DINH = Object.freeze({ zaloNguoiGuiUserId: 0, zaloThreads: [], coiBaoDong: true, goi: GOI_MAC_DINH, hoc: HOC_MAC_DINH, ai: AI_MAC_DINH });
 let _cache = null;
@@ -47,11 +47,12 @@ function chuan(v) {
 /* v11.54: kẹp số cho chắc — bit khác 0..32 (quá 32/64 là "khác hẳn"), ngày 1..365. */
 function chuanHoc(h) {
   const o = (h && typeof h === 'object') ? h : {};
-  const ng = parseInt(o.nguongKhac, 10), n = parseInt(o.soNgay, 10);
+  const ng = parseInt(o.nguongKhac, 10), n = parseInt(o.soNgay, 10), gp = parseInt(o.gomPhut, 10);
   return {
     bat: o.bat !== false,
     nguongKhac: Number.isFinite(ng) ? Math.min(32, Math.max(0, ng)) : HOC_MAC_DINH.nguongKhac,
-    soNgay: Number.isFinite(n) ? Math.min(365, Math.max(1, n)) : HOC_MAC_DINH.soNgay
+    soNgay: Number.isFinite(n) ? Math.min(365, Math.max(1, n)) : HOC_MAC_DINH.soNgay,
+    gomPhut: Number.isFinite(gp) ? Math.min(1440, Math.max(5, gp)) : HOC_MAC_DINH.gomPhut   // v11.60: 5 phút .. 1 ngày
   };
 }
 /* v11.54: ngưỡng chắc 0,5..1 (dưới 0,5 là AI đang đoán — không được phép hạ cấp), chờ 5..60 giây, model chỉ ký tự an toàn. */

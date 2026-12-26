@@ -180,6 +180,31 @@ router.put('/cameras/:id/trangthai', ...SUA, requireChucNang('PCCC', 'camera'), 
   } catch (e) { loi(res, e); }
 });
 
+/* v11.60 (Nguyen 26/12: "một điểm này đã báo cháy giả rất nhiều lần"): THÊM VÙNG LOẠI TRỪ từ hộp của một cảnh báo (Hop tỷ lệ 0..1, có từ v11.54)
+   — một nút ở Lịch sử, không phải vẽ tay. Nới mỗi cạnh 3 % (hộp YOLO lắc theo từng khung). Dùng lại chuanZones + giới hạn 20 vùng +
+   lamTuoiGiamSat (giám sát nhận ngay). Vùng loại trừ = MÙ với mọi phát hiện có tâm trong đó, kể cả cháy thật — màn hình hỏi lại rõ ràng. */
+router.put('/cameras/:id/vungloaitru/them', ...SUA, requireChucNang('PCCC', 'camera'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10) || 0;
+    const hop = Array.isArray(req.body && req.body.hop) ? req.body.hop.map(Number) : null;
+    if (!hop || hop.length !== 4 || !hop.every(n => Number.isFinite(n) && n >= 0 && n <= 1) || !(hop[0] < hop[2] && hop[1] < hop[3])) {
+      return res.status(400).json({ success: false, message: 'Hộp vùng không hợp lệ (4 số tỷ lệ 0..1, x1<x2, y1<y2).' });
+    }
+    const r = (await pool.request().input('id', sql.Int, id).query('SELECT IgnoreZones FROM CameraPCCC WHERE Id=@id')).recordset[0];
+    if (!r) return res.status(404).json({ success: false, message: 'Camera không tồn tại.' });
+    const cu = chuanZones(r.IgnoreZones);
+    if (cu.length >= 20) return res.status(400).json({ success: false, message: 'Camera đã có 20 vùng loại trừ (tối đa) — vào tab Camera › Vùng loại trừ gộp bớt.' });
+    const NOI = 0.03;
+    const moi = [Math.max(0, hop[0] - NOI), Math.max(0, hop[1] - NOI), Math.min(1, hop[2] + NOI), Math.min(1, hop[3] + NOI)];
+    const zones = chuanZones([...cu, moi]);
+    await pool.request().input('id', sql.Int, id).input('z', sql.NVarChar(sql.MAX), JSON.stringify(zones))
+      .query('UPDATE CameraPCCC SET IgnoreZones=@z, UpdatedAt=SYSDATETIME() WHERE Id=@id');
+    lamTuoiGiamSat();
+    res.json({ success: true, data: { soVung: zones.length, vung: zones[zones.length - 1] } });
+  } catch (e) { loi(res, e); }
+});
+
 /* Xoá: camera đã có cảnh báo thì KHÔNG xoá (FK) — tắt đi là đủ. Lịch sử cháy là bằng chứng. */
 router.delete('/cameras/:id', requireAuth, requirePermission('PCCC', 'delete'), requireChucNang('PCCC', 'camera'), async (req, res) => {
   try {
@@ -313,7 +338,10 @@ const TU_CB = `FROM CanhBaoChay c JOIN CameraPCCC cam ON cam.Id = c.CameraId LEF
 /* v11.54: 6 cột của migration_v941 — có thì trả thêm (Lịch sử hiện Tự lọc / AI / mẫu đã bỏ / ảnh gốc), thiếu thì như cũ. */
 const COT_CB_V941 = `, c.TuLoc, c.TuLocTheoId, c.AIKetLuan, c.AnhGoc, c.Hop, c.BoMau`;
 async function coV941(pool) { try { return await require('../utils/pcccGiamSat').coCotV941(pool); } catch (e) { return false; } }
-async function cotCB(pool) { return COT_CB + ((await coV941(pool)) ? COT_CB_V941 : ''); }
+/* v11.60: cột gom lần lọc trùng (migration_v943) — có thì trả thêm. */
+const COT_CB_V943 = `, c.TuLocSoLan, CONVERT(varchar(19), c.TuLocLanCuoi, 120) AS TuLocLanCuoi`;
+async function coV943(pool) { try { return await require('../utils/pcccGiamSat').coCotV943(pool); } catch (e) { return false; } }
+async function cotCB(pool) { return COT_CB + ((await coV941(pool)) ? COT_CB_V941 : '') + ((await coV943(pool)) ? COT_CB_V943 : ''); }
 
 router.get('/alerts', ...XEM, requireChucNang('PCCC', 'lichsu'), async (req, res) => {
   try {

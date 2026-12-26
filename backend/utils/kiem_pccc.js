@@ -346,6 +346,63 @@ kiem(/id="chGoiBat"/.test(sFe) && /id="chGoiSo"/.test(sFe) && /id="chGoiTpl"/.te
 kiem(/PCCC_GOI_API_KEY=/.test(sEnvMau) && /PCCC_GOI_SECRET=/.test(sEnvMau), '.env.example co PCCC_GOI_API_KEY / SECRET');
 kiem(sBat.indexOf('set DS=!DS! backend\\utils\\pcccGoiDien.js\r\n') >= 0, '.bat co pcccGoiDien.js');
 
+console.log('\n=== 20. v11.60 — (a) gio ghi CSDL bi UTC (lech -7h) tu v11.54; (b) GOM lan tu loc trung; (c) nut loai tru vung tu canh bao ===');
+const sMig943 = doc('../database/migration_v943.sql');
+const sSuaGio = doc('../database/sua_gio_canhbao_v1160.sql');
+const sCaiDat20 = doc('../database/tao_file_cai_dat.js');
+const sCaiDatDD20 = doc('../database/CAI_DAT_DAY_DU.sql');
+/* (a) gio: KHONG con Date nao di qua driver o cot gio */
+try {
+  const GS = require('./pcccGiamSat');
+  kiem(typeof GS.gioChuoi === 'function' && GS.gioChuoi(new Date(2026, 11, 26, 13, 20, 16)) === '2026-12-26 13:20:16' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(GS.gioChuoi('bay')),
+    'gioChuoi: Date giờ máy => "2026-12-26 13:20:16" (khong qua UTC); gia tri bay => gio hien tai');
+} catch (e) { NO('chay that gioChuoi: ' + e.message); }
+kiem(/\.input\('luc', sql\.VarChar\(19\), gioChuoi\(luc\)\)/.test(sGs) && /gt = '@cam, @loai, @tc, @anh, CONVERT\(DATETIME2, @luc, 120\)'/.test(sGs) && !/sql\.DateTime2/.test(sGs),
+  '🔴 ghiCanhBao: gio = CHUOI + CONVERT(DATETIME2, @luc, 120); khong con sql.DateTime2 trong pcccGiamSat (v11.54 dua Date => luu lech -7h)');
+kiem(!/sql\.DateTime2, (new Date|luc\b)/.test(sRoute), 'routes/pccc: khong con tham so DateTime2 nhan Date');
+kiem(/CREATE TABLE dbo\.CanhBaoChay_GioCu_v1160/.test(sSuaGio) && /JOIN dbo\.CanhBaoChay_GioCu_v1160 b ON b\.Id = c\.Id/.test(sSuaGio) && /WHERE c\.ThoiGianPhatHien = b\.ThoiGianPhatHienCu;/.test(sSuaGio)
+  && /ABS\(DATEDIFF\(SECOND, y\.GioTenFile, y\.ThoiGianPhatHien\)\) <= 2/.test(sSuaGio) && /DATEADD\(HOUR, 7, b\.ThoiGianPhatHienCu\)/.test(sSuaGio) && !/\/\*/.test(sSuaGio) && /-d QLNoiBo/.test(sSuaGio),
+  'sua_gio_canhbao_v1160.sql: nhan dong hong = gio luu TRUNG gio UTC trong ten file; sao luu truoc; UPDATE JOIN bang sao luu; +7h chi dong con gio cu (chay lai an toan); chi chu thich --');
+/* (b) gom */
+try {
+  const CH = require('./pcccCauHinh');
+  kiem(CH.chuan({}).hoc.gomPhut === 60 && CH.chuan({ hoc: { gomPhut: 1 } }).hoc.gomPhut === 5 && CH.chuan({ hoc: { gomPhut: 99999 } }).hoc.gomPhut === 1440 && CH.chuan({ hoc: { gomPhut: 'x' } }).hoc.gomPhut === 60,
+    'cau hinh hoc.gomPhut: mac dinh 60, kep 5..1440, chu => 60');
+} catch (e) { NO('chay that chuanHoc gomPhut: ' + e.message); }
+kiem(/const gomTuLoc = new Map\(\);/.test(sGs) && /if \(g && Date\.now\(\) - g\.luc < gomMs\) \{/.test(sGs) && /UPDATE CanhBaoChay SET TuLocSoLan = ISNULL\(TuLocSoLan, 1\) \+ 1, TuLocLanCuoi = SYSDATETIME\(\) WHERE Id = @id/.test(sGs)
+  && /xoaAnh\(m\.tenFile\); xoaAnh\(m\.anhGoc\);/.test(sGs) && /return \{ gom: true, Id: g\.id/.test(sGs) && /if \(cb && cb\.gom\) return \{ gom: true \};/.test(sGs),
+  'giamSat: cung camera + cung mau trong cua so => UPDATE dem + xoa 2 anh + tra gom:true => phatSauKhiGhi khong phat gi');
+kiem(/gomTuLoc\.set\(key, \{ id: ins\.Id, luc: Date\.now\(\) \}\);/.test(sGs) && /worker\.postMessage\(\{ kieu: 'im', cameraId: m\.cameraId, theoId: theo, den: Date\.now\(\) \+ gomMs \}\)/.test(sGs)
+  && /if \(m\.kieu === 'tulocdem'\) \{ demTuLoc\(m\); return; \}/.test(sGs) && /async function demTuLoc\(m\)/.test(sGs) && /den: 0 \}\); return; \}/.test(sGs),
+  'giamSat: ghi dong dau cua cua so => nho + bao worker "im" toi het cua so; worker dem => cong vao dong do; mat dong (restart) => bao worker thoi im');
+kiem(/TuLocLanCuoi = SYSDATETIME\(\)/.test(sGs) && !/TuLocLanCuoi = @/.test(sGs), 'TuLocLanCuoi ghi bang SYSDATETIME() — khong Date qua driver');
+{
+  const iIm = sGsW.indexOf("bao({ kieu: 'tulocdem'"), iGoc = sGsW.indexOf('tenGoc = hocGia.tenGoc(ten); ghiAtomic('), iHash = sGsW.indexOf('hash = await hocGia.hashVung(r.buf, totNhat.hop);');
+  kiem(iHash > 0 && iIm > iHash && iGoc > iIm && /const im = khop \? imTheo\.get\(cam\.Id\) : null;/.test(sGsW) && /if \(im && im\.theoId === khop\.id && bayGio < im\.den\) \{/.test(sGsW),
+    'worker: bam hash TRUOC, dang "im" voi mau nay => chi dem (tulocdem) va return TRUOC khi ghi anh goc / ve khung');
+  kiem(/if \(m\.kieu === 'im'\) \{ if \(Number\(m\.den\) > Date\.now\(\)\) imTheo\.set\(m\.cameraId, \{ theoId: m\.theoId, den: Number\(m\.den\) \}\); else imTheo\.delete\(m\.cameraId\); return; \}/.test(sGsW),
+    'worker: tin "im" (den > now) => im; den = 0 => thoi im');
+  kiem(/muc\.coolTo = bayGio \+ COOLDOWN_MS; muc\.lienTiep = \{ FIRE: 0, SMOKE: 0 \}; muc\.tt\.coolTo = muc\.coolTo;/.test(sGsW), 'worker: nhanh dem van dat cooldown (khong quay dien)');
+}
+/* (c) route + man hinh */
+kiem(/router\.put\('\/cameras\/:id\/vungloaitru\/them', \.\.\.SUA, requireChucNang\('PCCC', 'camera'\)/.test(sRoute) && /const cu = chuanZones\(r\.IgnoreZones\);/.test(sRoute) && /if \(cu\.length >= 20\) return res\.status\(400\)/.test(sRoute)
+  && /const NOI = 0\.03;/.test(sRoute) && /const zones = chuanZones\(\[\.\.\.cu, moi\]\);/.test(sRoute) && /lamTuoiGiamSat\(\);\s*\n\s*res\.json\(\{ success: true, data: \{ soVung: zones\.length/.test(sRoute),
+  'route them vung loai tru tu hop: kiem hop, dung lai chuanZones, gioi han 20, noi 3%, giam sat nhan ngay');
+kiem(/const COT_CB_V943 = `, c\.TuLocSoLan, CONVERT\(varchar\(19\), c\.TuLocLanCuoi, 120\) AS TuLocLanCuoi`;/.test(sRoute) && /\(\(await coV943\(pool\)\) \? COT_CB_V943 : ''\)/.test(sRoute), 'lich su tra TuLocSoLan / TuLocLanCuoi (chuoi CONVERT 120) khi co cot');
+kiem(/lặp \$\{fmtNumber\(r\.TuLocSoLan\)\} lần/.test(sFe) && /act-vung/.test(sFe) && /vungloaitru\/them`, \{ hop \}/.test(sFe) && /kể cả cháy thật/.test(sFe) && /pt >= 50/.test(sFe)
+  && /id="chHocGom"/.test(sFe) && /gomPhut: Number\(body\.querySelector\('#chHocGom'\)\.value\)/.test(sFe) && /gom ' \+ w\.soTuLocGom \+ ' lần lọc trùng/.test(sFe),
+  'man hinh: dong tu loc dem "lap N lan"; nut Loai tru vung nay (hoi lai, canh bao vung >= 50%); o Gom ... phut; dong trang thai dem gom');
+kiem(['TuLocSoLan INT NULL', 'TuLocLanCuoi DATETIME2 NULL'].every(c => sMig943.indexOf('ADD ' + c) > 0) && (sMig943.match(/IF COL_LENGTH\('dbo\.CanhBaoChay', '\w+'\) IS NULL/g) || []).length === 2 && !/\/\*/.test(sMig943),
+  'migration_v943: 2 cot, gac COL_LENGTH, chi --');
+/* Phu dinh theo CU PHAP (bang sao luu cua script sua du lieu), KHONG theo ten file — chu thich cua migration_v943 co nhac ten file do (§2). */
+kiem(/'migration_v943 \(v11\.60\)', 'CanhBaoChay', 'TuLocSoLan'/.test(sKiemMig) && /'migration_v943\.sql'/.test(sCaiDat20) && /migration_v943/.test(sCaiDatDD20) && !/CREATE TABLE dbo\.CanhBaoChay_GioCu_v1160/.test(sCaiDatDD20),
+  'kiem_cot_migration biet v943; CAI_DAT_DAY_DU gop v943 nhung KHONG gop file sua du lieu mot lan (khong co bang sao luu _GioCu_v1160 trong file cai)');
+['database\\migration_v943.sql', 'database\\sua_gio_canhbao_v1160.sql'].forEach(f => kiem(sBat.indexOf('set DS=!DS! ' + f + '\r\n') >= 0, '.bat co ' + f));
+{
+  const vI = (sIndex.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1], vM = (sM.match(/module\.pccc\.js\?v=([\d.]+)/) || [])[1];
+  kiem(!!vI && vI === vM && vI !== '11.57', 'index.html + m.html cung ?v= module.pccc.js, da bump khoi 11.57 (' + vI + ')');
+}
+
 console.log('\n=== 19. v11.56 — kiem_cot_migration.js: danh sach CAN_CO phai la mang cac mang 4 chuoi (vap that: thieu dau phay => undefined => .bat khong restart) ===');
 try {
   const mCC = sKiemMig.match(/const CAN_CO = (\[[\s\S]*?\n\]);/);
@@ -453,7 +510,7 @@ kiem(/worker\.postMessage\(\{ kieu: 'maugia', ds: m\.ds, nguong: ch\.hoc \? ch\.
   'giamSat: day mau sang worker cung nhip 5 phut voi camera + lamTuoiMauGia cho route goi ngay');
 kiem(/COL_LENGTH\('dbo\.CanhBaoChay','AnhHash'\) AS a, COL_LENGTH\('dbo\.CanhBaoChay','BoMau'\) AS b/.test(sGs) && /if \(co941\) \{/.test(sGs) && /cot \+= ', AnhHash, Hop, AnhGoc, TuLoc, TuLocTheoId'/.test(sGs) && /sql\.Char\(16\), hash/.test(sGs),
   'giamSat: do cot v941 TRUOC khi ghi (§0.1-3) — thieu thi INSERT nhu cu; hash ghi CHAR(16) sau chuan hoa');
-kiem(/module\.exports = \{ batDau, dung, trangThai, lamTuoiCamera, lamTuoiMauGia, thieuGi, duongModel, ghiCanhBao, phatSauKhiGhi, dsMauGia, coCotV941 \};/.test(sGs), 'giamSat xuat ghiCanhBao / phatSauKhiGhi / dsMauGia / coCotV941 / lamTuoiMauGia');
+kiem(/module\.exports = \{ batDau, dung, trangThai, lamTuoiCamera, lamTuoiMauGia, thieuGi, duongModel, ghiCanhBao, phatSauKhiGhi, dsMauGia, coCotV941, coCotV943, gioChuoi \};/.test(sGs), 'giamSat xuat ghiCanhBao / phatSauKhiGhi / dsMauGia / coCotV941 / lamTuoiMauGia (+ v11.60: coCotV943, gioChuoi)');
 /* 17f. route */
 kiem(/const cb = await gs\.ghiCanhBao\(pool, \{ cameraId, loai, doTinCay, tenFile, luc, hash: b\.hash, hop: b\.hop, anhGoc: b\.anhGoc \? path\.basename\(String\(b\.anhGoc\)\) : null \}\);/.test(sRoute) && !/INSERT INTO CanhBaoChay/.test(sRoute),
   'route /alert (worker ngoai): ghi qua gs.ghiCanhBao — KHONG con INSERT rieng trong route (§0.2)');

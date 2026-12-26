@@ -120,6 +120,42 @@ async function coCotV941(pool) {
 }
 function hocGiaMod() { try { return require('./pcccHocGia'); } catch (e) { return null; } }
 
+/* ---- v11.60 ---- */
+/* 🔴 Giờ máy dạng 'YYYY-MM-DD HH:mm:ss' để đưa vào SQL bằng CONVERT(DATETIME2, @x, 120). KHÔNG đưa Date qua driver ở cột giờ: mssql
+   (useUTC mặc định) ĐỌC DATETIME2 như UTC (v11.51) và GHI Date ra DATETIME2 cũng theo UTC — v11.54 vấp lại chính bẫy này ở chiều ghi
+   (Nguyen 26/12: danh sách 06:20 trong khi camera 13:20). Hàm THUẦN (bộ kiểm chạy thật). */
+function gioChuoi(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  const x = d instanceof Date && !isNaN(d) ? d : new Date();
+  return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())} ${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`;
+}
+/* 2 cột gom lần lọc trùng (migration_v943). Dò mỗi lần cho tới khi CÓ. */
+let _coV943 = null;
+async function coCotV943(pool) {
+  if (_coV943 === true) return true;
+  try { _coV943 = (await pool.request().query("SELECT COL_LENGTH('dbo.CanhBaoChay','TuLocSoLan') AS a, COL_LENGTH('dbo.CanhBaoChay','TuLocLanCuoi') AS b")).recordset[0].b != null; }
+  catch (e) { _coV943 = false; }
+  return _coV943;
+}
+/* Cửa sổ gom: 'cameraId:mẫuId' → { id: dòng tự lọc đã ghi, luc }. Mất khi restart ⇒ lần khớp kế tiếp ghi dòng mới — chấp nhận. */
+const gomTuLoc = new Map();
+function xoaAnh(ten) {
+  try { if (ten) fs.unlinkSync(path.join(THU_MUC_ANH, path.basename(String(ten)))); } catch (e) { /* không có / đã xoá */ }
+}
+/* Worker báo "khớp mẫu đang im" (không ảnh, không dòng): cộng đếm vào dòng của cửa sổ. Không còn dòng (restart) ⇒ bảo worker thôi im
+   để lần sau gửi cảnh báo đầy đủ và ghi dòng mới. */
+async function demTuLoc(m) {
+  const key = m.cameraId + ':' + m.theoId;
+  const g = gomTuLoc.get(key);
+  if (!g) { if (worker) worker.postMessage({ kieu: 'im', cameraId: m.cameraId, theoId: m.theoId, den: 0 }); return; }
+  try {
+    const pool = await getPool();
+    if (!(await coCotV943(pool))) return;
+    await pool.request().input('id', sql.Int, g.id).query('UPDATE CanhBaoChay SET TuLocSoLan = ISNULL(TuLocSoLan, 1) + 1, TuLocLanCuoi = SYSDATETIME() WHERE Id = @id');
+    tt.soTuLocGom = (tt.soTuLocGom || 0) + 1;
+  } catch (e) { console.error('[pccc] dem tu loc:', e.message); }
+}
+
 /* Mẫu = dòng NGƯỜI bấm Báo giả (NguoiXacNhan IS NOT NULL — dòng máy tự lọc KHÔNG tự thành mẫu, kẻo máy tự củng cố cái sai),
    có hash, chưa bị bỏ (BoMau = 0), xác nhận trong N ngày (cấu hình hoc.soNgay). Theo HÌNH, không theo camera / chỗ. */
 async function dsMauGia(pool, ch) {
@@ -158,9 +194,27 @@ async function ghiCanhBao(pool, m) {
   /* v11.51 (Nguyen 24/12: Telegram báo 16:37 trong khi camera 09:37): giờ in ra chữ là Date của Node, KHÔNG lấy Date mssql trả về
      (driver đọc DATETIME2 như UTC ⇒ lệch +7 giờ). Cùng máy chủ với SQL Server ⇒ cùng giờ. */
   const luc = m.luc instanceof Date && !isNaN(m.luc) ? m.luc : new Date();
+  /* v11.60: GOM lần lọc trùng — cùng camera + cùng mẫu trong cửa sổ hoc.gomPhut ⇒ KHÔNG đẻ dòng mới: cộng TuLocSoLan vào dòng đã có, xoá hai
+     file ảnh worker vừa ghi, không SSE. Nguyen 26/12: "một điểm này đã báo cháy giả rất nhiều lần nhưng vẫn cảnh báo" (471 dòng, mỗi phút một). */
+  let gomMs = 0, key = null;
+  if (theo && (await coCotV943(pool))) {
+    let ch = null; try { ch = await pcccCauHinh.doc(pool); } catch (e) { ch = null; }
+    gomMs = Math.max(5, Math.min(1440, Number(ch && ch.hoc && ch.hoc.gomPhut) || 60)) * 60e3;
+    key = m.cameraId + ':' + theo;
+    const g = gomTuLoc.get(key);
+    if (g && Date.now() - g.luc < gomMs) {
+      await pool.request().input('id', sql.Int, g.id).query('UPDATE CanhBaoChay SET TuLocSoLan = ISNULL(TuLocSoLan, 1) + 1, TuLocLanCuoi = SYSDATETIME() WHERE Id = @id');
+      xoaAnh(m.tenFile); xoaAnh(m.anhGoc);
+      tt.soTuLocGom = (tt.soTuLocGom || 0) + 1;
+      if (worker) worker.postMessage({ kieu: 'im', cameraId: m.cameraId, theoId: theo, den: g.luc + gomMs });
+      return { gom: true, Id: g.id, CameraId: cam.Id, TenCamera: cam.TenCamera, TuLoc: tuLoc };
+    }
+  }
+  /* 🔴 v11.60 (Nguyen 26/12: "thời gian không khớp với thời gian camera"): giờ đưa vào SQL là CHUỖI giờ máy + CONVERT(DATETIME2, @luc, 120),
+     không phải Date (xem gioChuoi). v11.54 đưa Date ⇒ driver ghi UTC ⇒ lưu lệch −7 giờ. Dữ liệu đã lệch: database\sua_gio_canhbao_v1160.sql. */
   const rq = pool.request().input('cam', sql.Int, m.cameraId).input('loai', sql.VarChar(10), m.loai)
-    .input('tc', sql.Float, m.doTinCay).input('anh', sql.NVarChar(260), m.tenFile || null).input('luc', sql.DateTime2, luc);
-  let cot = 'CameraId, LoaiCanhBao, DoTinCay, DuongDanAnh, ThoiGianPhatHien', gt = '@cam, @loai, @tc, @anh, @luc';
+    .input('tc', sql.Float, m.doTinCay).input('anh', sql.NVarChar(260), m.tenFile || null).input('luc', sql.VarChar(19), gioChuoi(luc));
+  let cot = 'CameraId, LoaiCanhBao, DoTinCay, DuongDanAnh, ThoiGianPhatHien', gt = '@cam, @loai, @tc, @anh, CONVERT(DATETIME2, @luc, 120)';
   if (co941) {
     rq.input('hash', sql.Char(16), hash).input('hop', sql.NVarChar(100), hop ? JSON.stringify(hop) : null)
       .input('goc', sql.NVarChar(260), m.anhGoc || null).input('tuLoc', sql.NVarChar(200), tuLoc).input('theo', sql.Int, theo);
@@ -168,6 +222,10 @@ async function ghiCanhBao(pool, m) {
   }
   const ins = (await rq.query(`INSERT INTO CanhBaoChay (${cot}) OUTPUT INSERTED.Id VALUES (${gt})`)).recordset[0];
   tt.soCanhBao++; tt.lanCuoi = new Date().toISOString().slice(0, 19);
+  if (key) {
+    gomTuLoc.set(key, { id: ins.Id, luc: Date.now() });
+    if (worker) worker.postMessage({ kieu: 'im', cameraId: m.cameraId, theoId: theo, den: Date.now() + gomMs });   // worker: chỉ đếm tới hết cửa sổ
+  }
   return { Id: ins.Id, CameraId: cam.Id, TenCamera: cam.TenCamera, KhuVuc: cam.KhuVuc,
     LoaiCanhBao: m.loai, DoTinCay: m.doTinCay, DuongDanAnh: m.tenFile || null,
     AnhGoc: co941 ? (m.anhGoc || null) : null, Hop: hop, AnhHash: hash, TuLoc: tuLoc, TuLocTheoId: theo, AIKetLuan: null,
@@ -177,6 +235,7 @@ async function ghiCanhBao(pool, m) {
 /* ---- v11.54: QUYẾT rồi PHÁT. (A) khớp mẫu báo giả ⇒ hạ cấp. (C) AI bật ⇒ hỏi AI trên ảnh GỐC; AI nói KHÔNG lửa/khói và chắc ⇒ hạ cấp.
    Còn lại ⇒ phatTatCa (5 kênh) như trước. 🔴 AI lỗi / hết giờ / chưa khoá / JSON hỏng ⇒ BÁO TO (fail-open). ---- */
 async function phatSauKhiGhi(pool, cb) {
+  if (cb && cb.gom) return { gom: true };   // v11.60: lần lọc trùng đã gom vào dòng cũ — không phát gì cả
   let ch = null;
   try { ch = await pcccCauHinh.doc(pool); } catch (e) { ch = null; }
   if (cb.TuLoc) {
@@ -284,6 +343,7 @@ async function batDau() {
     }
     if (m.kieu === 'loi') { tt.sanSang = false; tt.loi = m.thongBao; console.error('[pccc] luồng giám sát:', m.thongBao); dungWorker(); henThuLaiSau(THU_LAI_MS); return; }
     if (m.kieu === 'canhbao') { nhanCanhBao(m); return; }
+    if (m.kieu === 'tulocdem') { demTuLoc(m); return; }   // v11.60
     if (m.kieu === 'trangthai') { tt.cameras = m.cameras || []; return; }
     if (m.kieu === 'nhatky') { console.warn('[pccc]', m.m); return; }
   });
@@ -325,6 +385,7 @@ function trangThai() {
     model: tt.model, tenLop: tt.tenLop, khoiDongLuc: tt.khoiDongLuc,
     soCanhBao: tt.soCanhBao, lanCuoi: tt.lanCuoi, soLanDungLai: tt.soLanDungLai,
     soMauGia: tt.soMauGia, hocBat: tt.hocBat, aiBat: tt.aiBat, hocThieuCot: tt.hocThieuCot,   // v11.54
+    soTuLocGom: tt.soTuLocGom || 0,   // v11.60
     cameras: tt.cameras
   };
 }
@@ -332,4 +393,4 @@ function trangThai() {
 /* v11.54: route gọi ngay khi có người xác nhận / lưu cấu hình, không đợi nhịp 5 phút. */
 function lamTuoiMauGia() { return napMauGiaVaoWorker(); }
 
-module.exports = { batDau, dung, trangThai, lamTuoiCamera, lamTuoiMauGia, thieuGi, duongModel, ghiCanhBao, phatSauKhiGhi, dsMauGia, coCotV941 };
+module.exports = { batDau, dung, trangThai, lamTuoiCamera, lamTuoiMauGia, thieuGi, duongModel, ghiCanhBao, phatSauKhiGhi, dsMauGia, coCotV941, coCotV943, gioChuoi };

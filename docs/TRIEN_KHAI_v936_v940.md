@@ -10726,3 +10726,55 @@ nhau như v7.95 và vẫn không sửa trực tiếp; (c) menu Sổ quỹ đứn
 
 **Giả định để Nguyen bác**: (a) Excel tải về vẫn "đến ngày", chưa theo kỳ; (b) lời nhắn mặc định nêu dư đầu/cuối kỳ; (c) không có nút
 "Xem" tách rời bước gửi — bảng tự tải khi đổi ngày, nút 👁️ chỉ để tải lại tay.
+
+## §136. v11.60 — PCCC: (a) giờ ghi CSDL lệch −7 h từ v11.54 (lỗi của tôi) + script sửa dữ liệu; (b) gom các lần tự lọc trùng; (c) nút loại trừ vùng từ cảnh báo
+
+> Nguyen 26/12/2026 (ảnh Lịch sử 471 cảnh báo, Kênh 2 mỗi phút một dòng "Tự lọc · giống báo giả #421 (khác 0/64 bit)"): *"một điểm này đã
+> báo cháy giả rất nhiều lần nhưng vẫn cảnh báo"* · (ảnh phóng to: danh sách 06:20:16, chữ trên ảnh và camera 13:20:16) *"thời gian không khớp
+> với thời gian camera"*
+
+**(a) Giờ lệch −7 h — lỗi của v11.54.** `ghiCanhBao` (v11.54) đưa giờ dạng `Date` vào tham số `@luc` kiểu DATETIME2; driver mssql (useUTC mặc
+định) **ghi Date ra UTC** y như lúc đọc (bài học v11.51, §127) ⇒ lưu sớm 7 giờ. Trước v11.54 cột này là `SYSDATETIME()` nên đúng. Nay:
+`.input('luc', sql.VarChar(19), gioChuoi(luc))` + `CONVERT(DATETIME2, @luc, 120)` — **không còn Date nào đi qua driver ở cột giờ**;
+`gioChuoi` là hàm thuần (bộ kiểm chạy thật). **Dữ liệu đã lệch** (24/12 ~17:00 → lúc chép v11.60): `database\sua_gio_canhbao_v1160.sql` —
+nhận ra dòng hỏng **không theo khoảng ngày** mà theo dấu vết: tên file ảnh `alert_<cam>_<YYYYMMDDHHmmss>.jpg` do worker đặt bằng
+`toISOString()` (luôn UTC); dòng ghi đúng lệch tên file đúng 7 giờ, dòng ghi sai **trùng** tên file (±2 s) ⇒ chỉ sửa dòng trùng. Sao lưu giờ
+cũ vào `CanhBaoChay_GioCu_v1160` rồi `UPDATE … JOIN` bảng sao lưu, chỉ dòng còn nguyên giờ cũ ⇒ chạy lại không cộng chồng; có câu đối chiếu
+cuối (`ConTrungUTC` phải = 0) và câu hoàn tác trong đầu file. **Chạy một lần, sau khi chép v11.60.**
+
+**(b) Gom lần lọc trùng.** Máy có nhận ra (các dòng "Tự lọc"), nhưng mỗi phút hết cooldown lại thêm một dòng + một toast ⇒ với anh vẫn là "cảnh
+báo". Nay (`migration_v943`: `TuLocSoLan`, `TuLocLanCuoi`): cùng camera + cùng mẫu trong cửa sổ `hoc.gomPhut` (mặc định 60 phút, 5..1440) chỉ
+ghi **một dòng**; luồng chính báo worker "im" tới hết cửa sổ ⇒ worker chỉ **đếm** (tin `tulocdem`: không ghi ảnh, không đẻ dòng, không toast),
+luồng chính cộng `TuLocSoLan` + `TuLocLanCuoi` (SYSDATETIME) vào dòng đó. Lịch sử hiện "Giống báo giả #421 (khác 0/64 bit) · **lặp 37 lần**,
+đến 07:12". Restart mất cửa sổ ⇒ lần khớp kế tiếp ghi dòng mới (chấp nhận). Dòng trạng thái giám sát: "gom N lần lọc trùng". Cooldown 60 s
+vẫn giữ. Thiếu cột v943 ⇒ như v11.54 (một dòng mỗi lần).
+
+**(c) 🚫 Loại trừ vùng này.** Dòng nào có hộp phát hiện (`Hop`, từ v11.54) có nút thêm hộp đó vào **vùng loại trừ** của camera (route mới
+`PUT /cameras/:id/vungloaitru/them`, dùng lại `chuanZones`, nới 3 %, tối đa 20 vùng, giám sát nhận ngay). Màn hình hỏi lại và nói thẳng: mù cả
+cháy thật trong vùng; hộp ≥ 50 % khung thì cảnh báo "gần như tắt camera" — đúng ca Kênh 2 trong ảnh (hộp phủ gần cả phòng): với ca đó nên để
+máy lọc theo mẫu (đã lọc 0/64 bit) hoặc **nâng ngưỡng tin cậy của camera** (các lần giả 69–80 %).
+
+**Nhận xét thêm từ ảnh**: không dòng nào có kết luận 🤖 ⇒ **AI xác minh chưa chạy** (chưa có khoá AI_AUDIT hoặc đang tắt) — kiểm Kênh báo ›
+"Khoá AI".
+
+**Bộ kiểm** `kiem_pccc.js` mục 20: `gioChuoi` chạy thật; không còn `sql.DateTime2` trong pcccGiamSat; script sửa giờ có sao lưu + JOIN + điều kiện
+chạy lại; cấu hình `gomPhut` kẹp; giamSat gom (UPDATE đếm, xoá 2 ảnh, `gom:true` ⇒ không phát, tin `im`, `demTuLoc`); worker băm trước, "im" ⇒
+đếm và return trước khi ghi ảnh; route vùng; màn hình; migration; cài đặt (không gộp file sửa dữ liệu); .bat; `?v=`. 21 bộ kiểm 0 lỗi.
+
+**Nguyen làm** (đúng thứ tự):
+1. `COPY_LEN_MAY_CHU.bat` (restart).
+2. `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\migration_v943.sql`
+3. `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\sua_gio_canhbao_v1160.sql` — in ra "sao lưu thêm N dòng / đã sửa N dòng / ConTrungUTC = 0".
+4. Ctrl+F5 → PCCC › Lịch sử: giờ các dòng từ 24/12 trở đi khớp giờ trên ảnh; Kênh 2 từ giờ mỗi tiếng tối đa một dòng "Tự lọc… lặp N lần".
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Chạy sua_gio… | "đã sửa N dòng", "ConTrungUTC 0"; chạy lại lần 2: "sao lưu thêm 0", "đã sửa 0" |
+| 2 | Lịch sử dòng cũ 06:20:16 | thành 13:20:16, khớp chữ trên ảnh |
+| 3 | Cảnh báo mới | giờ Lịch sử = giờ trên ảnh = giờ camera |
+| 4 | Kênh 2 cứ báo giả cùng hình | một dòng "Tự lọc … lặp N lần, đến hh:mm" mỗi giờ, một toast mỗi giờ, không thêm ảnh |
+| 5 | Bấm 🚫 Loại trừ vùng này ở dòng có hộp nhỏ | hỏi lại ⇒ Camera › Vùng loại trừ có thêm 1 vùng; dòng mới ở vùng đó không còn |
+| 6 | Bấm ở dòng hộp ≥ 50 % | hộp thoại cảnh báo "gần như tắt camera" |
+
+**Giả định để Nguyen bác**: (a) cửa sổ gom 60 phút; (b) vùng loại trừ nới 3 % mỗi cạnh; (c) tôi không tự chạy script sửa dữ liệu — anh chạy
+sau khi chép (chạy trước thì dòng ghi tiếp bằng mã cũ lại lệch).

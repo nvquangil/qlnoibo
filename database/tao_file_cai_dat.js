@@ -94,7 +94,8 @@ const BO_SUNG = [
   'migration_v931.sql', 'migration_v932.sql', 'migration_v933.sql', 'migration_v934.sql', 'migration_v935.sql',
   'migration_v936.sql', 'migration_v937.sql', 'migration_v938.sql', 'migration_v939.sql', 'migration_v940.sql',
   'migration_v941.sql', // v11.54: PCCC học báo giả + AI (7 cột CanhBaoChay) — sau v930
-  'migration_v942.sql'   // v11.58: phân hệ SOQUY (Modules + sao chép quyền + đổi 4 dòng ChucNang)
+  'migration_v942.sql',  // v11.58: phân hệ SOQUY (Modules + sao chép quyền + đổi 4 dòng ChucNang)
+  'migration_v943.sql'   // v11.60: PCCC gom lần lọc trùng (2 cột CanhBaoChay) — sau v941
 ];
 const LOAI_BO_CO_Y = {
   'migration_v906.sql': 'luật số size của Ri đã bỏ trong ngày (v9.82→v9.88 chốt lại HeSoQuyDoi)',

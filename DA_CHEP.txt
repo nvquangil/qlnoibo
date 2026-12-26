@@ -189,3 +189,12 @@ set DS=!DS! database\tao_file_cai_dat.js
 set DS=!DS! backend\utils\kiem_so_quy_phan_he.js
 set DS=!DS! backend\utils\kiem_so_quy_tren_dashboard.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+rem ===== 25/12/2026 16:46:31.54 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+set DS=!DS! backend\routes\congno.js
+set DS=!DS! backend\routes\zalocanhan.js
+set DS=!DS! frontend\js\module.zalo.js
+set DS=!DS! frontend\js\module.congno.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html
+set DS=!DS! backend\utils\kiem_zalo_ca_nhan.js
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md

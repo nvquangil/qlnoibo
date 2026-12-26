@@ -59,6 +59,8 @@ const CAN_CO = [
   ['migration_v940 (v11.48)', 'VaiLoi', 'PHash', 'lỗi vải + mã băm ảnh để tìm lỗi giống — thiếu bảng thì không ghi được lỗi'],
   ['migration_v941 (v11.54)', 'CanhBaoChay', 'AnhHash', 'PCCC học báo giả theo hình — thiếu thì không nhớ được mẫu và AI không xác minh (màn Kênh báo nói rõ)'],
   ['migration_v941 (v11.54)', 'CanhBaoChay', 'BoMau', 'mẫu báo giả bị bỏ khi từng làm sót cháy thật — thiếu là migration_v941 chưa chạy đủ'],
+  ['migration_v943 (v11.60)', 'CanhBaoChay', 'TuLocSoLan', 'gom các lần tự lọc trùng vào một dòng — thiếu thì mỗi phút lại một dòng "Tự lọc" như trước v11.60'],
+  ['migration_v943 (v11.60)', 'CanhBaoChay', 'TuLocLanCuoi', 'lúc tự lọc gần nhất của dòng gom — thiếu là migration_v943 chưa chạy đủ'],
 ];
 
 /* v11.56: tự kiểm hình dạng danh sách TRƯỚC khi nối CSDL — thiếu dấu phẩy / dòng hỏng thì nói thẳng là lỗi của chính file này,

@@ -158,7 +158,7 @@ window.ModulePCCC = (function () {
     return `<span style="color:#137333;">● Đang giám sát (${escapeHtml(noi)})</span> <span style="color:#5f6368;">`
       + `(model ${escapeHtml(w.model || '')}${(w.tenLop || []).length ? ' · lớp: ' + escapeHtml((w.tenLop || []).join(', ')) : ''}`
       + `${w.soCanhBao ? ' · đã báo ' + w.soCanhBao : ''}${w.soLanDungLai ? ' · dựng lại ' + w.soLanDungLai + ' lần' : ''}`
-      + `${w.soMauGia != null ? ' · nhớ ' + w.soMauGia + ' mẫu báo giả' + (w.hocBat === false ? ' (tắt)' : '') : ''}${w.aiBat ? ' · AI xác minh' : ''}${w.hocThieuCot ? ' · <span style="color:#c0392b;">chưa chạy migration_v941</span>' : ''})</span>`;
+      + `${w.soMauGia != null ? ' · nhớ ' + w.soMauGia + ' mẫu báo giả' + (w.hocBat === false ? ' (tắt)' : '') : ''}${w.aiBat ? ' · AI xác minh' : ''}${w.soTuLocGom ? ' · gom ' + w.soTuLocGom + ' lần lọc trùng' : ''}${w.hocThieuCot ? ' · <span style="color:#c0392b;">chưa chạy migration_v941</span>' : ''})</span>`;
   }
 
   /* ---------- Tab Camera ---------- */
@@ -447,7 +447,7 @@ window.ModulePCCC = (function () {
   function trangThaiHtml(r) {
     if (!r.DaXacNhan) {
       return r.TuLoc
-        ? `<span class="badge" style="background:#eceff1;color:#455a64;">Tự lọc</span><div style="font-size:11px;color:#5f6368;max-width:240px;">${escapeHtml(r.TuLoc)}</div>`
+        ? `<span class="badge" style="background:#eceff1;color:#455a64;">Tự lọc</span><div style="font-size:11px;color:#5f6368;max-width:240px;">${escapeHtml(r.TuLoc)}${Number(r.TuLocSoLan) > 1 ? ` · <b>lặp ${fmtNumber(r.TuLocSoLan)} lần</b>${r.TuLocLanCuoi ? ', đến ' + escapeHtml(String(r.TuLocLanCuoi).slice(11, 16)) : ''}` : ''}</div>`
         : '<span class="badge warn">Chưa xác nhận</span>';
     }
     if (r.LaChayThat) return '<span class="badge danger">Cháy thật</span>' + (r.TuLoc ? `<div style="font-size:11px;color:#c0392b;max-width:240px;">máy đã lọc nhầm: ${escapeHtml(r.TuLoc)}</div>` : '');
@@ -486,7 +486,7 @@ window.ModulePCCC = (function () {
           <td>${trangThaiHtml(r)}</td>
           <td>${escapeHtml(r.TenNguoiXacNhan || '')}${r.ThoiGianXacNhan ? '<div style="font-size:11px;color:#5f6368;">' + escapeHtml(r.ThoiGianXacNhan) + '</div>' : ''}</td>
           <td>${escapeHtml(r.GhiChuXuLy || '')}${r.AIKetLuan ? '<div style="font-size:11px;color:#5f6368;">🤖 ' + escapeHtml(r.AIKetLuan) + '</div>' : ''}</td>
-          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button> ` : ''}${perm.canEdit && r.DuongDanAnh ? `<button class="btn small secondary act-ai" data-id="${r.Id}" title="Gửi ảnh này cho AI hỏi có lửa/khói thật không — chỉ ghi kết luận, không đổi trạng thái">🤖 Hỏi AI</button>` : ''}</td>
+          <td>${!r.DaXacNhan ? `<button class="btn small act-that" data-id="${r.Id}">✅ Cháy thật</button> <button class="btn small secondary act-gia" data-id="${r.Id}">🚫 Báo giả</button> ` : ''}${perm.canEdit && r.DuongDanAnh ? `<button class="btn small secondary act-ai" data-id="${r.Id}" title="Gửi ảnh này cho AI hỏi có lửa/khói thật không — chỉ ghi kết luận, không đổi trạng thái">🤖 Hỏi AI</button>` : ''}${perm.canEdit && r.Hop ? ` <button class="btn small secondary act-vung" data-id="${r.Id}" title="Thêm hộp phát hiện của cảnh báo này vào vùng loại trừ của camera — máy sẽ KHÔNG báo gì có tâm trong vùng đó nữa (kể cả cháy thật)">🚫 Loại trừ vùng này</button>` : ''}</td>
         </tr>`).join('') || '<tr><td colspan="10" class="empty-hint">Không có cảnh báo trong khoảng này.</td></tr>'}</tbody></table>`;
       body.querySelectorAll('.ls-anh').forEach(a => a.addEventListener('click', () => {
         const r = rows.find(x => x.Id === Number(a.dataset.id));
@@ -496,6 +496,22 @@ window.ModulePCCC = (function () {
       body.querySelectorAll('.act-that').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), true, hoiGhiChu(true))) taiBang(); }));
       body.querySelectorAll('.act-gia').forEach(b => b.addEventListener('click', async () => { if (await xacNhan(Number(b.dataset.id), false, hoiGhiChu(false))) taiBang(); }));
       /* v11.54: hỏi AI tay — thử AI với chính các ảnh báo giả cũ trước khi tin nó. Chỉ ghi kết luận. */
+      /* v11.60 (Nguyen 26/12: "một điểm này đã báo cháy giả rất nhiều lần nhưng vẫn cảnh báo"): một nút thêm vùng loại trừ từ hộp của chính
+         cảnh báo — cho vật cố định cứ báo giả mãi. Nói rõ hậu quả: MÙ cả cháy thật trong vùng đó; hộp quá lớn (≥ 50 % khung) thì cảnh báo thêm. */
+      body.querySelectorAll('.act-vung').forEach(b => b.addEventListener('click', async () => {
+        const r = rows.find(x => x.Id === Number(b.dataset.id)); let hop = null;
+        try { hop = JSON.parse((r && r.Hop) || 'null'); } catch (e) { hop = null; }
+        if (!Array.isArray(hop) || hop.length !== 4) { toast('Cảnh báo này không có hộp phát hiện.', 'error'); return; }
+        const pt = Math.round((hop[2] - hop[0]) * (hop[3] - hop[1]) * 100);
+        if (!confirm(`Thêm vùng loại trừ cho camera "${r.TenCamera}" tại hộp của cảnh báo #${r.Id} (chiếm ~${pt}% khung hình)?\n\n`
+          + 'Từ giờ MỌI phát hiện có tâm trong vùng này bị bỏ qua — kể cả cháy thật.'
+          + (pt >= 50 ? '\n\n⚠️ Vùng rất lớn: gần như TẮT camera này. Nên để máy tự lọc theo mẫu, hoặc nâng ngưỡng tin cậy của camera (tab Camera › Sửa).' : '')
+          + '\n\nXem / sửa lại ở tab Camera › 🖼️ Vùng loại trừ.')) return;
+        try {
+          const kq = (await apiPut(`/api/pccc/cameras/${r.CameraId}/vungloaitru/them`, { hop })).data || {};
+          toast(`Đã thêm vùng loại trừ (camera có ${kq.soVung || '?'} vùng). Giám sát nhận ngay.`, 'success');
+        } catch (e) { toast(e.message, 'error'); }
+      }));
       body.querySelectorAll('.act-ai').forEach(b => b.addEventListener('click', async () => {
         b.disabled = true; b.textContent = '🤖 Đang hỏi…';
         try {
@@ -586,7 +602,7 @@ window.ModulePCCC = (function () {
     const g = Object.assign({ bat: false, nhaCungCap: '', soDienThoai: [], imGiay: 300, maSo: '114', esmsTemplateId: '' }, d.goi || {});
     const kg = (d.kenh && d.kenh.goi) || {};
     /* v11.54: học báo giả theo hình + AI xác minh — cấu hình và trạng thái (số mẫu đang nhớ, thiếu cột v941, khoá AI). */
-    const h = Object.assign({ bat: true, nguongKhac: 10, soNgay: 30 }, d.hoc || {});
+    const h = Object.assign({ bat: true, nguongKhac: 10, soNgay: 30, gomPhut: 60 }, d.hoc || {});
     const a = Object.assign({ bat: true, nguongTinCay: 0.7, hetGioGiay: 15, model: '' }, d.ai || {});
     const kh = (d.kenh && d.kenh.hoc) || {}, ka = (d.kenh && d.kenh.ai) || {};
     const veThreads = () => {
@@ -653,6 +669,8 @@ window.ModulePCCC = (function () {
         <div class="form-row"><label>Độ giống tối đa</label><input id="chHocNguong" type="number" min="0" max="32" value="${Number(h.nguongKhac)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> bit khác / 64
           <span style="color:#5f6368;font-size:12px;">— 10 = khá giống (mặc định); 5 = rất chặt (ít lọc); 16 = lỏng (dễ lọc nhầm cháy thật).</span></div>
         <div class="form-row"><label>Nhớ mẫu trong</label><input id="chHocNgay" type="number" min="1" max="365" value="${Number(h.soNgay)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> ngày</div>
+        <div class="form-row"><label>Gom lần lọc trùng trong</label><input id="chHocGom" type="number" min="5" max="1440" value="${Number(h.gomPhut)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> phút
+          <span style="color:#5f6368;font-size:12px;">— cùng camera, cùng mẫu báo giả trong khoảng này chỉ ghi <b>một dòng</b> Lịch sử (đếm "lặp N lần"), không toast thêm, không lưu thêm ảnh. Vật cố định cứ báo mãi thì bấm <b>🚫 Loại trừ vùng này</b> ở dòng đó.</span></div>
         <div class="form-row"><label><input type="checkbox" id="chAiBat" ${a.bat ? 'checked' : ''} ${perm.canEdit ? '' : 'disabled'}> Gửi ảnh cho AI xác minh trước khi báo (Gemini / ChatGPT — khoá và model của Báo cáo › AI rà soát)</label>
           <span style="color:#5f6368;font-size:12px;">Khoá AI: ${ka.coKhoa ? '<span style="color:#137333;">● có (' + escapeHtml(ka.nha || '') + ' · ' + escapeHtml(ka.model || '') + ')</span>' : '<span style="color:#c0392b;">● chưa có</span> — nhập ở Báo cáo › AI rà soát › Cấu hình hoặc GEMINI_API_KEY / OPENAI_API_KEY trong .env'}. AI lỗi, hết giờ hay không chắc ⇒ <b>vẫn báo to</b>. Ảnh camera xưởng sẽ gửi ra Google/OpenAI; mỗi cảnh báo tốn một lần gọi API.</span></div>
         <div class="form-row"><label>AI phải chắc từ</label><input id="chAiNguong" type="number" step="0.05" min="0.5" max="1" value="${Number(a.nguongTinCay)}" style="width:80px;" ${perm.canEdit ? '' : 'disabled'}> mới được hạ cấp
@@ -683,7 +701,7 @@ window.ModulePCCC = (function () {
           soDienThoai: body.querySelector('#chGoiSo').value, imGiay: Number(body.querySelector('#chGoiIm').value) || 300,
           maSo: body.querySelector('#chGoiMa').value.trim(), esmsTemplateId: body.querySelector('#chGoiTpl').value.trim()
         };
-        const hoc = { bat: body.querySelector('#chHocBat').checked, nguongKhac: Number(body.querySelector('#chHocNguong').value), soNgay: Number(body.querySelector('#chHocNgay').value) };
+        const hoc = { bat: body.querySelector('#chHocBat').checked, nguongKhac: Number(body.querySelector('#chHocNguong').value), soNgay: Number(body.querySelector('#chHocNgay').value), gomPhut: Number(body.querySelector('#chHocGom').value) };
         const ai = { bat: body.querySelector('#chAiBat').checked, nguongTinCay: Number(body.querySelector('#chAiNguong').value), hetGioGiay: Number(body.querySelector('#chAiGio').value), model: body.querySelector('#chAiModel').value.trim() };
         await apiPut('/api/pccc/cauhinh', { zaloNguoiGuiUserId: Number(body.querySelector('#chNguoiGui').value), zaloThreads: threads, coiBaoDong: body.querySelector('#chCoi').checked, goi, hoc, ai });
         toast('Đã lưu kênh báo.', 'success');
