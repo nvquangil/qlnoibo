@@ -44,7 +44,16 @@ const { napGiaVonTuLenhSX, loiNhanGiaVon } = require('../utils/giaVonLenhSX');
 // ⚠️ KHONG tu cong SoLuongChinh o day: don vi chinh cua ma hang co the la Ri. Xem ghi chu trong file.
 // (v9.15 tung import them QUY_VE_CAI cho guard xoa phieu — SAI va da bo: guard so voi
 //  vw_TonTheoMau.TonCai, cot nay luu theo DON VI CHINH nen hai ve phai cung SoLuongChinh tho.)
-const { slPhieuNhapTheoDon } = require('../utils/slNhapKhoChungTu');
+const { slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon } = require('../utils/slNhapKhoChungTu');
+/* v11.74 (Nguyen 30/12): (a) cột "SL kho nhập" theo TỪNG MÀU trên phiếu để đối chiếu — số lấy từ qlsx.js (CÙNG hàm với
+   form Ghi tiến độ); (b) phiếu nhập kho sinh thẻ kho xong thì chép vị trí kho ghi ở công đoạn Kho nhập của lệnh sang.
+   Cả hai CÓ GÁC: thiếu util / lỗi đọc ⇒ bỏ qua, phiếu vẫn xem / lưu như cũ (§0.1-4). */
+const viTriKho = (() => { try { return require('../utils/viTriKho'); } catch (e) { console.error('[nhapkho] thieu utils/viTriKho.js: ' + e.message); return null; } })();
+async function slKhoNhapTheoMau(pool, donHangId) {
+  if (!donHangId) return {};
+  try { return await require('./qlsx').slKhoNhapTheoMauCuaLenh(pool, donHangId); }
+  catch (e) { console.error('[nhapkho] khong doc duoc SL kho nhap theo mau cua lenh ' + donHangId + ': ' + e.message); return {}; }
+}
 
 const router = express.Router();
 
@@ -102,6 +111,8 @@ router.get('/donhang/:id/goiy', requireAuth, requirePermission('KHOHANG', 'view'
     const pool = await getPool();
     const kq = await require('../utils/anhMauLenh').goiYTheKhoTuLenh(pool, req.params.id);
     if (!kq) return res.status(404).json({ success: false, message: 'Không tìm thấy lệnh sản xuất.' });
+    /* v11.74: form Lập phiếu vừa chọn lệnh ⇒ kèm số đối chiếu theo màu (KN lũy kế + mọi phiếu đã lập của lệnh). */
+    kq.doiChieu = { khoNhap: await slKhoNhapTheoMau(pool, req.params.id), phieuKhac: await slPhieuNhapTheoMauCuaDon(pool, req.params.id, {}).catch(() => ({})) };
     res.json({ success: true, data: kq });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Không lấy được gợi ý theo lệnh: ' + err.message }); }
 });
@@ -453,13 +464,29 @@ async function docPhieu(pool, id) {
     LEFT JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
     LEFT JOIN TheKhoChiTietMau tkm ON tkm.MaHangID = ct.MaHangID AND tkm.MauSacID = ct.MauSacID
     WHERE ct.PhieuNKID = @id ORDER BY ct.ID`)).recordset;
-  return { h, ct };
+  /* v11.74 (Nguyen 30/12: "phiếu nhập thêm cột sl kho nhập ở từng mầu, lấy số liệu từ công đoạn kho nhập để đối chiếu"):
+     phiếu gắn lệnh ⇒ mỗi dòng màu kèm SLKhoNhapCai (lũy kế công đoạn Kho nhập của lệnh, CÁI — cùng hàm với form Ghi
+     tiến độ) và SLPhieuKhacCai (các phiếu KHÁC chưa huỷ của lệnh, cùng màu, quy CÁI bằng QUY_VE_CAI) để nhìn là biết
+     đủ / thiếu / thừa. `doiChieu` trả cả hai bản đồ cho form Sửa (dòng thêm tay vẫn tra được). */
+  let doiChieu = null;
+  if (h.DonHangID) {
+    const kn = await slKhoNhapTheoMau(pool, h.DonHangID);
+    let phieuKhac = {};
+    try { phieuKhac = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { truPhieuNKID: h.PhieuNKID }); }
+    catch (e) { console.error('[nhapkho docPhieu] SL phieu khac theo mau: ' + e.message); }
+    ct.forEach(r => {
+      r.SLKhoNhapCai = kn[r.MauSacID] != null ? Number(kn[r.MauSacID]) : null;
+      r.SLPhieuKhacCai = Number((phieuKhac[r.MauSacID] || {}).SLCai) || 0;
+    });
+    doiChieu = { khoNhap: kn, phieuKhac };
+  }
+  return { h, ct, doiChieu };
 }
 router.get('/phieu/:id', requireAuth, requirePermission('KHOHANG', 'view'), requireChucNang('KHOHANG', CN), async (req, res) => {
   const pool = await getPool();
-  const { h, ct } = await docPhieu(pool, req.params.id);
+  const { h, ct, doiChieu } = await docPhieu(pool, req.params.id);
   if (!h) return res.status(404).json({ success: false, message: 'Không tìm thấy phiếu nhập kho.' });
-  res.json({ success: true, data: { header: h, chiTiet: ct } });
+  res.json({ success: true, data: { header: h, chiTiet: ct, doiChieu } });
 });
 
 /* ================================================================================================
@@ -778,6 +805,11 @@ router.post('/phieu', requireAuth, requirePermission('KHOHANG', 'create'), requi
         try {
           gvMsg = loiNhanGiaVon(await napGiaVonTuLenhSX(pool, b.donHangId, null, req.session.user.userId));
         } catch (e) { console.error('[nhapkho POST /phieu] loi nap gia von tu lenh SX (khong anh huong phieu da luu): ', e); }
+        /* v11.74: lệnh đã ghi vị trí ở công đoạn Kho nhập mà thẻ kho (vừa sinh / chưa có vị trí) còn trống ⇒ chép sang. */
+        if (viTriKho) {
+          try { const vt = await viTriKho.dongBoTuLenh(pool, b.donHangId); if (vt) gvMsg += ` Vị trí kho của ${vt.MaHang}: ${vt.viTri} (lấy từ công đoạn Kho nhập).`; }
+          catch (e) { console.error('[nhapkho POST /phieu] dong bo vi tri kho tu lenh: ' + e.message); }
+        }
       }
     }
     res.json({
@@ -873,6 +905,11 @@ router.put('/phieu/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
         try {
           gvMsg2 = loiNhanGiaVon(await napGiaVonTuLenhSX(pool, b.donHangId, null, req.session.user.userId));
         } catch (e) { console.error('[nhapkho PUT /phieu/:id] loi nap gia von tu lenh SX (khong anh huong phieu da sua): ', e); }
+        /* v11.74: như POST — chép vị trí kho từ lệnh sang thẻ kho chưa có vị trí. */
+        if (viTriKho) {
+          try { const vt = await viTriKho.dongBoTuLenh(pool, b.donHangId); if (vt) gvMsg2 += ` Vị trí kho của ${vt.MaHang}: ${vt.viTri} (lấy từ công đoạn Kho nhập).`; }
+          catch (e) { console.error('[nhapkho PUT /phieu/:id] dong bo vi tri kho tu lenh: ' + e.message); }
+        }
       }
       /* ⚠️ Doi loai phieu SanXuat -> NhaCungCap: nhanh NCC o tren se chay va ghi de gia thanh SX
          bang BQGQ gia mua. Do la hanh vi cua duong NCC (v8.07), khong sua o day. */

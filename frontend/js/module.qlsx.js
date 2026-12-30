@@ -7741,6 +7741,9 @@ window.ModuleQLSX = (function () {
            nên nhập bao nhiêu, và dễ nhập lại cả số đã nhập rồi. Số lũy kế lấy từ backend
            (detail.slKhoNhapTheoMau), CÙNG hàm với con số hệ thống đang tính. */
         const daNhapTheoMau = detail.slKhoNhapTheoMau || {};
+        /* v11.74 (Nguyen 30/12: "vị trí theo mã hàng, vị trí nhập khi công đoạn kho nhập ở ghi tiến độ nhập vào"): máy chủ trả
+           detail.viTriKho = { hienTai, theKho, goiY, coCot } (utils/viTriKho). null = máy chủ cũ / thiếu util ⇒ không vẽ ô, form như cũ. */
+        const vtKho = detail.viTriKho || null;
         /* ==========================================================================================
            v8.53 — SỐ ĐÃ NHẬP LŨY KẾ: LƯU LÀ TỔNG **CÁI**, TÁCH NGƯỢC RA RI + LẺ ĐỂ HIỂN THỊ.
 
@@ -7847,6 +7850,18 @@ window.ModuleQLSX = (function () {
                ? '<div class="empty-hint" style="text-align:left;">Lệnh <b>không cắt ở nhà</b> nên màu lấy từ <b>Tem nhãn › Thông tin sản phẩm</b> — mà ở đó <b>chưa khai màu nào</b>. Mở màn Tem nhãn của lệnh này, khai danh sách màu (có nút <b>⤓ Chép màu từ vải</b>) rồi quay lại.</div>'
                : '<div class="empty-hint">Chưa ghi nhận Cắt — chưa có màu để nhập kho.</div>')}</div>
           </div>
+          ${/* v11.74: VỊ TRÍ TRONG KHO (dãy / kệ) ghi ngay lúc nhập kho — vào thẻ kho của mã hàng (và lệnh, để phiếu nhập kho
+               sinh thẻ kho sau còn chép sang). Gợi ý các vị trí đã dùng để gõ thống nhất (sơ đồ kho bước 2 gắn theo chuỗi).
+               Rỗng = giữ nguyên. Chưa chạy migration_v944 ⇒ readonly + nói rõ file. */''}
+          ${vtKho ? `<div class="form-row" style="margin-top:8px;">
+            <label>Vị trí trong kho (dãy / kệ)</label>
+            <input type="text" id="knViTriKho" list="knDlViTriKho" maxlength="100" placeholder="VD: Dãy A - Kệ 3" value="${escapeHtml(vtKho.hienTai || '')}" ${vtKho.coCot === false ? 'readonly style="background:#f5f6f8;"' : ''}>
+            <datalist id="knDlViTriKho">${(vtKho.goiY || []).map(x => `<option value="${escapeHtml(x)}">`).join('')}</datalist>
+            <div class="empty-hint" style="margin-top:2px;">${vtKho.coCot === false
+              ? '<span style="color:#b06000;">Chưa có cột Vị trí kho trên máy chủ — chạy <code>sqlcmd -S . -E -d QLNoiBo -i database\\migration_v944.sql</code>.</span>'
+              : (vtKho.theKho ? 'Ghi vào thẻ kho <b>' + escapeHtml(vtKho.theKho.MaHang) + '</b> (và lệnh). ' : 'Mã chưa có thẻ kho — ghi vào lệnh; phiếu nhập kho sinh thẻ kho sẽ chép sang. ')
+                + 'Để trống = giữ nguyên. Cùng một chỗ thì gõ cùng một tên (chọn từ gợi ý).'}</div>
+          </div>` : ''}
           ${/* v7.57: LUA CHON KET THUC. Chua nhap du so cat thi mac dinh don O LAI cong doan Kho nhap
                 de nhap tiep dot sau; tich o nay la ket thuc lenh (chuyen "Hoàn thành") DU CHUA DU —
                 thuc te hoan thien khong du theo so cat la binh thuong (hang loi, hut, huy...).
@@ -8179,6 +8194,8 @@ window.ModuleQLSX = (function () {
         }).filter(Boolean);
         // v7.57: gửi lựa chọn kết thúc lệnh (chưa đủ + không tích -> backend giữ lại ở Kho nhập).
         payload.ketThucKhoNhap = !!(modal.querySelector('#knKetThuc') || {}).checked;
+        /* v11.74: vị trí trong kho (dãy / kệ) — rỗng = giữ nguyên (backend không đụng). Ô không có (máy chủ cũ) ⇒ gửi ''. */
+        payload.viTriKho = ((modal.querySelector('#knViTriKho') || {}).value || '').trim();
         /* 🔴 v10.08: khối kiểm "vượt sổ cắt" RIÊNG của Kho nhập (v7.56, đọc `data-conlai` trên ô Tổng)
            ĐÃ GỠ — nay dùng CHUNG chanVuotSoCat() với mọi công đoạn sau Cắt, gọi một lần ở cuối handler.
            Hai bản chép tay chính là thứ bắt v9.23 phải đi gộp theo màu HAI LẦN ở hai chỗ. Số liệu
@@ -8279,6 +8296,16 @@ window.ModuleQLSX = (function () {
           } else {
             loai = 'error';
             msg += ` ⚠️ Giá thành lệnh ${maDH} CHƯA chốt: ${gtq.lyDo || 'không rõ'}.` + (gtq.loiNhanGiaVon || '') + ' Xem lại ở tab Giá thành sản phẩm.';
+          }
+        }
+        /* v11.74: Kho nhập ghi vị trí trong kho — nói đã ghi vào đâu (thẻ kho nào / chỉ lệnh) hoặc vì sao chưa (lỗi / thiếu cột). */
+        const vtr = kq && kq.data && kq.data.viTri;
+        if (vtr && vtr.viTri) {
+          if (vtr.loi) { loai = 'error'; msg += ` ⚠️ Vị trí kho "${vtr.viTri}" CHƯA ghi được: ${vtr.loi}.`; }
+          else {
+            msg += ` 📍 Vị trí kho "${vtr.viTri}": ` + (vtr.theKho ? `đã ghi vào thẻ kho ${vtr.theKho.MaHang}` : (vtr.lenh ? 'mã chưa có thẻ kho — đã ghi vào lệnh, phiếu nhập kho sẽ chép sang' : 'chưa ghi được'))
+              + (vtr.thieuCot && vtr.thieuCot.length ? ` (thiếu cột ${vtr.thieuCot.join(', ')} — chạy database\\migration_v944.sql)` : '') + '.';
+            ms = Math.max(ms, 7000);
           }
         }
         toast(msg, loai, ms);

@@ -21,6 +21,8 @@
      thanh hai cau GROUP BY quet mot lan.
    ================================================================================================ */
 
+const { sql } = require('../db');   // v11.74: slPhieuNhapTheoMauCuaDon can tham so
+
 /* Quy SoLuongChinh -> CAI. Quy tac: ma hang co DonViCoBan == DonViQuyDoi (tuc don vi chinh CHINH LA
    don vi gop, vd ca hai deu 'Ri') thi SoLuongChinh dang la so RI => nhan them LoaiRi. Nguoc lai
    SoLuongChinh da la cai => nhan 1. DonViQuyDoi rong thi coi nhu 'ri' (mac dinh cu cua he thong). */
@@ -85,4 +87,24 @@ async function slPhieuNhapTheoDon(pool) {
   return map;
 }
 
-module.exports = { slPhieuNhapTheoDon, QUY_VE_CAI };
+/* v11.74 (Nguyen 30/12: cot "SL kho nhap" theo tung mau tren phieu nhap kho de doi chieu): CUNG phep quy CAI, nhung
+   theo TUNG MAU cua MOT lenh, va tru duoc phieu dang xem (tuyChon.truPhieuNKID) de ra "cac phieu KHAC da lap".
+   Tra { MauSacID: { SLCai, SoPhieu } }. Khong chep QUY_VE_CAI sang nhapkho.js — mot cong thuc, hai cho goi. */
+async function slPhieuNhapTheoMauCuaDon(pool, donHangId, tuyChon) {
+  const map = {};
+  const id = parseInt(donHangId, 10);
+  if (!(id > 0)) return map;
+  const tru = parseInt((tuyChon || {}).truPhieuNKID, 10) || null;
+  const rows = (await pool.request().input('d', sql.Int, id).input('p', sql.Int, tru).query(`
+    SELECT ct.MauSacID, ISNULL(SUM(${QUY_VE_CAI}), 0) AS SLCai, COUNT(DISTINCT p.PhieuNKID) AS SoPhieu
+    FROM PhieuNhapKhoHang p
+    JOIN PhieuNhapKhoHangChiTiet ct ON ct.PhieuNKID = p.PhieuNKID
+    LEFT JOIN TheKhoHangHoa h ON h.MaHangID = ct.MaHangID
+    WHERE p.DonHangID = @d AND p.TrangThai <> N'Đã hủy'
+      AND (@p IS NULL OR p.PhieuNKID <> @p)
+    GROUP BY ct.MauSacID`)).recordset;
+  rows.forEach(r => { if (r.MauSacID != null) map[Number(r.MauSacID)] = { SLCai: Number(r.SLCai) || 0, SoPhieu: Number(r.SoPhieu) || 0 }; });
+  return map;
+}
+
+module.exports = { slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon, QUY_VE_CAI };

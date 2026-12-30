@@ -62,6 +62,7 @@ const CAN_CO = [
   ['migration_v943 (v11.60)', 'CanhBaoChay', 'TuLocSoLan', 'gom các lần tự lọc trùng vào một dòng — thiếu thì mỗi phút lại một dòng "Tự lọc" như trước v11.60'],
   ['migration_v943 (v11.60)', 'CanhBaoChay', 'TuLocLanCuoi', 'lúc tự lọc gần nhất của dòng gom — thiếu là migration_v943 chưa chạy đủ'],
   ['migration_v944 (v11.73)', 'TheKhoHangHoa', 'ViTriKho', 'vị trí dãy / kệ của mã hàng trong kho — thiếu thì tab Thẻ kho ghi "chưa có cột", không sửa được vị trí (sơ đồ kho bước 2 cũng cần)'],
+  ['migration_v944 (v11.74)', 'DonHangSanXuat', 'ViTriKho', 'vị trí ghi ở công đoạn Kho nhập của lệnh — thiếu thì form Kho nhập báo thiếu cột, phiếu nhập kho không chép được vị trí sang thẻ kho mới sinh'],
 ];
 
 /* v11.56: tự kiểm hình dạng danh sách TRƯỚC khi nối CSDL — thiếu dấu phẩy / dòng hỏng thì nói thẳng là lỗi của chính file này,

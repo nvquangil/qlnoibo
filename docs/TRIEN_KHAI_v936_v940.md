@@ -11151,3 +11151,48 @@ qlnoibo` (đổi file backend); (4) Ctrl+F5 → Thẻ kho hàng hoá. Tôi tự 
 **Giả định để anh bác**: (1) vị trí theo **mã hàng**, không theo màu/size (nếu một mã nằm hai chỗ theo màu thì nói, sẽ chuyển xuống `TheKhoChiTietMau`);
 (2) chữ tự do, không bắt chọn từ danh mục dãy/kệ cố định — bước sơ đồ sẽ biến các chuỗi này thành điểm trên ảnh; (3) phiếu bán hàng / soạn hàng chưa
 hiện vị trí — làm khi anh cần (cột đã có sẵn trong `GET /items` nên chỉ là một ô hiển thị).
+
+**Nguyen chốt ngay sau đó (30/12)**: *"vị trí theo mã hàng"* — giả định (1) đúng; và vị trí nhập **ở công đoạn Kho nhập của Ghi tiến độ** → §150.
+
+## §150. v11.74 — Vị trí kho nhập **ngay ở công đoạn Kho nhập (Ghi tiến độ)**; phiếu nhập kho có cột **SL kho nhập theo màu** để đối chiếu
+
+> Nguyen 30/12/2026: *"vị trí theo mã hàng, vị trí nhập khi công đoạn kho nhập ở ghi tiến độ nhập vào"* và *"Thẻ kho hàng hóa: phiếu nhập thêm
+> cột sl kho nhập ở từng mầu, lấy số liệu từ công đoạn khoa nhập để đối chiếu"*.
+
+**Phân tích.** Công đoạn Kho nhập = `CongDoanSanXuat.MaCongDoan = 'KN'`, số lượng theo màu ở `TienDoChiTietMau` (CÁI, cộng dồn nhiều đợt theo
+`utils/khoNhapHieuLuc`). Lúc ghi Kho nhập, mã hàng **có thể chưa có thẻ kho** (phiếu nhập kho lập sau mới sinh mã — `timHoacTaoMaHang`), nên vị
+trí phải có chỗ nằm ở **lệnh** rồi chép sang thẻ kho khi phiếu nhập sinh mã. "Thẻ kho của lệnh" đã có luật ở `anhMauLenh.goiYTheKhoTuLenh`
+(MaHang = MaSanPham, rồi `TheKhoHangHoa.DonHangID` = lệnh) — không viết luật thứ hai. SL kho nhập theo màu đã có `getStageActualQtyByColor`
+(chính số form Ghi tiến độ hiện) — export ra, không chép CTE; phiếu quy CÁI đã có `QUY_VE_CAI` (`utils/slNhapKhoChungTu`) — thêm bản theo màu
+cùng công thức. Hai file đang chạy thật (`qlsx.js`, `nhapkho.js`) chỉ **thêm hook sau khi lưu xong**, có `try/catch`, không đổi câu SQL nào đang có (§0.1-5).
+
+**Sản phẩm.**
+- `database/migration_v944.sql` (mở rộng, chạy lại an toàn): + `DonHangSanXuat.ViTriKho NVARCHAR(100) NULL`. `kiem_cot_migration.js` +1 dòng.
+- **Mới `backend/utils/viTriKho.js`** — một luật: dò 2 cột (chỉ cache khi đã có), `chuanViTriKho`, `timTheKhoCuaLenh` (luật v10.44, `anhMauLenh`
+  gọi lại), `viTriKhoCuaLenh` (thẻ kho > lệnh + gợi ý), `ghiViTriKhoNhap` (ghi lệnh + thẻ kho; rỗng = không đụng; thiếu cột ⇒ `thieuCot`, không
+  ném), `dongBoTuLenh` (chép sang thẻ kho **chưa có** vị trí — không ghi đè). `khohang.js` bỏ bản riêng, chỉ gọi util; mọi `require` có gác.
+- `qlsx.js`: `GET /orders/:maDH` trả `viTriKho`; `POST /orders/:maDH/tiendo` công đoạn KN nhận `viTriKho`, ghi **sau** khi tiến độ đã lưu, trả
+  `data.viTri`; export `slKhoNhapTheoMauCuaLenh`.
+- `module.qlsx.js?v=11.74`: form Ghi nhận tiến độ › Kho nhập có ô **"Vị trí trong kho (dãy / kệ)"** (điền sẵn vị trí hiện có, gợi ý, nói sẽ ghi vào
+  thẻ kho nào hay chỉ vào lệnh) ngay trên ô "Đã hoàn thành"; sau Gửi, thông báo ghi rõ *"📍 Vị trí kho "…": đã ghi vào thẻ kho X"*.
+- `nhapkho.js` + `utils/slNhapKhoChungTu.js`: `docPhieu` / `GET /phieu/:id` / `GET /donhang/:id/goiy` kèm `doiChieu` (KN theo màu + phiếu khác theo
+  màu quy CÁI); POST/PUT `/phieu` (từ SX) sau commit chép vị trí từ lệnh sang thẻ kho còn trống, báo trong message.
+- `module.nhapkho.js?v=11.74`: form phiếu **từ sản xuất** có cột **"SL kho nhập (CÁI, đối chiếu)"** ở từng dòng màu: *KN · phiếu khác · dòng này ≈*
+  ⇒ **còn / đủ / THỪA** (tính lại ngay khi gõ); màn xem phiếu có cột "SL KHO NHẬP (+ phiếu khác)" và tổng — **bản in không đổi**.
+- Bộ kiểm `kiem_vi_tri_kho.js` viết lại cho cả v11.73 + v11.74 (9 mục).
+
+**Nguyen làm** (đúng thứ tự): (1) `COPY_LEN_MAY_CHU.bat`; (2) máy chủ: `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\migration_v944.sql` (đã chạy
+bản sáng thì **chạy lại** — chỉ thêm cột lệnh); (3) `pm2 restart qlnoibo`; (4) Ctrl+F5. Tôi tự kiểm md5 + 401/404 sau khi anh báo.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| Ghi tiến độ › lệnh đang ở Kho nhập › ô "Vị trí trong kho" gõ "Dãy A - Kệ 3" › Gửi | toast "📍 Vị trí kho "Dãy A - Kệ 3": đã ghi vào thẻ kho <mã>"; tab Thẻ kho cột Vị trí đổi theo |
+| Lệnh mà mã **chưa có** thẻ kho | toast "mã chưa có thẻ kho — đã ghi vào lệnh…"; lập phiếu nhập kho từ lệnh ⇒ message "Vị trí kho của <mã>: … (lấy từ công đoạn Kho nhập)" |
+| Mở lại form Kho nhập của lệnh đó | ô điền sẵn vị trí đang có; để trống rồi Gửi ⇒ vị trí **giữ nguyên** |
+| Lập phiếu nhập kho › chọn lệnh đã ghi KN | cột "SL kho nhập" hiện KN từng màu; gõ số lượng ⇒ "còn / đủ / THỪA" đổi ngay; đổi loại sang NCC ⇒ cột ẩn |
+| Xem phiếu từ SX đã lưu | cột SL KHO NHẬP + "phiếu khác"; In phiếu ⇒ khuôn in như cũ |
+| Chưa chạy migration (lại) | ô vị trí readonly + câu sqlcmd; Gửi KN vẫn ghi tiến độ bình thường, toast nêu thiếu cột |
+
+**Giả định để anh bác**: (1) để trống ô vị trí lúc ghi Kho nhập = **giữ nguyên** (xoá vị trí thì xoá ở Thẻ kho); (2) ghi đợt sau với vị trí khác =
+**đổi** sang chỗ mới (mã nằm một chỗ); (3) sửa một đợt KN đã ghi (nút Sửa trong "Kho nhập đã ghi") **không** có ô vị trí — ghi vị trí qua Gửi
+đợt mới hoặc ở Thẻ kho; (4) "dòng này ≈" quy CÁI theo ĐVT đang chọn (chọn Ri ⇒ × tỷ lệ) — khớp cách máy chủ quy khi lưu.

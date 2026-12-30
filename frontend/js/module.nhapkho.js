@@ -205,6 +205,28 @@
        kể lệnh đã nhập) — nhớ lựa chọn của lần trước thì lần lập phiếu sau vô tình thấy cả lệnh đã
        nhập mà không để ý, đúng cái mà v6.89 đã chặn. */
     let keDaNhap = false;
+    /* v11.74 (Nguyen 30/12: "phiếu nhập thêm cột sl kho nhập ở từng mầu, lấy số liệu từ công đoạn kho nhập để đối chiếu"):
+       doiChieu.khoNhap[MauSacID] = lũy kế công đoạn Kho nhập của lệnh (CÁI, cùng số form Ghi tiến độ);
+       doiChieu.phieuKhac[MauSacID] = { SLCai } các phiếu KHÁC chưa huỷ của lệnh. Sửa phiếu: máy chủ trả sẵn; lập mới: nạp khi
+       chọn lệnh (apLenhVaoDong). null = không vẽ cột (phiếu NCC / máy chủ cũ). */
+    let doiChieu = (sua && sua.doiChieu) ? sua.doiChieu : null;
+    /* Dòng này quy CÁI theo đúng nghĩa QUY_VE_CAI của máy chủ: chọn ĐVT quy đổi (Ri) ⇒ × tỷ lệ, chọn ĐVT chính ⇒ giữ nguyên. */
+    function caiCuaDong(d) {
+      const c = (x) => String(x == null ? '' : x).trim().toLowerCase();
+      const sl = Number(d.soLuong) || 0;
+      return d.donViQuyDoi && c(d.donVi) === c(d.donViQuyDoi) ? sl * (Number(d.loaiRi) || 1) : sl;
+    }
+    function oDoiChieuHtml(d) {
+      if (!doiChieu || !d.mauSacId) return '<span style="color:#bbb;">—</span>';
+      const kn = doiChieu.khoNhap && doiChieu.khoNhap[d.mauSacId];
+      if (kn == null) return '<span style="color:#bbb;" title="Công đoạn Kho nhập của lệnh chưa ghi màu này">— chưa ghi KN —</span>';
+      const khac = Number(((doiChieu.phieuKhac || {})[d.mauSacId] || {}).SLCai) || 0;
+      const dongNay = caiCuaDong(d);
+      const con = kn - khac - dongNay;
+      const mau = con < 0 ? '#c0392b' : (con > 0 ? '#e37400' : '#137333');
+      return `<b>${fmtNumber(kn)}</b> cái<div style="color:#5f6368;">phiếu khác ${fmtNumber(khac)} · dòng này ≈ ${fmtNumber(dongNay)}</div>`
+        + `<div style="color:${mau};font-weight:600;">${con < 0 ? 'THỪA ' + fmtNumber(-con) : (con > 0 ? 'còn ' + fmtNumber(con) : 'đủ')}</div>`;
+    }
 
     dongForm = sua ? sua.chiTiet.map((r, i) => ({
       idx: i, maHangId: r.MaHangID, maHang: r.MaHang, tenHang: r.TenHang, mauSacId: r.MauSacID,
@@ -431,6 +453,7 @@
       const coGoTay = dongForm.some(d => Number(d.soLuong) > 0 || (dongTuLenh === null && d.maHang && String(d.maHang).trim()));
       if (coGoTay && !confirm('Thay các dòng đang nhập bằng dòng theo lệnh vừa chọn (mỗi màu một dòng, số lượng để trống)?')) return;
       const g = (await apiGet('/api/nhapkho/donhang/' + encodeURIComponent(donHangId) + '/goiy')).data || {};
+      doiChieu = g.doiChieu || null;   // v11.74: số đối chiếu theo màu của lệnh vừa chọn
       const mh = g.maHang ? (dm.hang || []).find(x => String(x.MaHang).toUpperCase() === String(g.maHang).toUpperCase()) : null;
       const goc = {
         maHangId: mh ? mh.MaHangID : null, maHang: g.maHang || '', tenHang: mh ? mh.TenHang : (g.tenHang || ''),
@@ -568,11 +591,12 @@
                nhập (từ NCC có thêm Đơn giá + Thành tiền). */''}
           <th style="width:${sx ? '4%' : '4%'};">STT</th>
           <th style="width:${sx ? '13%' : '12%'};">Mã hàng</th>
-          <th style="width:${sx ? '30%' : '22%'};">Tên hàng</th>
+          <th style="width:${sx ? (doiChieu ? '19%' : '30%') : '22%'};">Tên hàng</th>
           <th style="width:${sx ? '13%' : '11%'};">Màu</th>
           ${/* v6.96: ảnh khai LUÔN ở phiếu — lưu phiếu là tạo xong thẻ kho, không phải khai màu lại. */''}
           <th style="width:6%;">Ảnh màu</th>
           <th style="width:${sx ? '9%' : '8%'};">Số lượng</th>
+          ${sx && doiChieu ? '<th style="width:11%;" title="Lũy kế công đoạn Kho nhập của lệnh (CÁI), cùng số với form Ghi tiến độ">SL kho nhập<div style="font-weight:400;font-size:11px;">(CÁI, đối chiếu)</div></th>' : ''}
           <th style="width:${sx ? '9%' : '8%'};">ĐVT</th>
           ${sx ? '' : '<th style="width:10%;">Đơn giá</th><th style="width:10%;" class="num">Thành tiền</th>'}
           <th style="width:${sx ? '13%' : '6%'};">Ghi chú</th>
@@ -582,7 +606,7 @@
         </tbody>
         ${/* v6.98: nút "+ Thêm dòng" NẰM NGAY DƯỚI DÒNG CUỐI. Trước đây nó ở thanh tiêu đề phía trên —
              nhập tới dòng thứ mười phải cuộn ngược lên đầu bảng mới bấm được. */''}
-        <tfoot><tr><td colspan="${sx ? 9 : 11}" style="padding:6px;background:#fafbfc;">
+        <tfoot><tr><td colspan="${sx ? (doiChieu ? 10 : 9) : 11}" style="padding:6px;background:#fafbfc;">
           <button type="button" class="btn small secondary" id="nkfThemDong">+ Thêm dòng (kế thừa mã hàng dòng trên)</button>
         </td></tr></tfoot></table>`;
       ganDong(sx);
@@ -634,7 +658,7 @@
       const chuanDv = (x) => String(x == null ? '' : x).trim().toLowerCase();
       const dvLech = !moi && d.donVi
         && chuanDv(d.donVi) !== chuanDv(d.donViCoBan) && chuanDv(d.donVi) !== chuanDv(d.donViQuyDoi);
-      const soCot = sx ? 9 : 11;   // v6.95 +1 cột Màu, v6.96 +1 cột Ảnh màu
+      const soCot = sx ? (doiChieu ? 10 : 9) : 11;   // v6.95 +1 cột Màu, v6.96 +1 cột Ảnh màu, v11.74 +1 cột SL kho nhập (phiếu SX có đối chiếu)
       /* Màu lấy từ DANH MỤC MÀU SẮC. Thêm sẵn lựa chọn "(Không phân màu)" để hàng thật sự không phân
          màu vẫn nhập được — nhưng phải là CHỌN CÓ Ý THỨC, không phải mặc định âm thầm như v6.80. */
       const tenMauHienTai = d.tenMau || (d.mauSacId
@@ -672,6 +696,7 @@
           <input type="file" class="nk-anhmau" accept="image/*" style="width:100%;font-size:10px;padding:2px;">
         </td>
         <td><input type="number" class="nk-sl" min="0" step="0.01" value="${d.soLuong != null ? d.soLuong : ''}" style="width:100%;"></td>
+        ${sx && doiChieu ? `<td class="nk-kn" style="font-size:12px;">${oDoiChieuHtml(d)}</td>` : ''}
         <td><select class="nk-dv" style="width:100%;">${optDV(d.donVi)}</select>
           ${dvLech ? `<div style="font-size:11px;color:#c62828;margin-top:2px;" title="Hệ thống chỉ quy đổi được theo ĐVT quy đổi của mã hàng">
             ⚠️ ${escapeHtml(d.donVi)} không phải ĐVT của mã này (${escapeHtml(d.donViCoBan || '?')} / ${escapeHtml(d.donViQuyDoi || '?')}) — sẽ tính như ${escapeHtml(d.donViCoBan || 'ĐVT chính')}
@@ -873,6 +898,7 @@
         const o = tr.querySelector('.nk-tt');
         if (o) o.textContent = fmtTien((Number(d.soLuong) || 0) * (Number(d.donGia) || 0));
       }
+      const oKn = tr.querySelector('.nk-kn'); if (oKn) oKn.innerHTML = oDoiChieuHtml(d);   // v11.74: gõ số là đối chiếu lại ngay
       tinhTong(sx);
     }
 
@@ -1030,11 +1056,14 @@
     const P = 'text-align:right;', G = 'text-align:center;';
     const tongTien = ct.reduce((s, r) => s + (Number(r.ThanhTien) || 0), 0);
     const soCot = sx ? 7 : 9;
+    /* v11.74: cột SL KHO NHẬP (lũy kế công đoạn Kho nhập của lệnh, CÁI + các phiếu khác) CHỈ trên màn hình để đối chiếu —
+       bản in (choIn) giữ nguyên khuôn phiếu. Có khi máy chủ trả SLKhoNhapCai (phiếu gắn lệnh đã ghi KN). */
+    const coKN = sx && !choIn && ct.some(r => r.SLKhoNhapCai != null);
     return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;" border="1" cellpadding="4">
       <thead><tr style="background:#f1f3f4;">
         <th style="width:5%;${G}">STT</th><th style="width:15%;${G}">MÃ HÀNG</th>
-        <th style="width:${sx ? '38' : '26'}%;${G}">TÊN HÀNG</th><th style="width:13%;${G}">MÀU</th>
-        <th style="width:10%;${G}">SỐ LƯỢNG</th><th style="width:7%;${G}">ĐVT</th>
+        <th style="width:${sx ? (coKN ? '24' : '38') : '26'}%;${G}">TÊN HÀNG</th><th style="width:13%;${G}">MÀU</th>
+        <th style="width:10%;${G}">SỐ LƯỢNG</th>${coKN ? `<th style="width:14%;${G}">SL KHO NHẬP<div style="font-weight:400;font-size:10px;">(cái, lũy kế lệnh · phiếu khác)</div></th>` : ''}<th style="width:7%;${G}">ĐVT</th>
         ${sx ? '' : `<th style="width:11%;${G}">ĐƠN GIÁ</th><th style="width:13%;${G}">THÀNH TIỀN</th>`}
         <th style="width:12%;${G}">GHI CHÚ</th></tr></thead>
       <tbody>
@@ -1044,12 +1073,14 @@
           <td>${escapeHtml(r.TenHang || '')}</td>
           <td>${escapeHtml(r.TenMau || '')}</td>
           <td style="${P}">${fmtNumber(r.SoLuong)}</td>
+          ${coKN ? `<td style="${P}">${r.SLKhoNhapCai == null ? '<span style="color:#bbb;">—</span>' : fmtNumber(r.SLKhoNhapCai)}${r.SLPhieuKhacCai ? `<div style="font-size:10px;color:#5f6368;">phiếu khác ${fmtNumber(r.SLPhieuKhacCai)}</div>` : ''}</td>` : ''}
           <td style="${G}">${escapeHtml(r.DonVi || '')}</td>
           ${sx ? '' : `<td style="${P}">${fmtTien(r.DonGia)}</td><td style="${P}"><b>${fmtTien(r.ThanhTien)}</b></td>`}
           <td>${escapeHtml(r.GhiChu || '')}</td></tr>`).join('')}
         ${sx ? `<tr data-tong style="font-weight:bold;background:#f1f3f4;">
           <td colspan="4" style="${G}">TỔNG CỘNG</td>
           <td style="${P}">${fmtNumber(ct.reduce((s, r) => s + (Number(r.SoLuong) || 0), 0))}</td>
+          ${coKN ? `<td style="${P}">${fmtNumber(ct.reduce((s, r) => s + (Number(r.SLKhoNhapCai) || 0), 0))}</td>` : ''}
           <td colspan="2"></td></tr>`
         : `<tr data-tong style="font-weight:bold;background:#f1f3f4;">
           <td colspan="4" style="${G}">TỔNG CỘNG</td>

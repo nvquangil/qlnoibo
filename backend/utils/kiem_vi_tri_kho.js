@@ -1,14 +1,19 @@
 /* ==================================================================================================
-   Bộ kiểm v11.73 — THẺ KHO HÀNG HOÁ: CỘT "VỊ TRÍ TRONG KHO" (dãy / kệ) — TheKhoHangHoa.ViTriKho (migration_v944)
+   Bộ kiểm v11.73 → v11.74 — VỊ TRÍ TRONG KHO (dãy / kệ) + ĐỐI CHIẾU SL KHO NHẬP THEO MÀU TRÊN PHIẾU NHẬP
 
-   Nguyen 30/12/2026: *"thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"*.
+   Nguyen 30/12/2026: *"thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"* (v11.73);
+   *"vị trí theo mã hàng, vị trí nhập khi công đoạn kho nhập ở ghi tiến độ nhập vào"* và *"phiếu nhập thêm cột sl kho
+   nhập ở từng mầu, lấy số liệu từ công đoạn kho nhập để đối chiếu"* (v11.74).
 
    🔴 THỨ BỘ KIỂM NÀY CANH:
-     · Dò cột TRƯỚC khi đọc/ghi (§0.1-3): GET /items trả NULL + cờ coViTriKho; POST/PUT bỏ qua + BÁO; route /vitri trả 503 nêu file.
-     · Một cột, MỘT chuẩn hoá (chuanViTriKho) cho mọi đường ghi (POST, PUT, bổ sung mã đã có, /vitri) — chạy thật.
-     · Route PUT /items/:id/vitri đứng TRƯỚC PUT /items/:id (Express khớp theo thứ tự) và chỉ đụng đúng một cột.
-     · PUT /items/:id: ô xoá được (chỉ ghi khi form CÓ gửi) — màn khác gọi PUT mà không gửi viTriKho thì giữ nguyên.
-     · Màn Thẻ kho: cột + sửa tại dòng + bộ lọc + ô trong form + colspan; ?v= hai trang; .bat; kiem_cot_migration có dòng v944.
+     · MỘT luật ở utils/viTriKho.js (dò cột — chỉ cache khi ĐÃ có, chuẩn hoá, "thẻ kho của lệnh", ghi từ Kho nhập, chép
+       từ lệnh sang thẻ kho). khohang.js / qlsx.js / nhapkho.js / anhMauLenh.js chỉ GỌI, không có bản riêng (§0.2); require có gác (§0.1-4).
+     · Dò cột TRƯỚC khi đọc/ghi: GET trả NULL + cờ; POST/PUT bỏ qua + BÁO; /vitri 503 nêu file; Kho nhập trả thieuCot.
+     · Route PUT /items/:id/vitri đứng TRƯỚC PUT /items/:id; PUT /items/:id chỉ ghi khi form CÓ gửi.
+     · SL kho nhập theo màu trên phiếu = CÙNG getStageActualQtyByColor của form Ghi tiến độ (export qua qlsx.js), phiếu khác
+       quy CÁI bằng CÙNG QUY_VE_CAI (slNhapKhoChungTu) — không chép CTE / công thức.
+     · Màn hình: Thẻ kho (cột + sửa tại dòng + lọc + form), Ghi tiến độ KN (ô vị trí + payload + thông báo), Phiếu nhập
+       (cột đối chiếu ở form + màn xem, không in); ?v= hai trang; .bat; kiem_cot_migration có 2 dòng v944.
 
    Chạy:  cd backend && node utils/kiem_vi_tri_kho.js — KHÔNG dùng CSDL.
    ================================================================================================== */
@@ -21,7 +26,14 @@ const vm = require('vm');
 const GOC = path.resolve(__dirname, '..', '..');
 const doc = (...p) => fs.existsSync(path.join(GOC, ...p)) ? fs.readFileSync(path.join(GOC, ...p), 'utf8') : '';
 const rK = doc('backend', 'routes', 'khohang.js');
+const rQ = doc('backend', 'routes', 'qlsx.js');
+const rN = doc('backend', 'routes', 'nhapkho.js');
+const uV = doc('backend', 'utils', 'viTriKho.js');
+const uA = doc('backend', 'utils', 'anhMauLenh.js');
+const uS = doc('backend', 'utils', 'slNhapKhoChungTu.js');
 const fK = doc('frontend', 'js', 'module.khohang.js');
+const fQ = doc('frontend', 'js', 'module.qlsx.js');
+const fN = doc('frontend', 'js', 'module.nhapkho.js');
 const sqlM = doc('database', 'migration_v944.sql');
 const kCot = doc('backend', 'utils', 'kiem_cot_migration.js');
 const idx = doc('frontend', 'index.html');
@@ -31,19 +43,21 @@ const fBat = (fs.existsSync(path.join(GOC, 'COPY_LEN_MAY_CHU.bat')) ? fs.readFil
 
 let dat = 0, truot = 0;
 const ok = (dk, nhan, them) => { if (dk) dat++; else truot++; console.log((dk ? '  OK   ' : '  !!   ') + nhan + (!dk && them ? '  -> ' + them : '')); };
-const catHam = (src, ten) => { const m = src.match(new RegExp('(?:^|\\n)(?:async )?function ' + ten + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}')); return m ? m[0].replace(/^\n/, '') : ''; };
+/* Cắt hàm cấp file (đóng bằng "\n}") hoặc cấp module 2 khoảng trắng (đóng bằng "\n  }"). */
+const catHam = (src, ten, lui) => { const l = lui || ''; const m = src.match(new RegExp('(?:^|\\n)' + l + '(?:async )?function ' + ten + '\\([^)]*\\) \\{[\\s\\S]*?\\n' + l + '\\}')); return m ? m[0].replace(/^\n/, '') : ''; };
 
-console.log('=== 1. migration_v944.sql ===');
+console.log('=== 1. migration_v944.sql: HAI cột ViTriKho (thẻ kho + lệnh) ===');
 ok(sqlM.length > 0, 'có database/migration_v944.sql');
-ok(/IF COL_LENGTH\('dbo\.TheKhoHangHoa', 'ViTriKho'\) IS NULL/.test(sqlM) && /ALTER TABLE dbo\.TheKhoHangHoa ADD ViTriKho NVARCHAR\(100\) NULL;/.test(sqlM), 'gác COL_LENGTH rồi ALTER TABLE TheKhoHangHoa ADD ViTriKho NVARCHAR(100) NULL (chạy lại an toàn)');
+ok(/IF COL_LENGTH\('dbo\.TheKhoHangHoa', 'ViTriKho'\) IS NULL/.test(sqlM) && /ALTER TABLE dbo\.TheKhoHangHoa ADD ViTriKho NVARCHAR\(100\) NULL;/.test(sqlM), 'TheKhoHangHoa.ViTriKho: gác COL_LENGTH rồi ALTER (chạy lại an toàn)');
+ok(/IF COL_LENGTH\('dbo\.DonHangSanXuat', 'ViTriKho'\) IS NULL/.test(sqlM) && /ALTER TABLE dbo\.DonHangSanXuat ADD ViTriKho NVARCHAR\(100\) NULL;/.test(sqlM), 'v11.74: DonHangSanXuat.ViTriKho (vị trí ghi ở Kho nhập khi mã chưa có thẻ kho) — cùng file, cùng gác');
 ok(/-d QLNoiBo -i database\\migration_v944\.sql/.test(sqlM) && !/\/\*/.test(sqlM), 'ghi câu sqlcmd có -d QLNoiBo; chỉ chú thích "--" (§5 v10.82)');
 ok(/IF OBJECT_ID\('dbo\.TheKhoHangHoa', 'U'\) IS NULL/.test(sqlM) && /RAISERROR/.test(sqlM), 'nối nhầm CSDL (không có bảng) thì RAISERROR, không ALTER bừa');
-ok(/migration_v944 \(v11\.73\)', 'TheKhoHangHoa', 'ViTriKho'/.test(kCot), 'kiem_cot_migration.js có dòng v944 TheKhoHangHoa.ViTriKho (tên bảng chép từ ALTER TABLE)');
+ok(/migration_v944 \(v11\.73\)', 'TheKhoHangHoa', 'ViTriKho'/.test(kCot) && /migration_v944 \(v11\.74\)', 'DonHangSanXuat', 'ViTriKho'/.test(kCot), 'kiem_cot_migration.js có 2 dòng v944 (tên bảng chép từ ALTER TABLE)');
 
-console.log('\n=== 2. backend/routes/khohang.js: dò cột, một chuẩn hoá, bốn đường ghi ===');
-const hDo = catHam(rK, 'coCotViTriKho'), hChuan = catHam(rK, 'chuanViTriKho');
-ok(hDo.length > 100 && /COL_LENGTH\('TheKhoHangHoa','ViTriKho'\)/.test(hDo), 'coCotViTriKho dò COL_LENGTH TheKhoHangHoa.ViTriKho');
-ok(/if \(__coViTriKho\) return true;/.test(hDo), '🔴 chỉ cache khi ĐÃ CÓ cột — chạy migration sau pm2 restart vẫn nhận ra (bẫy kiem_cot_migration)');
+console.log('\n=== 2. utils/viTriKho.js — MỘT luật (chạy thật chuanViTriKho) ===');
+ok(uV.length > 1500 && /module\.exports = \{ MIGRATION, coCotViTriKho, coCotViTriKhoLenh, chuanViTriKho, timTheKhoCuaLenh, dsViTriKhoDaDung, viTriKhoCuaLenh, ghiViTriKhoNhap, dongBoTuLenh \};/.test(uV), 'util có đủ 9 hàm/hằng export');
+ok(/if \(!_coThe\) _coThe = await coCot\(pool, 'TheKhoHangHoa', 'ViTriKho'\); return _coThe;/.test(uV) && /if \(!_coLenh\) _coLenh = await coCot\(pool, 'DonHangSanXuat', 'ViTriKho'\); return _coLenh;/.test(uV), '🔴 dò cột chỉ cache khi ĐÃ CÓ — chạy migration sau pm2 restart vẫn nhận ra (bẫy kiem_cot_migration)');
+const hChuan = catHam(uV, 'chuanViTriKho');
 ok(hChuan.length > 50, 'cắt được chuanViTriKho');
 if (hChuan) {
   const ctx = vm.createContext({ String });
@@ -52,6 +66,21 @@ if (hChuan) {
   ok(c('  Dãy A  -  Kệ 3 ') === 'Dãy A - Kệ 3' && c('') === null && c(null) === null && c(undefined) === null, 'chuanViTriKho: gọt khoảng trắng thừa (cùng chỗ = cùng chuỗi cho sơ đồ kho), rỗng ⇒ NULL', JSON.stringify([c('  Dãy A  -  Kệ 3 '), c(''), c(null)]));
   ok(c('x'.repeat(150)).length === 100 && c(12) === '12', 'cắt 100 ký tự (khớp NVARCHAR(100)); số ⇒ chuỗi');
 }
+const hTim = catHam(uV, 'timTheKhoCuaLenh');
+ok(/SELECT MaSanPham FROM DonHangSanXuat WHERE DonHangID = @id/.test(hTim) && /FROM TheKhoHangHoa WHERE MaHang = @m/.test(hTim) && /SELECT TOP 1 \$\{cotThe\} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC/.test(hTim) && /if \(maSP === undefined\)/.test(hTim),
+  'timTheKhoCuaLenh = luật v10.44 (MaHang = MaSanPham, rồi DonHangID = lệnh); nhận maSP đã biết để khỏi hỏi lại');
+const hGhi = catHam(uV, 'ghiViTriKhoNhap');
+ok(/const viTri = chuanViTriKho\(vao\);/.test(hGhi) && /if \(!viTri\) return kq;/.test(hGhi) && /UPDATE DonHangSanXuat SET ViTriKho = @v WHERE DonHangID = @id/.test(hGhi) && /UPDATE TheKhoHangHoa SET ViTriKho = @v WHERE MaHangID = @h/.test(hGhi)
+  && /kq\.thieuCot\.push\('DonHangSanXuat\.ViTriKho'\)/.test(hGhi) && /kq\.thieuCot\.push\('TheKhoHangHoa\.ViTriKho'\)/.test(hGhi), '🔴 ghiViTriKhoNhap: rỗng = không đụng; ghi lệnh + thẻ kho của lệnh; thiếu cột ⇒ thieuCot (không ném lỗi)');
+const hDongBo = catHam(uV, 'dongBoTuLenh');
+ok(/if \(!the \|\| chuanViTriKho\(the\.ViTriKho\)\) return null;/.test(hDongBo) && /UPDATE TheKhoHangHoa SET ViTriKho = @v WHERE MaHangID = @h/.test(hDongBo), 'dongBoTuLenh: chỉ chép khi thẻ kho CHƯA có vị trí — không ghi đè cái người ta đã khai');
+const hCua = catHam(uV, 'viTriKhoCuaLenh');
+ok(/hienTai: \(the && coThe \? chuanViTriKho\(the\.ViTriKho\) : null\) \|\| cuaLenh \|\| null/.test(hCua) && /goiY: await dsViTriKhoDaDung\(pool\)/.test(hCua) && /coCot: coThe && coLenh/.test(hCua), 'viTriKhoCuaLenh: thẻ kho > lệnh, kèm gợi ý + cờ cột cho form Kho nhập');
+
+console.log('\n=== 3. backend/routes/khohang.js: chỉ GỌI util, bốn đường ghi (v11.73, §5 v11.74) ===');
+ok(/const VK = \(\(\) => \{ try \{ return require\('\.\.\/utils\/viTriKho'\); \} catch \(e\) \{[^}]*return null; \} \}\)\(\);/.test(rK) && /async function coCotViTriKho\(pool\) \{ return VK \? VK\.coCotViTriKho\(pool\) : false; \}/.test(rK) && /function chuanViTriKho\(v\) \{ return VK \? VK\.chuanViTriKho\(v\) : null; \}/.test(rK),
+  '🔴 v11.74: khohang.js require util CÓ GÁC và uỷ quyền — không còn bản riêng (§0.2); thiếu file ⇒ tính năng tắt, route không sập (§0.1-4)');
+ok(!/let __coViTriKho = false;/.test(rK) && !/COL_LENGTH\('TheKhoHangHoa','ViTriKho'\)/.test(rK), 'khohang.js KHÔNG còn câu dò cột riêng (phép v11.73 lật ngược — §5)');
 const hGet = (rK.match(/router\.get\('\/items', requireAuth[\s\S]*?\n\}\);/) || [''])[0];
 ok(/const coViTri = await coCotViTriKho\(pool\);/.test(hGet) && /const cotViTri = coViTri \? 'h\.ViTriKho' : 'CAST\(NULL AS NVARCHAR\(100\)\)';/.test(hGet) && /\$\{cotViTri\} AS ViTriKho/.test(hGet) && /coViTriKho: coViTri/.test(hGet),
   'GET /items: cột ViTriKho (NULL khi chưa có cột) + cờ coViTriKho cho màn hình khoá ô');
@@ -77,34 +106,91 @@ ok(/const guiViTri = Object\.prototype\.hasOwnProperty\.call\(req\.body, 'viTriK
   && /\.input\('ViTriKho', sql\.NVarChar, guiViTri \? chuanViTriKho\(viTriKho\) : null\)/.test(hPut) && /\$\{coViTri \? ', ViTriKho=@ViTriKho' : ''\}/.test(hPut),
   '🔴 PUT /items/:id: chỉ ghi khi form CÓ gửi viTriKho (màn khác gọi PUT không gửi ⇒ giữ nguyên), xoá được khi gửi rỗng');
 ok(/if \(guiViTri && chuanViTriKho\(viTriKho\) && !coViTri\) return res\.json\(\{ success: true, message: 'Đã lưu thẻ kho\. Vị trí kho CHƯA lưu được/.test(hPut), 'PUT: gửi vị trí mà cột chưa có ⇒ message nói thẳng');
-ok((rK.match(/chuanViTriKho\(/g) || []).length >= 5, 'chuanViTriKho dùng ở MỌI đường ghi (POST, bổ sung, /vitri, PUT) — một luật một chỗ (§0.2)', String((rK.match(/chuanViTriKho\(/g) || []).length));
 
-console.log('\n=== 3. frontend/js/module.khohang.js: cột + sửa tại dòng + lọc + form ===');
+console.log('\n=== 4. backend/routes/qlsx.js: Kho nhập ghi vị trí; export SL kho nhập theo màu ===');
+ok(/const viTriKho = \(\(\) => \{ try \{ return require\('\.\.\/utils\/viTriKho'\); \} catch \(e\) \{[^}]*return null; \} \}\)\(\);/.test(rQ), 'qlsx.js require utils/viTriKho CÓ GÁC (thiếu file ⇒ ô vị trí ẩn, route vẫn chạy — §0.1-4)');
+const hChiTiet = (rQ.match(/router\.get\('\/orders\/:maDH', requireAuth[\s\S]*?\n\}\);/) || [''])[0];
+ok(/viTriKhoLenh = await viTriKho\.viTriKhoCuaLenh\(pool, order\.DonHangID\);/.test(hChiTiet) && /daiSizeList, slTheoMauDai, viTriKho: viTriKhoLenh \} \}\);/.test(hChiTiet), 'GET /orders/:maDH: trả viTriKho { hienTai, theKho, goiY, coCot } cho form Kho nhập (lỗi ⇒ null, màn vẫn chạy)');
+const hTienDo = (rQ.match(/router\.post\('\/orders\/:maDH\/tiendo'[\s\S]*?\n\}\);/) || [''])[0];
+ok(/viTriKho: viTriKhoVao,/.test(hTienDo) && /if \(stage\.MaCongDoan === 'KN' && viTriKho && viTriKho\.chuanViTriKho\(viTriKhoVao\)\)/.test(hTienDo) && /ketQuaViTri = await viTriKho\.ghiViTriKhoNhap\(pool, order\.DonHangID, viTriKhoVao\);/.test(hTienDo),
+  '🔴 POST /tiendo: CHỈ công đoạn KN, vị trí rỗng = không đụng, ghi qua util (một luật)');
+const iUpd = hTienDo.indexOf('UPDATE DonHangSanXuat SET CongDoanHienTaiID=@StageID'), iGhi = hTienDo.indexOf('ghiViTriKhoNhap(');
+ok(iUpd > 0 && iGhi > iUpd, 'ghi vị trí SAU khi tiến độ + con trỏ lệnh đã lưu — lỗi vị trí không làm hỏng lần ghi tiến độ');
+ok(/catch \(e\) \{ console\.error\('\[tiendo KN -> vi tri kho\] ', e\); ketQuaViTri = \{ viTri: viTriKho\.chuanViTriKho\(viTriKhoVao\), loi: e\.message \}; \}/.test(hTienDo) && /data: \{ khoNhap: ketQuaKhoNhap, giaThanhQC, viTri: ketQuaViTri \}/.test(hTienDo),
+  'lỗi ghi vị trí ⇒ trả { loi } trong data.viTri, không 400 cả lần ghi; thành công ⇒ data.viTri = { viTri, lenh, theKho, thieuCot }');
+ok(/module\.exports\.slKhoNhapTheoMauCuaLenh = async \(pool, donHangId\) => \{\s*\n\s*const st = await getKhoNhapStageId\(pool\);\s*\n\s*return st \? getStageActualQtyByColor\(pool, donHangId, st\) : \{\};\s*\n\};/.test(rQ),
+  '🔴 export slKhoNhapTheoMauCuaLenh = CÙNG getStageActualQtyByColor của form Ghi tiến độ (không chép CTE — §0.2)');
+
+console.log('\n=== 5. backend/routes/nhapkho.js + utils/slNhapKhoChungTu.js: đối chiếu theo màu, chép vị trí sang thẻ kho ===');
+ok(/const viTriKho = \(\(\) => \{ try \{ return require\('\.\.\/utils\/viTriKho'\); \} catch \(e\) \{[^}]*return null; \} \}\)\(\);/.test(rN), 'nhapkho.js require utils/viTriKho CÓ GÁC');
+const hSlKN = catHam(rN, 'slKhoNhapTheoMau');
+ok(/return await require\('\.\/qlsx'\)\.slKhoNhapTheoMauCuaLenh\(pool, donHangId\);/.test(hSlKN) && /catch \(e\)/.test(hSlKN) && /return \{\};/.test(hSlKN), 'slKhoNhapTheoMau (nhapkho) gọi qlsx export; lỗi ⇒ {} — phiếu vẫn xem/lưu như cũ');
+ok(/const \{ sql \} = require\('\.\.\/db'\);/.test(uS) && /async function slPhieuNhapTheoMauCuaDon\(pool, donHangId, tuyChon\)/.test(uS) && /ISNULL\(SUM\(\$\{QUY_VE_CAI\}\), 0\) AS SLCai/.test(catHam(uS, 'slPhieuNhapTheoMauCuaDon'))
+  && /AND \(@p IS NULL OR p\.PhieuNKID <> @p\)/.test(catHam(uS, 'slPhieuNhapTheoMauCuaDon')) && /GROUP BY ct\.MauSacID/.test(catHam(uS, 'slPhieuNhapTheoMauCuaDon')) && /module\.exports = \{ slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon, QUY_VE_CAI \};/.test(uS),
+  '🔴 slPhieuNhapTheoMauCuaDon: CÙNG QUY_VE_CAI (không chép công thức quy CÁI), trừ được phiếu đang xem, theo màu');
+ok(/const \{ slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon \} = require\('\.\.\/utils\/slNhapKhoChungTu'\);/.test(rN), 'nhapkho.js nhập hàm mới từ util');
+const hDoc = catHam(rN, 'docPhieu');
+ok(/if \(h\.DonHangID\)/.test(hDoc) && /const kn = await slKhoNhapTheoMau\(pool, h\.DonHangID\);/.test(hDoc) && /slPhieuNhapTheoMauCuaDon\(pool, h\.DonHangID, \{ truPhieuNKID: h\.PhieuNKID \}\)/.test(hDoc)
+  && /r\.SLKhoNhapCai = kn\[r\.MauSacID\] != null \? Number\(kn\[r\.MauSacID\]\) : null;/.test(hDoc) && /r\.SLPhieuKhacCai = /.test(hDoc) && /return \{ h, ct, doiChieu \};/.test(hDoc),
+  'docPhieu: phiếu gắn lệnh ⇒ mỗi dòng màu kèm SLKhoNhapCai (KN lũy kế, CÁI) + SLPhieuKhacCai (phiếu khác chưa huỷ); trả doiChieu');
+ok(/res\.json\(\{ success: true, data: \{ header: h, chiTiet: ct, doiChieu \} \}\);/.test(rN), 'GET /phieu/:id trả doiChieu (form Sửa dùng)');
+const hGoiY = (rN.match(/router\.get\('\/donhang\/:id\/goiy'[\s\S]*?\n\}\);/) || [''])[0];
+ok(/kq\.doiChieu = \{ khoNhap: await slKhoNhapTheoMau\(pool, req\.params\.id\), phieuKhac: await slPhieuNhapTheoMauCuaDon\(pool, req\.params\.id, \{\}\)\.catch\(\(\) => \(\{\}\)\) \};/.test(hGoiY), 'GET /donhang/:id/goiy kèm doiChieu (form Lập mới dùng khi chọn lệnh)');
+ok((rN.match(/await viTriKho\.dongBoTuLenh\(pool, b\.donHangId\)/g) || []).length === 2 && /gvMsg \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN) && /gvMsg2 \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN),
+  'POST + PUT /phieu (SanXuat): sau commit, chép vị trí từ lệnh sang thẻ kho chưa có vị trí — báo trong message, lỗi không chặn phiếu');
+ok(/const the = await require\('\.\/viTriKho'\)\.timTheKhoCuaLenh\(pool, id, cotThe, maSP\);/.test(uA) && !/SELECT TOP 1 \$\{cotThe\} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC/.test(uA),
+  '🔴 anhMauLenh.goiYTheKhoTuLenh dùng timTheKhoCuaLenh của util — luật "thẻ kho của lệnh" chỉ còn MỘT chỗ (§0.2)');
+
+console.log('\n=== 6. frontend/js/module.khohang.js: cột + sửa tại dòng + lọc + form (v11.73) ===');
 ok(/let coCotViTriKho = null, dsViTriKhoDaDung = \[\];/.test(fK), 'cờ coCotViTriKho (null = chưa hỏi, false = chưa có cột, true = có) + danh sách vị trí đã dùng');
 const hRender = (fK.match(/  async function renderItems\(perm\) \{[\s\S]*?\n  \}/) || [''])[0];
 ok(hRender.length > 5000, 'cắt được renderItems', String(hRender.length));
 ok(/coCotViTriKho = res\.data\.coViTriKho === undefined \? null : !!res\.data\.coViTriKho;/.test(hRender) && /dsViTriKhoDaDung = dsViTri;/.test(hRender), 'renderItems đọc cờ + danh sách vị trí từ /items');
 ok(/<th style="width:120px;">Vị trí kho<div style="font-weight:400;font-size:11px;">\(dãy \/ kệ\)<\/div><\/th><th>Tổng nhập/.test(hRender), 'cột "Vị trí kho (dãy / kệ)" ngay sau Danh mục');
 ok(/<td class="kh-vitri" data-id="\$\{r\.MaHangID\}" data-mahang="\$\{escapeHtml\(r\.MaHang\)\}" data-vitri="\$\{escapeHtml\(r\.ViTriKho \|\| ''\)\}">\$\{oViTriHtml\(r\.ViTriKho\)\}<\/td>/.test(hRender), 'ô vị trí mỗi dòng (data-vitri để lọc / sửa tại chỗ)');
-ok(/data-vitri="\$\{escapeHtml\(r\.ViTriKho \|\| ''\)\}" data-search=/.test(hRender) && /\(r\.MaBarcode \|\| ''\) \+ ' ' \+ \(r\.ViTriKho \|\| ''\) \+ ' ' \+ chuoiLenh/.test(hRender), 'dòng có data-vitri; ô tìm khớp cả vị trí (gõ "Kệ 3" là ra)');
+ok(/data-vitri="\$\{escapeHtml\(r\.ViTriKho \|\| ''\)\}" data-search=/.test(hRender) && /\(r\.MaBarcode \|\| ''\) \+ ' ' \+ \(r\.ViTriKho \|\| ''\) \+ ' ' \+ chuoiLenh/.test(hRender), 'dòng có data-vitri; ô tìm khớp cả vị trí');
 ok(/<select id="khViTri"><option value="">-- Vị trí kho --<\/option>/.test(hRender) && /<datalist id="dlViTriKho">/.test(hRender), 'bộ lọc Vị trí kho + datalist gợi ý ở toolbar');
-ok(/const vt = body\.querySelector\('#khViTri'\) \? body\.querySelector\('#khViTri'\)\.value : '';/.test(hRender) && /\(!vt \|\| tr\.dataset\.vitri === vt\)/.test(hRender) && /\['#khSearch', '#khLoai', '#khDanhMuc', '#khViTri'\]/.test(hRender), 'applyKhFilter lọc theo vị trí, gắn sự kiện change');
-ok(/function moSuaViTri\(td\)/.test(hRender) && /apiPut\('\/api\/khohang\/items\/' \+ td\.dataset\.id \+ '\/vitri', \{ viTriKho: inp\.value \}\)/.test(hRender) && /body\.querySelectorAll\('td\.kh-vitri'\)\.forEach\(noiNutViTri\);/.test(hRender),
-  'sửa tại dòng: ✎ → ô nhập (datalist) → PUT /items/:id/vitri — không vẽ lại cả bảng');
-ok(/coCotViTriKho === false \? '— chưa có cột —' : '— chưa có —'/.test(hRender) && /perm\.canEdit && coCotViTriKho !== false \? ' <button type="button" class="btn small secondary act-vitri"/.test(hRender), 'chưa có cột ⇒ ghi "— chưa có cột —", không có nút ✎ (khoá chức năng + nói rõ — §0.1-3)');
-ok(/colspan="\$\{perm\.canEdit \? 19 : 18\}"/.test(hRender) && !/colspan="\$\{perm\.canEdit \? 18 : 17\}"/.test(hRender), 'colspan dòng "Chưa có thẻ kho nào" 18/17 → 19/18 (+1 cột — §5)');
+ok(/const vt = body\.querySelector\('#khViTri'\) \? body\.querySelector\('#khViTri'\)\.value : '';/.test(hRender) && /\(!vt \|\| tr\.dataset\.vitri === vt\)/.test(hRender) && /\['#khSearch', '#khLoai', '#khDanhMuc', '#khViTri'\]/.test(hRender), 'applyKhFilter lọc theo vị trí');
+ok(/function moSuaViTri\(td\)/.test(hRender) && /apiPut\('\/api\/khohang\/items\/' \+ td\.dataset\.id \+ '\/vitri', \{ viTriKho: inp\.value \}\)/.test(hRender) && /body\.querySelectorAll\('td\.kh-vitri'\)\.forEach\(noiNutViTri\);/.test(hRender), 'sửa tại dòng: ✎ → ô nhập (datalist) → PUT /items/:id/vitri');
+ok(/coCotViTriKho === false \? '— chưa có cột —' : '— chưa có —'/.test(hRender) && /perm\.canEdit && coCotViTriKho !== false \? ' <button type="button" class="btn small secondary act-vitri"/.test(hRender), 'chưa có cột ⇒ "— chưa có cột —", không có ✎');
+ok(/colspan="\$\{perm\.canEdit \? 19 : 18\}"/.test(hRender) && !/colspan="\$\{perm\.canEdit \? 18 : 17\}"/.test(hRender), 'colspan dòng trống 19/18');
 const hForm = (fK.match(/  async function openItemForm\(row, perm, colors, tuPhieuNhap\) \{[\s\S]*?\n  \}/) || [''])[0];
-ok(hForm.length > 3000, 'cắt được openItemForm', String(hForm.length));
-ok(/<input name="viTriKho" list="dlViTriKhoForm" maxlength="100"/.test(hForm) && /\$\{coCotViTriKho === false \? 'readonly style="background:#f5f6f8;"' : ''\}/.test(hForm) && /migration_v944\.sql/.test(hForm),
-  'form Sửa/Tạo thẻ kho: ô "Vị trí trong kho (dãy / kệ)" có gợi ý; chưa có cột ⇒ readonly + nói chạy migration_v944');
-ok(/viTriKho: fd\.get\('viTriKho'\) \|\| '',/.test(hForm) && /if \(isEdit\) kq = await apiPut\('\/api\/khohang\/items\/' \+ row\.MaHangID, body\);/.test(hForm), 'submit gửi viTriKho cả khi rỗng (xoá được); PUT giữ kq để hiện message của máy chủ');
+ok(/<input name="viTriKho" list="dlViTriKhoForm" maxlength="100"/.test(hForm) && /\$\{coCotViTriKho === false \? 'readonly style="background:#f5f6f8;"' : ''\}/.test(hForm) && /migration_v944\.sql/.test(hForm), 'form thẻ kho: ô "Vị trí trong kho" có gợi ý; chưa có cột ⇒ readonly + nhắc migration');
+ok(/viTriKho: fd\.get\('viTriKho'\) \|\| '',/.test(hForm) && /if \(isEdit\) kq = await apiPut\('\/api\/khohang\/items\/' \+ row\.MaHangID, body\);/.test(hForm), 'submit gửi viTriKho cả khi rỗng; PUT giữ kq để hiện message');
 
-console.log('\n=== 4. ?v= hai trang + .bat ===');
-for (const f of ['module.khohang.js']) {
+console.log('\n=== 7. frontend/js/module.qlsx.js: form Ghi tiến độ — công đoạn Kho nhập có ô Vị trí ===');
+ok(/const vtKho = detail\.viTriKho \|\| null;/.test(fQ), 'KN: đọc detail.viTriKho (null = máy chủ cũ ⇒ không vẽ ô, form chạy như cũ)');
+ok(/<input type="text" id="knViTriKho" list="knDlViTriKho" maxlength="100" placeholder="VD: Dãy A - Kệ 3" value="\$\{escapeHtml\(vtKho\.hienTai \|\| ''\)\}" \$\{vtKho\.coCot === false \? 'readonly style="background:#f5f6f8;"' : ''\}>/.test(fQ)
+  && /<datalist id="knDlViTriKho">\$\{\(vtKho\.goiY \|\| \[\]\)\.map\(x => `<option value="\$\{escapeHtml\(x\)\}">`\)\.join\(''\)\}<\/datalist>/.test(fQ), 'ô "Vị trí trong kho (dãy / kệ)" + gợi ý; chưa có cột ⇒ readonly');
+ok(/vtKho\.theKho \? 'Ghi vào thẻ kho <b>' \+ escapeHtml\(vtKho\.theKho\.MaHang\) \+ '<\/b> \(và lệnh\)\. ' : 'Mã chưa có thẻ kho — ghi vào lệnh; phiếu nhập kho sinh thẻ kho sẽ chép sang\. '/.test(fQ), 'dòng gợi ý nói rõ sẽ ghi vào thẻ kho nào / chỉ vào lệnh');
+const iVt = fQ.indexOf('id="knViTriKho"'), iKt = fQ.indexOf('<input type="checkbox" id="knKetThuc" name="ketThucKhoNhap">\n              <b>Đã hoàn thành</b> — kết thúc lệnh dù chưa nhập đủ số sổ cắt');
+ok(iVt > 0 && iKt > 0 && iVt < iKt, 'ô vị trí nằm NGAY TRÊN ô "Đã hoàn thành" của nhánh KN (không đụng khối dùng chung QC/DG)');
+ok(/payload\.viTriKho = \(\(modal\.querySelector\('#knViTriKho'\) \|\| \{\}\)\.value \|\| ''\)\.trim\(\);/.test(fQ), 'payload KN gửi viTriKho (rỗng = giữ nguyên)');
+const hToast = (fQ.match(/const vtr = kq && kq\.data && kq\.data\.viTri;[\s\S]*?toast\(msg, loai, ms\);/) || [''])[0];
+ok(/if \(vtr\.loi\) \{ loai = 'error'; msg \+= ` ⚠️ Vị trí kho "\$\{vtr\.viTri\}" CHƯA ghi được: \$\{vtr\.loi\}\.`; \}/.test(hToast) && /đã ghi vào thẻ kho \$\{vtr\.theKho\.MaHang\}/.test(hToast) && /mã chưa có thẻ kho — đã ghi vào lệnh, phiếu nhập kho sẽ chép sang/.test(hToast) && /thieuCot/.test(hToast),
+  'sau Gửi: nói đã ghi vị trí vào đâu (thẻ kho nào / chỉ lệnh) hoặc vì sao chưa (lỗi / thiếu cột)');
+
+console.log('\n=== 8. frontend/js/module.nhapkho.js: cột đối chiếu "SL kho nhập" theo màu ===');
+const hOpen = (fN.match(/  async function openForm\(id\) \{[\s\S]*?\n  \}/) || [''])[0];
+ok(hOpen.length > 10000, 'cắt được openForm', String(hOpen.length));
+ok(/let doiChieu = \(sua && sua\.doiChieu\) \? sua\.doiChieu : null;/.test(hOpen) && /doiChieu = g\.doiChieu \|\| null;/.test(hOpen), 'form: doiChieu từ phiếu (Sửa) hoặc từ gợi ý theo lệnh (Lập mới)');
+ok(/function caiCuaDong\(d\)/.test(hOpen) && /return d\.donViQuyDoi && c\(d\.donVi\) === c\(d\.donViQuyDoi\) \? sl \* \(Number\(d\.loaiRi\) \|\| 1\) : sl;/.test(hOpen), 'dòng này quy CÁI: chọn ĐVT quy đổi ⇒ × tỷ lệ (cùng nghĩa QUY_VE_CAI)');
+ok(/function oDoiChieuHtml\(d\)/.test(hOpen) && /const con = kn - khac - dongNay;/.test(hOpen) && /'THỪA ' \+ fmtNumber\(-con\)/.test(hOpen) && /— chưa ghi KN —/.test(hOpen), 'ô đối chiếu: KN · phiếu khác · dòng này ⇒ còn / thừa / đủ; màu chưa ghi KN nói rõ');
+ok(/\$\{sx && doiChieu \? '<th style="width:11%;" title="Lũy kế công đoạn Kho nhập của lệnh \(CÁI\), cùng số với form Ghi tiến độ">SL kho nhập/.test(hOpen) && /\$\{sx && doiChieu \? `<td class="nk-kn" style="font-size:12px;">\$\{oDoiChieuHtml\(d\)\}<\/td>` : ''\}/.test(hOpen),
+  'cột "SL kho nhập (CÁI, đối chiếu)" chỉ khi phiếu TỪ SẢN XUẤT và có số đối chiếu');
+ok(/const soCot = sx \? \(doiChieu \? 10 : 9\) : 11;/.test(hOpen) && /<tfoot><tr><td colspan="\$\{sx \? \(doiChieu \? 10 : 9\) : 11\}"/.test(hOpen), 'colspan dòng phụ / tfoot +1 khi có cột (§5)');
+ok(/const oKn = tr\.querySelector\('\.nk-kn'\); if \(oKn\) oKn\.innerHTML = oDoiChieuHtml\(d\);/.test(hOpen), 'gõ số lượng là ô đối chiếu tính lại ngay');
+const hBang = catHam(fN, 'bangChiTietHtml', '  ');
+ok(/const coKN = sx && !choIn && ct\.some\(r => r\.SLKhoNhapCai != null\);/.test(hBang) && /SL KHO NHẬP/.test(hBang) && /phiếu khác \$\{fmtNumber\(r\.SLPhieuKhacCai\)\}/.test(hBang) && /\$\{coKN \? `<td style="\$\{P\}">\$\{fmtNumber\(ct\.reduce\(\(s, r\) => s \+ \(Number\(r\.SLKhoNhapCai\) \|\| 0\), 0\)\)\}<\/td>` : ''\}/.test(hBang),
+  'màn xem phiếu: cột SL KHO NHẬP (+ phiếu khác) chỉ trên màn hình (choIn ⇒ bản in giữ nguyên), dòng tổng cộng theo');
+
+console.log('\n=== 9. ?v= hai trang + .bat ===');
+for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.74']]) {
   const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
-  ok(a === '11.73' && b === '11.73', f + ' ?v=11.73 ở cả index.html và m.html', a + ' / ' + b);
+  ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }
-for (const f of ['database\\migration_v944.sql', 'backend\\routes\\khohang.js', 'backend\\utils\\kiem_cot_migration.js', 'backend\\utils\\kiem_vi_tri_kho.js', 'frontend\\js\\module.khohang.js', 'frontend\\index.html', 'frontend\\m.html', 'docs\\TRIEN_KHAI_v936_v940.md']) {
+for (const f of ['database\\migration_v944.sql', 'backend\\utils\\viTriKho.js', 'backend\\utils\\anhMauLenh.js', 'backend\\utils\\slNhapKhoChungTu.js', 'backend\\routes\\khohang.js', 'backend\\routes\\qlsx.js', 'backend\\routes\\nhapkho.js',
+  'backend\\utils\\kiem_cot_migration.js', 'backend\\utils\\kiem_vi_tri_kho.js', 'frontend\\js\\module.khohang.js', 'frontend\\js\\module.qlsx.js', 'frontend\\js\\module.nhapkho.js', 'frontend\\index.html', 'frontend\\m.html', 'docs\\TRIEN_KHAI_v936_v940.md']) {
   ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat có ' + f);
 }
 

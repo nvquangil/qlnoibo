@@ -57,6 +57,9 @@ const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 
    giá thành ⇒ đánh dấu toàn bộ lệnh đã từng chốt, worker xử lý dần 20 lệnh một nhịp. */
 const hangDoiGiaVon = require('../utils/hangDoiGiaVon');
 const khoNhapHieuLuc = require('../utils/khoNhapHieuLuc');   // v10.86a: luật "đợt nhập kho nào được tính"
+/* v11.74 (Nguyen 30/12: "vị trí nhập khi công đoạn kho nhập ở ghi tiến độ nhập vào"): vị trí trong kho — utils/viTriKho.js
+   (một luật với Thẻ kho). require CÓ GÁC: thiếu file thì ô vị trí ở form Kho nhập ẩn, route vẫn chạy (§0.1-4). */
+const viTriKho = (() => { try { return require('../utils/viTriKho'); } catch (e) { console.error('[qlsx] thieu utils/viTriKho.js: ' + e.message); return null; } })();
 router.use(hangDoiGiaVon.middleware((req, h) => {
   if (/^\/?caidat-giathanh\//.test(String(req.url || ''))) { h.danhDauMoiLenhDaChot(); return; }
   h.danhDauTuYeuCau(req);
@@ -654,9 +657,12 @@ router.get('/orders/:maDH', requireAuth, requirePermission('QLSX', 'view'), requ
      hay không, (c) danh sách màu đang lấy từ đâu. Để màn hình tự đoán bằng `=== undefined` là hai
      màn hiểu khác nhau về cùng một câu hỏi (bài học v10.67). */
   const coCotCatONha = await coCotQLSX(pool, 'DonHangSanXuat', 'CatONha');
+  /* v11.74: vị trí trong kho cho ô ở form Kho nhập — thẻ kho của lệnh (nếu có) > lệnh; kèm gợi ý + cờ cột. Lỗi ⇒ null, form vẫn chạy. */
+  let viTriKhoLenh = null;
+  if (viTriKho) { try { viTriKhoLenh = await viTriKho.viTriKhoCuaLenh(pool, order.DonHangID); } catch (e) { console.error('[qlsx GET /orders/:maDH] vi tri kho: ', e); } }
   res.json({ success: true, data: { ...order, coCotGiaCongDongGoi,
     coCotCatONha, CatONha: catONha ? 1 : 0, nguonMauTienDo: catONha ? 'cat' : 'khaitay',
-    khongCatONhaViDongGoi: laDongGoiLenh ? 1 : 0, chiTietVai, slCatTheoMau, slCatTong, slCatSoBan, slCatSoBanTatCa, soCayChuaRoKieu, catMauList, slKhoNhapTheoMau, slTheoMauCongDoan, theKho, chiTietPhuKien, giaoVai, congDoanMayDon, mauSacsWithProgress, soDoList, nhaGiaCongChiTiet, daiSizeList, slTheoMauDai } });
+    khongCatONhaViDongGoi: laDongGoiLenh ? 1 : 0, chiTietVai, slCatTheoMau, slCatTong, slCatSoBan, slCatSoBanTatCa, soCayChuaRoKieu, catMauList, slKhoNhapTheoMau, slTheoMauCongDoan, theKho, chiTietPhuKien, giaoVai, congDoanMayDon, mauSacsWithProgress, soDoList, nhaGiaCongChiTiet, daiSizeList, slTheoMauDai, viTriKho: viTriKhoLenh } });
 });
 
 // v5.0: chi tiet vai LONG NHAU - moi dong "Chính" mang theo mang "phoi" cua chinh no (loc theo
@@ -6626,6 +6632,9 @@ router.post('/orders/:maDH/tiendo', requireAuth, requirePermission('QLSX', 'edit
          so cat (hoan thien khong du la binh thuong: hang loi, hut, huy...). Khong tich + chua du ->
          don O LAI cong doan Kho nhap de nhap tiep dot sau. Xem khoi tinh `knChuaDu` ben duoi. */
       ketThucKhoNhap,
+      /* v11.74 (cong doan 'KN'): vi tri trong kho (day / ke) — ghi vao lenh + the kho cua ma hang qua utils/viTriKho.
+         Rong = KHONG dung (xoa thi xoa o man The kho). Ten bien khac `viTriKho` (util) o dau file. */
+      viTriKho: viTriKhoVao,
       // v5.16 (muc 2.2.1/2.2.2): khi don hang co >= 2 sơ đồ, frontend gui mang catGroups (1 phan tu/so do
       // co du lieu) THAY VI cac field phang sttSoCat/nhanVienTraiVaiIds/nhanVienCatId/soDoId/chiTietCay o
       // tren - xem nhanh rieng ben duoi (isMultiCatGroups).
@@ -7071,6 +7080,15 @@ router.post('/orders/:maDH/tiendo', requireAuth, requirePermission('QLSX', 'edit
       .query(`UPDATE DonHangSanXuat SET CongDoanHienTaiID=@StageID, PhanTramHoanThanh=@Percent, TrangThai=@TrangThai, UpdatedAt=SYSDATETIME()
               WHERE DonHangID=@id`);
 
+    /* v11.74: công đoạn Kho nhập ghi VỊ TRÍ TRONG KHO — vào lệnh + thẻ kho của mã hàng (utils/viTriKho, một luật với
+       Thẻ kho). Rỗng = không đụng. Chạy SAU khi tiến độ + con trỏ đã lưu: lỗi / thiếu cột KHÔNG làm hỏng lần ghi
+       tiến độ — chỉ báo trong `viTri` để màn hình nói ra. */
+    let ketQuaViTri = null;
+    if (stage.MaCongDoan === 'KN' && viTriKho && viTriKho.chuanViTriKho(viTriKhoVao)) {
+      try { ketQuaViTri = await viTriKho.ghiViTriKhoNhap(pool, order.DonHangID, viTriKhoVao); }
+      catch (e) { console.error('[tiendo KN -> vi tri kho] ', e); ketQuaViTri = { viTri: viTriKho.chuanViTriKho(viTriKhoVao), loi: e.message }; }
+    }
+
     /* v7.57: gom ket qua Kho nhap de tra ve cho frontend noi RO chuyen gi da xay ra — giu lai o Kho
        nhap de nhap tiep, hay da ket thuc lenh. Khong noi ra thi nguoi dung bam Gui, thay man hinh
        khong doi va khong biet la thanh cong hay khong. */
@@ -7127,7 +7145,7 @@ router.post('/orders/:maDH/tiendo', requireAuth, requirePermission('QLSX', 'edit
        cao ton kho. Tu nay NhapCai chi con thay doi khi nguoi dung tu go o man The kho.
        ================================================================================================ */
 
-    res.json({ success: true, data: { khoNhap: ketQuaKhoNhap, giaThanhQC } });   // v8.95: + giaThanhQC
+    res.json({ success: true, data: { khoNhap: ketQuaKhoNhap, giaThanhQC, viTri: ketQuaViTri } });   // v8.95: + giaThanhQC; v11.74: + viTri
   } catch (err) {
     console.error(err);
     res.status(400).json({ success: false, message: 'Lỗi khi ghi nhận tiến độ: ' + err.message });
@@ -7420,6 +7438,13 @@ module.exports.getOrderByMaDH = getOrderByMaDH;
    da lap phieu du. Dung lai dung ham nay thay vi viet lai CTE knTd/heCat o nhapkho.js — tap ban ghi
    "hieu luc" cua KN (CongDonKN) va he so tach Ri da sai 3 lan trong qua khu, chep lai la sai lan 4. */
 module.exports.slKhoNhapTheoDon = slKhoNhapTheoDon;
+/* v11.74 (Nguyen 30/12: "phiếu nhập thêm cột sl kho nhập ở từng mầu, lấy số liệu từ công đoạn kho nhập để đối chiếu"):
+   nhapkho.js cần SL kho nhập theo TỪNG MÀU của một lệnh. CÙNG getStageActualQtyByColor + effectiveTienDoIds mà form
+   Ghi tiến độ đang hiện (slKhoNhapTheoMau) — không chép CTE, không viết SUM riêng. Trả { MauSacID: CÁI }. */
+module.exports.slKhoNhapTheoMauCuaLenh = async (pool, donHangId) => {
+  const st = await getKhoNhapStageId(pool);
+  return st ? getStageActualQtyByColor(pool, donHangId, st) : {};
+};
 /* v11.09: hàng đợi giá vốn (utils/hangDoiGiaVon.js) đã gọi `tinhGiaThanh` cho từng lệnh rồi — nó
    ghi luôn giá thành chia sổ cắt ở đó thì bảng giá tự tươi mà không tốn thêm truy vấn nào.
    MỘT hàm ghi, ba đường gọi (mở màn / chốt / hàng đợi) — không ai được viết câu UPDATE thứ hai. */

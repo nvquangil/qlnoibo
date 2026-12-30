@@ -275,11 +275,9 @@ async function goiYTheKhoTuLenh(pool, donHangId) {
   /* v7.46: TheKhoHangHoa.TenHoaDon đến từ migration_v690 — dùng LẠI bản dò có sẵn (utils/maHangCapNhat), không viết hàm thứ hai. */
   const coHDThe = await require('./maHangCapNhat').coCotTenHoaDon(pool).catch(() => false);
   const cotThe = `MaHangID, MaHang, TenHang, AnhDaiDien, LoaiRi, DonViCoBan, DonViQuyDoi${coHDThe ? ', TenHoaDon' : ', CAST(NULL AS NVARCHAR(255)) AS TenHoaDon'}`;
-  let the = null;
-  if (maSP) the = (await pool.request().input('m', sql.NVarChar, maSP)
-    .query(`SELECT ${cotThe} FROM TheKhoHangHoa WHERE MaHang = @m`)).recordset[0] || null;
-  if (!the) the = (await pool.request().input('id', sql.Int, id)
-    .query(`SELECT TOP 1 ${cotThe} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC`)).recordset[0] || null;
+  /* v11.74: luật "thẻ kho của lệnh" (MaHang = MaSanPham, rồi DonHangID = lệnh) chuyển sang utils/viTriKho.timTheKhoCuaLenh —
+     Ghi tiến độ (ghi vị trí kho) và Phiếu nhập kho cùng dùng, một chỗ (§0.2). Truyền maSP đã đọc ở trên để khỏi hỏi lại lệnh. */
+  const the = await require('./viTriKho').timTheKhoCuaLenh(pool, id, cotThe, maSP);
   const mau = await anhMauCuaLenh(pool, id);
   let anhThe = {};
   if (the) {

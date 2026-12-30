@@ -293,26 +293,15 @@ async function coCotUpdatedAtTheKho(pool) {
   return r.c != null;
 }
 /* v11.73 (Nguyen 30/12: "thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"):
-   cột TheKhoHangHoa.ViTriKho (migration_v944) — dãy / kệ / ô chứa mã hàng trong kho, chữ tự do ≤ 100 ký tự.
-   Dò cột TRƯỚC khi đọc/ghi (§0.1-3): chưa chạy migration thì GET trả NULL + cờ coViTriKho=false để màn hình khoá ô
-   và nói phải chạy file nào; POST/PUT bỏ qua và BÁO trong message; route /vitri trả 503. KHÔNG ném lỗi SQL ra người dùng.
-   🔴 Chỉ cache khi ĐÃ CÓ cột: cache cả "không có" là chạy migration sau pm2 restart xong tính năng vẫn chết câm
-   (bẫy ghi ở kiem_cot_migration.js). Hỏi COL_LENGTH mỗi lần khi chưa có là rẻ.
-   Sơ đồ kho (bước 2, khi Nguyen đưa ảnh sơ đồ) gắn toạ độ theo đúng CHUỖI vị trí ⇒ chuanViTriKho gọt khoảng trắng
-   thừa để "Dãy A - Kệ 3" và "Dãy A  -  Kệ 3 " là MỘT chỗ. Mọi đường ghi (POST, bổ sung, PUT, /vitri) đều qua nó (§0.2). */
-let __coViTriKho = false;
-async function coCotViTriKho(pool) {
-  if (__coViTriKho) return true;
-  try {
-    const r = (await pool.request().query(`SELECT COL_LENGTH('TheKhoHangHoa','ViTriKho') AS c`)).recordset[0] || {};
-    __coViTriKho = r.c != null;
-  } catch (e) { __coViTriKho = false; }
-  return __coViTriKho;
-}
-function chuanViTriKho(v) {
-  const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
-  return s ? s.slice(0, 100) : null;
-}
+   cột TheKhoHangHoa.ViTriKho (migration_v944). v11.74 (Nguyen: "vị trí nhập khi công đoạn kho nhập ở ghi tiến độ"):
+   luật dò cột (chỉ cache khi ĐÃ có) + chuẩn hoá + "thẻ kho của lệnh" chuyển sang utils/viTriKho.js vì Ghi tiến độ
+   (qlsx.js) và Phiếu nhập kho (nhapkho.js) cùng dùng (§0.2) — ở đây chỉ gọi lại. Mọi đường ghi (POST, bổ sung, PUT,
+   /vitri) đều qua chuanViTriKho; chưa có cột thì GET trả NULL + cờ, POST/PUT bỏ qua + BÁO, /vitri 503 (§0.1-3).
+   require có gác: máy chủ chưa chép utils/viTriKho.js thì tính năng vị trí TẮT (coCotViTriKho = false ⇒ màn hình ghi
+   "chưa có cột"), KHÔNG được sập cả route kho hàng (§0.1-4). */
+const VK = (() => { try { return require('../utils/viTriKho'); } catch (e) { console.error('[khohang] thieu utils/viTriKho.js: ' + e.message); return null; } })();
+async function coCotViTriKho(pool) { return VK ? VK.coCotViTriKho(pool) : false; }
+function chuanViTriKho(v) { return VK ? VK.chuanViTriKho(v) : null; }
 /* ===== v6.21: TY LE CHIET KHAU SHOP / NPP - DUNG CHUNG 1 TY LE CHO MOI MA HANG =====
    v6.20 tung luu % theo TUNG ma hang (TheKhoHangHoa.PhanTramCKShop/PhanTramCKNPP, migration_v666);
    nguoi dung yeu cau "danh chung ty le chu khong tung ma hang" => nay luu o CauHinhHeThong:
