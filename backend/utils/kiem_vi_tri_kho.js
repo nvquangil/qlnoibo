@@ -228,6 +228,10 @@ console.log('\n=== 8c. v11.78: MỘT màu thành phẩm nối NHIỀU màu vải
     '🔴 datMauVaiChoMau: nhận MẢNG (hay một giá trị), gác bảng v946, màu vải phải thuộc lệnh, thay cả bộ trong transaction, KHÔNG ghi cột v945 nữa');
   ok(/WHERE v\.DonHangID = @d AND v\.MauSacID <> @m/.test(hDat2) && /— bỏ nối ở đó trước\./.test(hDat2) && /chính là một màu thành phẩm khác của lệnh \(đã nối ngầm\)/.test(hDat2),
     '🔴 "mầu vải tích nối màu này rồi thì không nối vào mầu khác nữa": máy chủ chặn màu vải đã thuộc màu khác (kể cả nối ngầm)');
+  /* v11.78c (lỗi thật 31/12: "Ambiguous column name 'MauSacID'"): câu JOIN hai bảng cùng cột phải ghi rõ bí danh — bắt mọi SELECT trong util có JOIN MauSac
+     mà cột MauSacID / TenMau không có tiền tố. */
+  const cauJoin = (uA.match(/SELECT[^;`]*?FROM DonHangAnhMau a JOIN MauSac s[^;`]*/g) || []);
+  ok(cauJoin.length >= 1 && cauJoin.every(c => !/SELECT MauSacID/.test(c) && /SELECT a\.MauSacID, s\.TenMau/.test(c)), '🔴 v11.78c: SELECT a.MauSacID, s.TenMau — không còn cột mơ hồ khi JOIN MauSac', cauJoin.join(' | '));
   const hNh = catHam(uA, 'nhomHoa');
   ok(hNh.length > 300, 'cắt được nhomHoa (hàm thuần)');
   if (hNh) {

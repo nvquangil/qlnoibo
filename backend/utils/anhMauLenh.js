@@ -299,7 +299,8 @@ async function datMauVaiChoMau(pool, donHangId, mauSacId, mauVaiIds) {
   const la = ds.filter(v => !cuaLenh.has(v));
   if (la.length) throw new Error('Màu vải ' + la.map(tenVai).join(', ') + ' không thuộc lệnh (không có ở sổ Cắt, Kho nhập lẫn dòng vải Chính).');
   const tpKhac = (await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms)
-    .query('SELECT MauSacID, TenMau FROM DonHangAnhMau a JOIN MauSac s ON s.MauSacID = a.MauSacID WHERE a.DonHangID = @d AND a.MauSacID <> @m')).recordset;
+    /* v11.78c (Nguyen 31/12, toast "Ambiguous column name 'MauSacID'"): hai bảng cùng có MauSacID ⇒ phải ghi rõ a./s. */
+    .query('SELECT a.MauSacID, s.TenMau FROM DonHangAnhMau a JOIN MauSac s ON s.MauSacID = a.MauSacID WHERE a.DonHangID = @d AND a.MauSacID <> @m')).recordset;
   if (!tpKhac.length && !(await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms).query('SELECT TOP 1 1 AS x FROM DonHangAnhMau WHERE DonHangID = @d AND MauSacID = @m')).recordset[0])
     throw new Error('Màu này không có trong danh sách màu của lệnh.');
   const chinhNo = ds.filter(v => tpKhac.some(t => Number(t.MauSacID) === v));

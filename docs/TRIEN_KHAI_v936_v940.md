@@ -11364,3 +11364,7 @@ thuộc tối đa **một** màu thành phẩm: màn hình làm mờ + ghi tên 
 (2) cột v945 để nguyên, không còn ghi; (3) không gợi ý theo tên.
 
 Bản v11.78: **chưa đẩy GitHub**.
+
+**v11.78c (31/12, lỗi thật anh gặp ngay khi tích)**: toast *"Lỗi máy chủ: Ambiguous column name 'MauSacID'"* — câu kiểm "màu thành phẩm khác" trong
+`datMauVaiChoMau` viết `SELECT MauSacID, TenMau` khi JOIN `DonHangAnhMau` với `MauSac` (hai bảng cùng cột). Sửa `a.MauSacID, s.TenMau`; bộ kiểm thêm phép
+bắt câu JOIN không ghi bí danh. Chỉ đổi `backend/utils/anhMauLenh.js` ⇒ **`.bat` → `pm2 restart qlnoibo`** là tích được (không migration, không `?v=`).
