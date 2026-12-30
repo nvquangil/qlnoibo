@@ -150,8 +150,10 @@ function kiemChuoi() {
   kiem('cot "Mã vạch" trong thead, ngay sau Tên hàng', /<th>Tên hàng<\/th><th style="width:150px;">Mã vạch/.test(r));
   kiem('o ma vach moi dong: td.kh-mavach co data-id / data-mahang / data-mavach, nut ✎ chi khi canEdit', /<td class="kh-mavach" data-id="\$\{r\.MaHangID\}" data-mahang="\$\{escapeHtml\(r\.MaHang\)\}" data-mavach="\$\{escapeHtml\(r\.MaBarcode \|\| ''\)\}">/.test(r)
     && /\$\{perm\.canEdit \? `<button type="button" class="btn small secondary act-mavach"/.test(r));
-  kiem('data-search cua dong co ca MaBarcode (tim/quet theo ma vach)', /data-search="\$\{escapeHtml\(\(\(r\.MaHang \|\| ''\) \+ ' ' \+ \(r\.TenHang \|\| ''\) \+ ' ' \+ \(r\.MaBarcode \|\| ''\) \+ ' ' \+ chuoiLenh\)\.toLowerCase\(\)\)\}"/.test(r));
-  kiem('colspan dong trong tang len 17/16 (them 1 cot)', /colspan="\$\{perm\.canEdit \? 17 : 16\}"/.test(r));
+  /* v11.73: data-search co them Vi tri kho (ViTriKho) sau MaBarcode — phep kiem doi theo (§5). */
+  kiem('data-search cua dong co ca MaBarcode (tim/quet theo ma vach) + ViTriKho (v11.73)', /data-search="\$\{escapeHtml\(\(\(r\.MaHang \|\| ''\) \+ ' ' \+ \(r\.TenHang \|\| ''\) \+ ' ' \+ \(r\.MaBarcode \|\| ''\) \+ ' ' \+ \(r\.ViTriKho \|\| ''\) \+ ' ' \+ chuoiLenh\)\.toLowerCase\(\)\)\}"/.test(r));
+  /* v9.51: 17/16 → v10.49 (+Gia von) 18/17 → v11.73 (+Vi tri kho) 19/18. Phep nay do tu v10.49 ma khong ai lat (§5) — nay lat theo so that. */
+  kiem('colspan dong trong = so cot that: 19/18 (v9.51 +Ma vach, v10.49 +Gia von, v11.73 +Vi tri kho)', /colspan="\$\{perm\.canEdit \? 19 : 18\}"/.test(r) && !/colspan="\$\{perm\.canEdit \? 1[78] : 1[67]\}"/.test(r));
   kiem('✎ -> moSuaMaVach: o nhap + 📷 + 💾 + ✕; luu qua PUT /items/:id/mavach, KHONG qua PUT /items/:id', /function moSuaMaVach\(td\) \{/.test(r)
     && /apiPut\('\/api\/khohang\/items\/' \+ td\.dataset\.id \+ '\/mavach', \{ maBarcode: moi \}\)/.test(r)
     && /kh-mavach-quet"/.test(r) && /kh-mavach-luu"/.test(r) && /kh-mavach-huy"/.test(r)

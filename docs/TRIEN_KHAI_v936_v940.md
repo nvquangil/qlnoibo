@@ -11109,3 +11109,45 @@ qua trình duyệt không đổi. Bộ kiểm: 2 phép v11.71 lật ngược (§
 
 **Giả định để anh bác**: (1) máy căn giữa khổ `^PW` trong đầu in — ảnh "chỉ ô giữa" chứng minh; (2) khe giữa hai tem cạnh nhau ≈ 2 mm; (3) thứ tự tem trái →
 phải trên cuộn = thứ tự danh sách (xoay −90°) — chỉ thấy khác khi in nhiều màu một lần; (4) đầu in HT330 phủ đủ 94 mm (BarTender đã in 3 ô đầy).
+
+**Nguyen xác nhận in thật đúng (30/12, "ok")** — cấu hình trên là chuẩn cho máy HT330 + cuộn 3 tem cạnh nhau.
+
+## §149. v11.73 — Thẻ kho hàng hoá: cột **Vị trí trong kho (dãy / kệ)** — `TheKhoHangHoa.ViTriKho`, migration_v944
+
+> Nguyen 30/12/2026: *"thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"*.
+
+**Phân tích.** `grep` ViTri / DayHang / KeHang trong khohang, nhapkho, migration: chưa có gì (§5 "grep trước khi viết"). Vị trí là thuộc tính của
+**mã hàng** (một mã = một chỗ), nên là MỘT cột trên `TheKhoHangHoa`, không đẻ bảng (§0.2). Người gọi `PUT /api/khohang/items/:id` ngoài tab Thẻ
+kho (phiếu nhập kho "Tạo thẻ kho", Zalo bán hàng…) không gửi `viTriKho` ⇒ giữ nguyên (chỉ ghi khi form CÓ gửi, khuôn `TenHoaDon` v7.46) — §0.1-1.
+"Sơ đồ" là bước 2: khi anh đưa ảnh sơ đồ kho lên, mỗi **tên vị trí** sẽ được gắn một điểm (x, y) trên ảnh; vì vậy bước 1 phải làm cho cùng một chỗ
+luôn là **cùng một chuỗi** (gợi ý từ các vị trí đã dùng + `chuanViTriKho` gọt khoảng trắng thừa).
+
+**Sản phẩm.**
+- `database/migration_v944.sql`: `ALTER TABLE TheKhoHangHoa ADD ViTriKho NVARCHAR(100) NULL` (gác COL_LENGTH, chạy lại an toàn, chỉ chú thích `--`).
+- `backend/routes/khohang.js`: `coCotViTriKho` (🔴 chỉ cache khi ĐÃ có cột — chạy migration sau `pm2 restart` vẫn nhận ra) + `chuanViTriKho` dùng
+  cho MỌI đường ghi; `GET /items` trả `ViTriKho` (NULL khi chưa có cột) + cờ `coViTriKho`; `POST /items`, bổ sung mã đã có, `PUT /items/:id` ghi khi
+  có cột, chưa có thì **báo trong message** ("Vị trí kho CHƯA lưu được — chạy database\migration_v944.sql"); route riêng **`PUT /items/:id/vitri`**
+  (một cột, khai trước `/items/:id`, 503 nêu file khi chưa có cột); Xuất Excel thêm cột "Vị trí kho (dãy / kệ)".
+- `frontend/js/module.khohang.js?v=11.73`: tab Thẻ kho thêm cột **Vị trí kho** sau Danh mục, **sửa ngay tại dòng** (✎ → ô gõ có gợi ý → 💾, như Mã
+  vạch v9.51), bộ lọc "-- Vị trí kho --", ô tìm khớp cả vị trí; form Sửa/Tạo thẻ kho thêm ô "Vị trí trong kho (dãy / kệ)" (gửi cả khi rỗng = xoá
+  được). Chưa chạy migration: cột ghi "— chưa có cột —", không có ✎, ô trong form readonly kèm câu `sqlcmd` (§0.1-3).
+- `backend/utils/kiem_cot_migration.js` +1 dòng v944; bộ kiểm mới `backend/utils/kiem_vi_tri_kho.js` (45 phép: chạy thật `chuanViTriKho`, thứ tự route, 4 đường
+  ghi); `kiem_ma_vach_the_kho.js` lật 2 phép theo §5 (data-search có ViTriKho; colspan 19/18 — phép colspan đã đỏ từ v10.49 mà chưa ai lật).
+  Đã chạy 33 bộ kiểm đọc khohang: đỏ còn lại là lỗi cũ không dính bản này (`kiem_quyen_route_chi_doc` hopdong/khoanvay/payroll; `kiem_anh_mau_lenh`
+  sập vì khai trùng `fTN` — tách việc riêng; `kiem_gia_nhap_ma_hang` thiếu jsdom; `kiem_ton_am` cần CSDL).
+
+**Nguyen làm** (đúng thứ tự): (1) `COPY_LEN_MAY_CHU.bat`; (2) trên máy chủ `sqlcmd -S . -E -d QLNoiBo -i database\migration_v944.sql`; (3) `pm2 restart
+qlnoibo` (đổi file backend); (4) Ctrl+F5 → Thẻ kho hàng hoá. Tôi tự kiểm: `PUT /api/khohang/items/1/vitri` không đăng nhập ⇒ 401, đường bịa ⇒ 404, md5.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| Tab Thẻ kho, bấm ✎ cột Vị trí kho, gõ "Dãy A - Kệ 3", Enter | ô đổi ngay, toast "…vị trí = Dãy A - Kệ 3", không vẽ lại bảng |
+| Mã thứ hai bấm ✎ | gợi ý sẵn "Dãy A - Kệ 3" |
+| Ô lọc "-- Vị trí kho --" chọn "Dãy A - Kệ 3" | chỉ còn các mã ở đó; gõ "kệ 3" vào ô tìm cũng ra |
+| Sửa thẻ kho → ô "Vị trí trong kho" xoá trắng → Lưu | cột về "— chưa có —" |
+| Chưa chạy migration_v944 | cột ghi "— chưa có cột —", không có ✎; form readonly + câu sqlcmd; lưu form vẫn OK (các ô khác không mất) |
+| Xuất Excel | có cột "Vị trí kho (dãy / kệ)" |
+
+**Giả định để anh bác**: (1) vị trí theo **mã hàng**, không theo màu/size (nếu một mã nằm hai chỗ theo màu thì nói, sẽ chuyển xuống `TheKhoChiTietMau`);
+(2) chữ tự do, không bắt chọn từ danh mục dãy/kệ cố định — bước sơ đồ sẽ biến các chuỗi này thành điểm trên ảnh; (3) phiếu bán hàng / soạn hàng chưa
+hiện vị trí — làm khi anh cần (cột đã có sẵn trong `GET /items` nên chỉ là một ô hiển thị).

@@ -292,6 +292,27 @@ async function coCotUpdatedAtTheKho(pool) {
   const r = (await pool.request().query(`SELECT COL_LENGTH('TheKhoHangHoa','UpdatedAt') AS c`)).recordset[0] || {};
   return r.c != null;
 }
+/* v11.73 (Nguyen 30/12: "thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"):
+   cột TheKhoHangHoa.ViTriKho (migration_v944) — dãy / kệ / ô chứa mã hàng trong kho, chữ tự do ≤ 100 ký tự.
+   Dò cột TRƯỚC khi đọc/ghi (§0.1-3): chưa chạy migration thì GET trả NULL + cờ coViTriKho=false để màn hình khoá ô
+   và nói phải chạy file nào; POST/PUT bỏ qua và BÁO trong message; route /vitri trả 503. KHÔNG ném lỗi SQL ra người dùng.
+   🔴 Chỉ cache khi ĐÃ CÓ cột: cache cả "không có" là chạy migration sau pm2 restart xong tính năng vẫn chết câm
+   (bẫy ghi ở kiem_cot_migration.js). Hỏi COL_LENGTH mỗi lần khi chưa có là rẻ.
+   Sơ đồ kho (bước 2, khi Nguyen đưa ảnh sơ đồ) gắn toạ độ theo đúng CHUỖI vị trí ⇒ chuanViTriKho gọt khoảng trắng
+   thừa để "Dãy A - Kệ 3" và "Dãy A  -  Kệ 3 " là MỘT chỗ. Mọi đường ghi (POST, bổ sung, PUT, /vitri) đều qua nó (§0.2). */
+let __coViTriKho = false;
+async function coCotViTriKho(pool) {
+  if (__coViTriKho) return true;
+  try {
+    const r = (await pool.request().query(`SELECT COL_LENGTH('TheKhoHangHoa','ViTriKho') AS c`)).recordset[0] || {};
+    __coViTriKho = r.c != null;
+  } catch (e) { __coViTriKho = false; }
+  return __coViTriKho;
+}
+function chuanViTriKho(v) {
+  const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, 100) : null;
+}
 /* ===== v6.21: TY LE CHIET KHAU SHOP / NPP - DUNG CHUNG 1 TY LE CHO MOI MA HANG =====
    v6.20 tung luu % theo TUNG ma hang (TheKhoHangHoa.PhanTramCKShop/PhanTramCKNPP, migration_v666);
    nguoi dung yeu cau "danh chung ty le chu khong tung ma hang" => nay luu o CauHinhHeThong:
@@ -505,6 +526,9 @@ router.get('/items', requireAuth, requirePermission('KHOHANG', 'view'), requireC
      cái Nguyen bảo phải giữ nguyên ("mã hàng, tồn kho vẫn còn nguyên"). Việc bỏ đi nằm ở ĐÚNG MỘT
      chỗ: hàm vẽ bảng của tab Thẻ kho (renderItems trong module.khohang.js). */
   const cotAn = (await coCotAnTheKho(pool)) ? 'ISNULL(h.AnTheKho, 0)' : 'CAST(0 AS BIT)';
+  /* v11.73: vị trí trong kho (migration_v944) — chưa có cột thì NULL + cờ coViTriKho để màn Thẻ kho khoá ô Vị trí. */
+  const coViTri = await coCotViTriKho(pool);
+  const cotViTri = coViTri ? 'h.ViTriKho' : 'CAST(NULL AS NVARCHAR(100))';
   /* v10.49 (Nguyen 3/12: *"Thẻ kho hàng hóa thêm cột giá vốn"*).
      🔴 Giá vốn KHÔNG phải cột của TheKhoHangHoa — nó ở bảng riêng `GiaVonHangHoa` (migration_v672,
      1 mã = 1 dòng), được NẠP từ phiếu nhập NCC (`utils/giaNhapHangHoa.js`) hoặc từ lệnh SX
@@ -520,7 +544,7 @@ router.get('/items', requireAuth, requirePermission('KHOHANG', 'view'), requireC
   const cotGV = coBangGiaVon ? 'gv.GiaVon, gv.NguonGia AS GiaVonNguon' : '';
   const tongHop = await pool.request().query(`
     SELECT v.*, h.CreatedAt, ${lanLuu} AS LanLuuCuoi, ${cotCongKhai} AS CongKhai, ${cotTenHD} AS TenHoaDon,
-           ${cotAn} AS AnTheKho${cotGV ? ', ' + cotGV : ''}
+           ${cotAn} AS AnTheKho, ${cotViTri} AS ViTriKho${cotGV ? ', ' + cotGV : ''}
     FROM vw_TonKhoHangHoa v
     JOIN TheKhoHangHoa h ON h.MaHangID = v.MaHangID
     ${joinGV}
@@ -569,7 +593,7 @@ router.get('/items', requireAuth, requirePermission('KHOHANG', 'view'), requireC
     const dangGiu = giu.theoMau.get(c.MaHangID + '|' + c.MauSacID) || 0;
     return { ...c, DangGiu: dangGiu };
   });
-  res.json({ success: true, data: { tongHop: tongHopRows, chiTiet: chiTietRows, tyLeCK: await layTyLeCK(pool) } });
+  res.json({ success: true, data: { tongHop: tongHopRows, chiTiet: chiTietRows, tyLeCK: await layTyLeCK(pool), coViTriKho: coViTri } });
 });
 
 // v5.19 (muc 4, yeu cau "Tất cả các phân hệ thẻ kho, Tồn kho có chức năng xuất file excel"): xuat Excel
@@ -578,7 +602,10 @@ router.get('/items/export', requireAuth, requirePermission('KHOHANG', 'view'), r
   try {
     const pool = await getPool();
     const ck = await layTyLeCK(pool);   // v6.21: ty le CK dung chung
-    const result = await pool.request().query('SELECT * FROM vw_TonKhoHangHoa ORDER BY MaHang');
+    /* v11.73: + cột Vị trí kho (TheKhoHangHoa.ViTriKho, migration_v944). View tồn kho là phép tính tồn, không nhét cột danh
+       mục vào view (lý do ở GET /items v7.46) — JOIN lấy thêm; chưa có cột thì NULL. */
+    const cotViTriX = (await coCotViTriKho(pool)) ? 'h.ViTriKho' : 'CAST(NULL AS NVARCHAR(100))';
+    const result = await pool.request().query(`SELECT v.*, ${cotViTriX} AS ViTriKho FROM vw_TonKhoHangHoa v JOIN TheKhoHangHoa h ON h.MaHangID = v.MaHangID ORDER BY v.MaHang`);
     const nguon = await layNguonHangTheoMaHang(pool);   // v8.97: cột "Mã đơn hàng SX" ghi đủ mọi lệnh + cột phiếu nhập
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Thẻ kho hàng hóa');
@@ -586,6 +613,7 @@ router.get('/items/export', requireAuth, requirePermission('KHOHANG', 'view'), r
       { header: 'Mã hàng', key: 'MaHang', width: 16 },
       { header: 'Tên hàng', key: 'TenHang', width: 30 },
       { header: 'Danh mục thẻ kho', key: 'TenTheKho', width: 20 },
+      { header: 'Vị trí kho (dãy / kệ)', key: 'ViTriKho', width: 18 },   // v11.73
       { header: 'Loại hàng', key: 'LoaiHang', width: 14 },
       { header: 'Mã đơn hàng SX', key: 'MaDH', width: 16 },
       { header: 'Phiếu nhập kho', key: 'PhieuNhap', width: 24 },   // v8.97
@@ -838,6 +866,9 @@ async function boSungTheKhoChoMaDaCo(req, res, pool, maHangId) {
   /* v7.46: TenHoaDon — KHONG boc ISNULL (o nay phai XOA duoc), chi ghi khi form CO gui truong. */
   const guiTenHD = Object.prototype.hasOwnProperty.call(b, 'tenHoaDon');
   const coTenHD = guiTenHD && await coCotTenHoaDon(pool);
+  /* v11.73: ViTriKho — như TenHoaDon: chỉ ghi khi form CÓ gửi (xoá được), và chỉ khi đã có cột. */
+  const guiViTri = Object.prototype.hasOwnProperty.call(b, 'viTriKho');
+  const coViTri = guiViTri && await coCotViTriKho(pool);
   /* ISNULL o MOI truong: form co the khong gui het (vd khong doi anh, khong khai lai DVT). Khong boc
      ISNULL la gui thieu mot truong = xoa trang truong do — dung loi da tung co o PUT /items/:id. */
   await pool.request()
@@ -854,6 +885,7 @@ async function boSungTheKhoChoMaDaCo(req, res, pool, maHangId) {
     .input('NhomSanPhamID', sql.Int, b.nhomSanPhamId || null)
     .input('MaBarcode', sql.NVarChar, b.maBarcode || null)
     .input('CongKhai', sql.Bit, b.congKhai === undefined || b.congKhai === null ? null : (b.congKhai ? 1 : 0))
+    .input('ViTriKho', sql.NVarChar, guiViTri ? chuanViTriKho(b.viTriKho) : null)
     .query(`UPDATE TheKhoHangHoa SET
               TenHang         = ISNULL(@TenHang, TenHang),
               GiaBan          = ISNULL(@GiaBan, GiaBan),
@@ -867,6 +899,7 @@ async function boSungTheKhoChoMaDaCo(req, res, pool, maHangId) {
               MaBarcode       = ISNULL(@MaBarcode, MaBarcode)
               ${coCongKhai ? ', CongKhai = ISNULL(@CongKhai, CongKhai)' : ''}
               ${coTenHD ? ', TenHoaDon = @TenHoaDon' : ''}
+              ${coViTri ? ', ViTriKho = @ViTriKho' : ''}
             WHERE MaHangID = @id`);
 
   let themMau = 0;
@@ -898,6 +931,7 @@ async function boSungTheKhoChoMaDaCo(req, res, pool, maHangId) {
     success: true,
     data: { maHangId, maHang: String(b.maHang || '').trim().toUpperCase(), boSung: true },
     message: `Mã ${String(b.maHang || '').trim().toUpperCase()} đã có trong danh mục — đã bổ sung thẻ kho (${themMau} dòng màu). Tồn kho không thay đổi.`
+      + (guiViTri && chuanViTriKho(b.viTriKho) && !coViTri ? ' Vị trí kho CHƯA lưu được — chạy database\\migration_v944.sql rồi khai lại.' : '')
   });
 }
 
@@ -911,8 +945,9 @@ router.post('/items', requireAuth, requirePermission('KHOHANG', 'create'), requi
       // v5.17 (muc 1.1): 2 truong moi phuc vu chuc nang "Báo giá Aloha" - xem migration_v517.sql.
       giaAloha, maBarcode,
       // v6.71: cong tac HIEN ma hang nay tren catalogue cong khai. Khong gui = HIEN (giu thoi quen cu).
-      congKhai
+      congKhai,
       // v6.21: KHONG con nhan % CK theo tung ma hang (v6.20) - ty le CK nay dung chung, o CauHinhHeThong.
+      viTriKho   // v11.73: vi tri trong kho (day / ke) — migration_v944
     } = req.body;
     if (!maHang || !tenHang) return res.status(400).json({ success: false, message: 'Thiếu mã hàng hoặc tên hàng.' });
     const pool = await getPool();
@@ -933,6 +968,7 @@ router.post('/items', requireAuth, requirePermission('KHOHANG', 'create'), requi
     const loaiHangVal = loaiHang === 'NhaSanXuat' ? 'NhaSanXuat' : 'DatNgoai';
     const coCongKhai = await coCotCongKhaiTheKho(pool);   // v6.71
     const coTenHD = await coCotTenHoaDon(pool);            // v7.46
+    const coViTri = await coCotViTriKho(pool);             // v11.73: dò cột trước khi chèn (§0.1-3)
 
     const result = await pool.request()
       .input('MaHang', sql.NVarChar, maChuan)
@@ -951,9 +987,10 @@ router.post('/items', requireAuth, requirePermission('KHOHANG', 'create'), requi
       .input('GiaAloha', sql.Decimal(14, 2), giaAloha || null)
       .input('MaBarcode', sql.NVarChar, maBarcode || null)
       .input('CongKhai', sql.Bit, congKhai === undefined || congKhai === null ? 1 : (congKhai ? 1 : 0))
-      .query(`INSERT INTO TheKhoHangHoa (MaHang, TenHang, GiaBan, LoaiRi, TheKhoDanhMucID, AnhDaiDien, GhiChu, LoaiHang, DonHangID, DonViCoBan, DonViQuyDoi, NhomSanPhamID, GiaAloha, MaBarcode${coCongKhai ? ', CongKhai' : ''}${coTenHD ? ', TenHoaDon' : ''})
+      .input('ViTriKho', sql.NVarChar, chuanViTriKho(viTriKho))
+      .query(`INSERT INTO TheKhoHangHoa (MaHang, TenHang, GiaBan, LoaiRi, TheKhoDanhMucID, AnhDaiDien, GhiChu, LoaiHang, DonHangID, DonViCoBan, DonViQuyDoi, NhomSanPhamID, GiaAloha, MaBarcode${coCongKhai ? ', CongKhai' : ''}${coTenHD ? ', TenHoaDon' : ''}${coViTri ? ', ViTriKho' : ''})
               OUTPUT INSERTED.MaHangID
-              VALUES (@MaHang, @TenHang, @GiaBan, @LoaiRi, @TheKhoDanhMucID, @AnhDaiDien, @GhiChu, @LoaiHang, @DonHangID, @DonViCoBan, @DonViQuyDoi, @NhomSanPhamID, @GiaAloha, @MaBarcode${coCongKhai ? ', @CongKhai' : ''}${coTenHD ? ', @TenHoaDon' : ''})`);
+              VALUES (@MaHang, @TenHang, @GiaBan, @LoaiRi, @TheKhoDanhMucID, @AnhDaiDien, @GhiChu, @LoaiHang, @DonHangID, @DonViCoBan, @DonViQuyDoi, @NhomSanPhamID, @GiaAloha, @MaBarcode${coCongKhai ? ', @CongKhai' : ''}${coTenHD ? ', @TenHoaDon' : ''}${coViTri ? ', @ViTriKho' : ''})`);
     const maHangId = result.recordset[0].MaHangID;
 
     // v5.9.1: DA XOA phep nhan "* (loaiRi || 1)" o day - BUG, khong phai thiet ke. schema.sql tu ghi ro
@@ -976,7 +1013,8 @@ router.post('/items', requireAuth, requirePermission('KHOHANG', 'create'), requi
                   VALUES (@MaHangID, @MauSacID, @LinkAnh, @SoCatCai, @NhapCai, 0, @GhiChu)`);
       }
     }
-    res.json({ success: true, data: { maHangId, maHang } });
+    /* v11.73: gửi vị trí mà cột chưa có ⇒ nói thẳng trong message (frontend đang toast kq.message), không im lặng bỏ qua. */
+    res.json({ success: true, data: { maHangId, maHang }, ...(chuanViTriKho(viTriKho) && !coViTri ? { message: 'Đã tạo thẻ kho. Vị trí kho CHƯA lưu được — chạy database\\migration_v944.sql trên máy chủ rồi khai lại.' } : {}) });
   } catch (err) {
     console.error(err);
     res.status(400).json({ success: false, message: 'Lỗi khi lưu thẻ kho: ' + err.message });
@@ -1051,6 +1089,26 @@ router.put('/items/:id/mavach', requireAuth, requirePermission('KHOHANG', 'edit'
 });
 /* === v9.51 MA VACH THE KHO — KET THUC === */
 
+/* v11.73 — VỊ TRÍ TRONG KHO ngay tại dòng (route RIÊNG, chỉ đụng đúng cột ViTriKho — cùng lý do với /congkhai và /mavach:
+   PUT /items/:id không bọc ISNULL ở nhiều cột, gửi thiếu là xoá trắng). Chưa chạy migration_v944 ⇒ 503 nói rõ file phải chạy.
+   ⚠️ Phải khai TRƯỚC PUT /items/:id — Express khớp route theo thứ tự khai báo. */
+router.put('/items/:id/vitri', requireAuth, requirePermission('KHOHANG', 'edit'), requireChucNang('KHOHANG', 'items'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const id = parseInt(req.params.id, 10);
+    if (!(id > 0)) return res.status(400).json({ success: false, message: 'Thiếu mã hàng.' });
+    if (!await coCotViTriKho(pool)) return res.status(503).json({ success: false, message: 'Chưa có cột Vị trí kho trên máy chủ — chạy: sqlcmd -S . -E -d QLNoiBo -i database\\migration_v944.sql' });
+    const viTri = chuanViTriKho((req.body || {}).viTriKho);
+    const kq = await pool.request().input('id', sql.Int, id).input('v', sql.NVarChar, viTri)
+      .query('UPDATE TheKhoHangHoa SET ViTriKho = @v WHERE MaHangID = @id');
+    if (!kq.rowsAffected[0]) return res.status(404).json({ success: false, message: 'Không tìm thấy mã hàng.' });
+    res.json({ success: true, data: { MaHangID: id, ViTriKho: viTri } });
+  } catch (err) {
+    console.error(err);
+    res.status(400).json({ success: false, message: 'Lỗi khi ghi vị trí kho: ' + err.message });
+  }
+});
+
 // v8.24: Chuyển danh mục thẻ kho HÀNG LOẠT — Nguyen: đổi Danh mục thẻ kho (TheKhoDanhMucID) cho nhiều
 // mã hàng cùng lúc từ danh sách Thẻ kho hàng hóa (tick checkbox), thay vì mở form Sửa từng mã một.
 // LƯU Ý NGHIỆP VỤ: Danh mục thẻ kho CŨNG LÀ danh mục hiển thị trên Catalogue công khai (xem public.js,
@@ -1099,8 +1157,9 @@ router.put('/items/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
       tenHoaDon,   // v7.46: ten ghi tren hoa don GTGT (gui '' = xoa, khong gui = giu nguyen)
       // v5.17 (muc 1.1): xem migration_v517.sql
       giaAloha, maBarcode,
-      congKhai   // v6.71: không gửi = giữ nguyên trạng thái hiện/ẩn trên catalogue
+      congKhai,   // v6.71: không gửi = giữ nguyên trạng thái hiện/ẩn trên catalogue
       // v6.21: bo % CK theo tung ma hang - xem ghi chu o dau file (CauHinhHeThong CK_SHOP/CK_NPP).
+      viTriKho   // v11.73: vi tri trong kho — gui '' = xoa, khong gui = giu nguyen (nhu tenHoaDon)
     } = req.body;
     const pool = await getPool();
 
@@ -1122,9 +1181,13 @@ router.put('/items/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
        hoa don lay lai TenHang). Chi ghi khi form CO gui truong nay. */
     const guiTenHD = Object.prototype.hasOwnProperty.call(req.body, 'tenHoaDon');
     const coTenHD = guiTenHD && await coCotTenHoaDon(pool);
+    /* v11.73: ViTriKho — như TenHoaDon: ô phải XOÁ được, chỉ ghi khi form CÓ gửi; màn khác gọi PUT này không gửi ⇒ giữ nguyên. */
+    const guiViTri = Object.prototype.hasOwnProperty.call(req.body, 'viTriKho');
+    const coViTri = guiViTri && await coCotViTriKho(pool);
 
     await pool.request()
       .input('TenHoaDon', sql.NVarChar, guiTenHD ? (String(tenHoaDon || '').trim() || null) : null)
+      .input('ViTriKho', sql.NVarChar, guiViTri ? chuanViTriKho(viTriKho) : null)
       /* Không gửi `congKhai` = GIỮ NGUYÊN giá trị cũ (ISNULL trong câu UPDATE), không mặc định bật lại.
          Các màn khác cũng gọi PUT này mà không biết đến cờ công khai — mặc định bật là chúng vô tình
          bỏ ẩn những mã người dùng đã cố ý giấu. */
@@ -1150,6 +1213,7 @@ router.put('/items/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
               NhomSanPhamID=ISNULL(@NhomSanPhamID, NhomSanPhamID), GiaAloha=ISNULL(@GiaAloha, GiaAloha), MaBarcode=ISNULL(@MaBarcode, MaBarcode)
               ${coCongKhai ? ', CongKhai=ISNULL(@CongKhai, CongKhai)' : ''}
               ${coTenHD ? ', TenHoaDon=@TenHoaDon' : ''}
+              ${coViTri ? ', ViTriKho=@ViTriKho' : ''}
               ${capNhatLanLuu}
               WHERE MaHangID=@id`);
 
@@ -1232,6 +1296,8 @@ router.put('/items/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
           + ') vì còn số liệu / ảnh / hàng từ phiếu nhập kho. Muốn bỏ hẳn thì xóa số liệu của màu đó trước.' });
       }
     }
+    /* v11.73: form gửi vị trí mà cột chưa có ⇒ nói thẳng, không im lặng bỏ qua. */
+    if (guiViTri && chuanViTriKho(viTriKho) && !coViTri) return res.json({ success: true, message: 'Đã lưu thẻ kho. Vị trí kho CHƯA lưu được — chạy database\\migration_v944.sql trên máy chủ rồi khai lại.' });
     res.json({ success: true });
   } catch (err) {
     console.error(err);

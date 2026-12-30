@@ -509,6 +509,10 @@ window.ModuleKhoHang = (function () {
     }
   }
 
+  /* v11.73 (Nguyen 30/12: "thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"): cột
+     TheKhoHangHoa.ViTriKho (migration_v944). Cờ: null = chưa hỏi máy chủ (form mở từ màn khác), false = chưa có cột (khoá ô
+     + nhắc chạy migration — §0.1-3), true = có. Danh sách vị trí đã dùng để gợi ý gõ THỐNG NHẤT (sơ đồ kho bước 2 gắn theo chuỗi). */
+  let coCotViTriKho = null, dsViTriKhoDaDung = [];
   async function renderItems(perm) {
     const body = document.getElementById('khBody');
     // v8.97: ?nguon=1 — chỉ tab này cần danh sách lệnh SX + phiếu nhập theo mã; các màn khác gọi
@@ -531,6 +535,12 @@ window.ModuleKhoHang = (function () {
     // KHONG ap dung Catalogue (theo xac nhan cua nguoi dung, xem public.js/catalogue.js khong doi).
     const loaiList = [...new Set(tongHop.map(r => r.TenNhom).filter(Boolean))].sort();
     const dmList = [...new Set(tongHop.map(r => r.TenTheKho).filter(Boolean))].sort();
+    /* v11.73: vị trí kho — cờ cột + danh sách vị trí đã dùng (lọc + gợi ý). */
+    coCotViTriKho = res.data.coViTriKho === undefined ? null : !!res.data.coViTriKho;
+    const dsViTri = [...new Set(tongHop.map(r => r.ViTriKho).filter(Boolean))].sort();
+    dsViTriKhoDaDung = dsViTri;
+    const oViTriHtml = (v) => `<span class="kh-vitri-text">${v ? escapeHtml(v) : '<span style="color:#bbb;">' + (coCotViTriKho === false ? '— chưa có cột —' : '— chưa có —') + '</span>'}</span>`
+      + (perm.canEdit && coCotViTriKho !== false ? ' <button type="button" class="btn small secondary act-vitri" title="Sửa vị trí trong kho (dãy / kệ)" style="padding:1px 6px;margin-left:4px;">✎</button>' : '');
     body.innerHTML = `
       <div class="toolbar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <input type="text" id="khSearch" placeholder="Tìm mã hàng / tên hàng / mã vạch / lệnh SX / số phiếu nhập...">
@@ -538,6 +548,9 @@ window.ModuleKhoHang = (function () {
         <button type="button" class="btn small secondary" id="khQuetTim" title="Quét mã vạch trên tem bằng camera để tìm mã hàng">📷</button>
         <select id="khLoai"><option value="">-- Loại hàng --</option>${loaiList.map(x => `<option>${escapeHtml(x)}</option>`).join('')}</select>
         <select id="khDanhMuc"><option value="">-- Danh mục --</option>${dmList.map(x => `<option>${escapeHtml(x)}</option>`).join('')}</select>
+        ${/* v11.73: lọc theo vị trí kho (dãy / kệ) + datalist gợi ý cho ô sửa tại dòng. */''}
+        <select id="khViTri"><option value="">-- Vị trí kho --</option>${dsViTri.map(x => `<option>${escapeHtml(x)}</option>`).join('')}</select>
+        <datalist id="dlViTriKho">${dsViTri.map(x => `<option value="${escapeHtml(x)}">`).join('')}</datalist>
         <a class="btn small secondary" href="/api/khohang/items/export">⬇️ Xuất Excel</a>
         ${/* v8.16: tải ảnh các màu CÒN TỒN KHO khớp đúng bộ lọc Loại hàng/Danh mục đang chọn ở 2 ô
              #khLoai/#khDanhMuc ngay bên trái nút này (không cần thêm ô ngày — tồn kho luôn tính tại
@@ -566,7 +579,7 @@ window.ModuleKhoHang = (function () {
         ${perm.canEdit ? '<button type="button" class="btn small" id="btnLuuCK">💾 Lưu tỷ lệ</button>' : ''}
         <span class="empty-hint" style="padding:0;">Giá shop = Giá bán − CK shop. <b>Giá NPP = giá shop − CK NPP</b> (chiết khấu chồng, không tính lại trên giá bán).</span>
       </div>
-      <table><thead><tr>${perm.canEdit ? `<th style="width:28px;"><input type="checkbox" id="khChonTatCa" title="Chọn tất cả dòng đang hiển thị"></th>` : ''}<th>Ảnh</th><th>Mã hàng</th><th>Tên hàng</th><th style="width:150px;">Mã vạch<div style="font-weight:400;font-size:11px;">(tem — dùng để quét)</div></th><th>Nguồn hàng</th><th>Loại hàng</th><th>Giá bán</th><th>Giá sau CK shop<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.shop)}%)</div></th><th>Giá sau CK NPP<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.npp)}% trên giá shop)</div></th><th>Giá vốn<div style="font-weight:400;font-size:11px;">(1 Cái)</div></th><th>Danh mục</th><th>Tổng nhập<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tổng xuất<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tồn quy ra Cái</th><th>Tồn (Ri)</th><th>Khả dụng<div style="font-weight:400;font-size:11px;">(theo Ri, trừ đơn đang chờ)</div></th><th style="width:130px">Thao tác</th></tr></thead>
+      <table><thead><tr>${perm.canEdit ? `<th style="width:28px;"><input type="checkbox" id="khChonTatCa" title="Chọn tất cả dòng đang hiển thị"></th>` : ''}<th>Ảnh</th><th>Mã hàng</th><th>Tên hàng</th><th style="width:150px;">Mã vạch<div style="font-weight:400;font-size:11px;">(tem — dùng để quét)</div></th><th>Nguồn hàng</th><th>Loại hàng</th><th>Giá bán</th><th>Giá sau CK shop<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.shop)}%)</div></th><th>Giá sau CK NPP<div style="font-weight:400;font-size:11px;">(${fmtNumber(tyLeCK.npp)}% trên giá shop)</div></th><th>Giá vốn<div style="font-weight:400;font-size:11px;">(1 Cái)</div></th><th>Danh mục</th><th style="width:120px;">Vị trí kho<div style="font-weight:400;font-size:11px;">(dãy / kệ)</div></th><th>Tổng nhập<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tổng xuất<div style="font-weight:400;font-size:11px;">(theo Ri)</div></th><th>Tồn quy ra Cái</th><th>Tồn (Ri)</th><th>Khả dụng<div style="font-weight:400;font-size:11px;">(theo Ri, trừ đơn đang chờ)</div></th><th style="width:130px">Thao tác</th></tr></thead>
       <tbody>${tongHop.map(r => {
         const hetHang = Number(r.TongTon) <= 0;
         // v5.41.5: CẢ 2 cột đều hiện tồn quy đổi. ĐVT (Cái) = số cái; ĐVT (Ri) = số ri kèm hệ số "Ri{hệ số}".
@@ -588,7 +601,7 @@ window.ModuleKhoHang = (function () {
         // v8.97: ô tìm kiếm khớp MỌI lệnh đã nhập mã này (trước chỉ MaDH của thẻ tạo tay — hầu hết trống)
         // và MỌI số phiếu nhập kho — gõ "NK2600" là ra các mã của phiếu đó.
         const chuoiLenh = dsLenhSXCuaDong(r).map(l => l.MaDH).concat(dsPhieuNhapCuaDong(r).map(p => p.SoPhieu)).join(' ');
-        return `<tr data-loai="${escapeHtml(r.TenNhom || '')}" data-dm="${escapeHtml(r.TenTheKho || '')}" data-search="${escapeHtml(((r.MaHang || '') + ' ' + (r.TenHang || '') + ' ' + (r.MaBarcode || '') + ' ' + chuoiLenh).toLowerCase())}" ${hetHang ? 'style="background:#fdecea;"' : ''}>
+        return `<tr data-loai="${escapeHtml(r.TenNhom || '')}" data-dm="${escapeHtml(r.TenTheKho || '')}" data-vitri="${escapeHtml(r.ViTriKho || '')}" data-search="${escapeHtml(((r.MaHang || '') + ' ' + (r.TenHang || '') + ' ' + (r.MaBarcode || '') + ' ' + (r.ViTriKho || '') + ' ' + chuoiLenh).toLowerCase())}" ${hetHang ? 'style="background:#fdecea;"' : ''}>
         ${/* v8.24: checkbox chuyển danh mục hàng loạt — chỉ hiện khi có quyền Sửa (khớp điều kiện nút
              Chuyển danh mục và điều kiện quyền của backend PUT /items/bulk-danhmuc). */''}
         ${perm.canEdit ? `<td><input type="checkbox" class="kh-chon" data-id="${r.MaHangID}"></td>` : ''}
@@ -631,6 +644,9 @@ window.ModuleKhoHang = (function () {
              CHÍNH của TỪNG mã hàng (Cái hoặc Ri) — trước đây để trần nên mã khai đơn vị chính = Ri mà
              số liệu thực chất là Cái sẽ bị đọc nhầm (và 2 cột ĐVT quy đổi cũng nhân sai theo). */''}
         <td>${escapeHtml(r.TenTheKho)}</td>
+        ${/* v11.73: VỊ TRÍ TRONG KHO (dãy / kệ) sửa ngay tại dòng như Mã vạch — PUT /items/:id/vitri (một cột). Chưa chạy
+             migration_v944 thì ghi "— chưa có cột —" và không có nút ✎. */''}
+        <td class="kh-vitri" data-id="${r.MaHangID}" data-mahang="${escapeHtml(r.MaHang)}" data-vitri="${escapeHtml(r.ViTriKho || '')}">${oViTriHtml(r.ViTriKho)}</td>
         <td>${oSoRi(r.TongNhap, r)}</td>
         <td>${oSoRi(r.TongXuat, r)}</td>
         <td>${tdDvtCai}</td>
@@ -649,10 +665,10 @@ window.ModuleKhoHang = (function () {
           ${perm.canDelete ? `<button type="button" class="btn small danger act-del" data-id="${r.MaHangID}" data-mahang="${escapeHtml(r.MaHang)}">Xóa</button>` : ''}
         </td>
       </tr>`;
-      /* v10.49: +1 cột Giá vốn ⇒ colspan 17/16 → 18/17. Lệch số này thì dòng "Chưa có thẻ kho nào"
-         không trải hết bảng. (Comment THƯỜNG — chỗ này đang ở trong BIỂU THỨC JS, không phải ở cấp
+      /* v10.49: +1 cột Giá vốn ⇒ colspan 17/16 → 18/17; v11.73: +1 cột Vị trí kho ⇒ 19/18. Lệch số này thì dòng
+         "Chưa có thẻ kho nào" không trải hết bảng. (Comment THƯỜNG — chỗ này đang ở trong BIỂU THỨC JS, không phải ở cấp
          template literal, nên tuyệt đối không dùng dollar-ngoặc.) */
-      }).join('') || `<tr><td colspan="${perm.canEdit ? 18 : 17}" class="empty-hint">Chưa có thẻ kho nào</td></tr>`}</tbody></table>`;
+      }).join('') || `<tr><td colspan="${perm.canEdit ? 19 : 18}" class="empty-hint">Chưa có thẻ kho nào</td></tr>`}</tbody></table>`;
 
     // Luu y: truyen null (KHONG phai chiTiet) khi tao moi - chiTiet la mang mau CUA TAT CA ma hang,
     // truyen nham vao day se lam form "Tao the kho moi" hien sot mau cua nhung ma hang khac (bug cu).
@@ -810,6 +826,50 @@ window.ModuleKhoHang = (function () {
       if (b) b.addEventListener('click', () => moSuaMaVach(td));
     }
     body.querySelectorAll('td.kh-mavach').forEach(noiNutMaVach);
+    /* ============================================================================================
+       v11.73 — VỊ TRÍ KHO ngay tại dòng: ✎ → ô nhập (datalist các vị trí đã có để gõ THỐNG NHẤT — sơ đồ kho bước 2 gắn
+       theo đúng chuỗi này) · 💾 · ✕. Lưu qua PUT /items/:id/vitri (một cột). Không vẽ lại cả bảng — chỉ đổi chữ +
+       data-vitri + data-search của dòng đó, y như Mã vạch ở trên.
+       ============================================================================================ */
+    function moSuaViTri(td) {
+      if (td.querySelector('.kh-vitri-input')) return;   // đang mở rồi
+      const cu = td.dataset.vitri || '';
+      const goc = td.innerHTML;
+      td.innerHTML = `<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+          <input type="text" class="kh-vitri-input" list="dlViTriKho" value="${escapeHtml(cu)}" maxlength="100" placeholder="VD: Dãy A - Kệ 3" style="width:130px;">
+          <button type="button" class="btn small kh-vitri-luu" title="Lưu">💾</button>
+          <button type="button" class="btn small secondary kh-vitri-huy" title="Bỏ">✕</button>
+        </div>`;
+      const inp = td.querySelector('.kh-vitri-input');
+      const dong = () => { td.innerHTML = goc; noiNutViTri(td); };
+      td.querySelector('.kh-vitri-huy').addEventListener('click', dong);
+      const luu = async () => {
+        const nutLuu = td.querySelector('.kh-vitri-luu');
+        nutLuu.disabled = true;
+        try {
+          const r = await apiPut('/api/khohang/items/' + td.dataset.id + '/vitri', { viTriKho: inp.value });
+          const daLuu = (r.data && r.data.ViTriKho) || '';
+          td.dataset.vitri = daLuu;
+          const tr = td.closest('tr');
+          if (tr) { tr.dataset.vitri = daLuu; tr.dataset.search = ((tr.dataset.search || '').replace(' ' + cu.toLowerCase() + ' ', ' ') + ' ' + daLuu.toLowerCase()).trim(); }
+          const it = tongHop.find(x => String(x.MaHangID) === td.dataset.id);
+          if (it) it.ViTriKho = daLuu || null;
+          const dl = body.querySelector('#dlViTriKho');
+          if (dl && daLuu && ![...dl.options].some(o => o.value === daLuu)) dl.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(daLuu)}">`);
+          td.innerHTML = oViTriHtml(daLuu);
+          noiNutViTri(td);
+          toast(`${td.dataset.mahang}: ${daLuu ? 'vị trí = ' + daLuu : 'đã xóa vị trí'}.`, 'success');
+        } catch (err) { nutLuu.disabled = false; toast(err.message, 'error'); inp.focus(); }
+      };
+      td.querySelector('.kh-vitri-luu').addEventListener('click', luu);
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); luu(); } else if (e.key === 'Escape') { e.preventDefault(); dong(); } });
+      inp.focus(); inp.select();
+    }
+    function noiNutViTri(td) {
+      const b = td.querySelector('.act-vitri');
+      if (b) b.addEventListener('click', () => moSuaViTri(td));
+    }
+    body.querySelectorAll('td.kh-vitri').forEach(noiNutViTri);
     /* v9.51: quét tem để TÌM — điền chuỗi đọc được vào ô tìm (data-search của dòng có cả mã vạch). */
     const btnQuetTim = body.querySelector('#khQuetTim');
     if (btnQuetTim) btnQuetTim.addEventListener('click', () => {
@@ -861,13 +921,14 @@ window.ModuleKhoHang = (function () {
       const q = (body.querySelector('#khSearch').value || '').trim().toLowerCase();
       const loai = body.querySelector('#khLoai').value;
       const dmv = body.querySelector('#khDanhMuc').value;
+      const vt = body.querySelector('#khViTri') ? body.querySelector('#khViTri').value : '';   // v11.73
       body.querySelectorAll('table tbody tr').forEach(tr => {
         if (tr.dataset.search === undefined && !tr.hasAttribute('data-loai')) return; // bỏ qua dòng "empty-hint"
-        const ok = (!loai || tr.dataset.loai === loai) && (!dmv || tr.dataset.dm === dmv) && (!q || (tr.dataset.search || '').includes(q));
+        const ok = (!loai || tr.dataset.loai === loai) && (!dmv || tr.dataset.dm === dmv) && (!vt || tr.dataset.vitri === vt) && (!q || (tr.dataset.search || '').includes(q));
         tr.style.display = ok ? '' : 'none';
       });
     }
-    ['#khSearch', '#khLoai', '#khDanhMuc'].forEach(sel => { const el = body.querySelector(sel); if (el) el.addEventListener(sel === '#khSearch' ? 'input' : 'change', applyKhFilter); });
+    ['#khSearch', '#khLoai', '#khDanhMuc', '#khViTri'].forEach(sel => { const el = body.querySelector(sel); if (el) el.addEventListener(sel === '#khSearch' ? 'input' : 'change', applyKhFilter); });
   }
 
   /* v8.24: modal xác nhận + chọn danh mục đích cho nút "Chuyển danh mục" (chuyển hàng loạt) trong
@@ -1192,6 +1253,17 @@ window.ModuleKhoHang = (function () {
                Cột GiaAloha trong CSDL vẫn giữ (dữ liệu cũ không mất), chỉ là không nhập nữa; backend
                đã bọc ISNULL nên không gửi lên là giữ nguyên giá trị cũ. */''}
           <div class="form-row"><label>Mã Barcode</label><input name="maBarcode" value="${escapeHtml(row && row.MaBarcode ? row.MaBarcode : '')}"></div>
+          ${/* v11.73 (Nguyen 30/12: "thẻ kho hàng hóa thêm cột vị trí dãy hàng. tôi sẽ đưa sơ đồ lên để đánh dấu vị trí"):
+               VỊ TRÍ TRONG KHO — chữ tự do (dãy / kệ / ô), gợi ý các vị trí đã dùng để gõ thống nhất. Gửi cả khi rỗng (xoá được).
+               Chưa chạy migration_v944 (coCotViTriKho === false) thì khoá ô + nói rõ file phải chạy; chưa biết (null — form mở từ
+               màn khác, chưa gọi /items) thì để gõ, máy chủ sẽ báo trong message nếu không lưu được. */''}
+          <div class="form-row"><label>Vị trí trong kho (dãy / kệ)</label>
+            <input name="viTriKho" list="dlViTriKhoForm" maxlength="100" placeholder="VD: Dãy A - Kệ 3" value="${escapeHtml(row && row.ViTriKho ? row.ViTriKho : '')}" ${coCotViTriKho === false ? 'readonly style="background:#f5f6f8;"' : ''}>
+            <datalist id="dlViTriKhoForm">${dsViTriKhoDaDung.map(x => `<option value="${escapeHtml(x)}">`).join('')}</datalist>
+            <div class="empty-hint" style="margin-top:2px;">${coCotViTriKho === false
+              ? '<span style="color:#b06000;">Chưa có cột Vị trí kho trên máy chủ — chạy <code>sqlcmd -S . -E -d QLNoiBo -i database\\migration_v944.sql</code> rồi F5.</span>'
+              : 'Cùng một chỗ thì gõ CÙNG MỘT TÊN (chọn từ gợi ý) — sơ đồ kho sắp tới đánh dấu theo tên này.'}</div>
+          </div>
           ${/* v6.71: CÔNG TẮC HIỆN MÃ NÀY TRÊN CATALOGUE CÔNG KHAI.
                Trước đây chỉ bật/tắt được theo CẢ DANH MỤC (TheKhoDanhMuc.CongKhai) — muốn giấu 1 mã
                (hàng mẫu, hàng để riêng cho một khách, hàng lỗi) thì không có cách nào.
@@ -1676,6 +1748,7 @@ window.ModuleKhoHang = (function () {
           nhomSanPhamId: fd.get('nhomSanPhamId') || null,
           // v6.61: không gửi giaAloha nữa — backend ISNULL nên giá trị cũ trong CSDL giữ nguyên.
           maBarcode: fd.get('maBarcode') || null,
+          viTriKho: fd.get('viTriKho') || '',   // v11.73: gửi cả khi rỗng — xoá được (như tenHoaDon)
           congKhai: !!modal.querySelector('#tkCongKhai').checked   // v6.71
           /* v6.93: BỎ cờ `tuPhieuNKID`. Backend xử lý "mã đã tồn tại" GIỐNG NHAU cho mọi lối vào —
              một nghiệp vụ thì một luồng dữ liệu. Việc hỏi xác nhận nằm ngay dưới đây, dùng chung cho
@@ -1693,7 +1766,7 @@ window.ModuleKhoHang = (function () {
           }
         }
         let kq = null;
-        if (isEdit) await apiPut('/api/khohang/items/' + row.MaHangID, body);
+        if (isEdit) kq = await apiPut('/api/khohang/items/' + row.MaHangID, body);   // v11.73: giữ kq — máy chủ báo nếu vị trí chưa lưu được
         else kq = await apiPost('/api/khohang/items', body);
 
         closeModal();
