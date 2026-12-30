@@ -1346,7 +1346,20 @@
       + '<div id="tmDs"><div class="empty-hint">Đang tải...</div></div>'
       + '<div class="modal-actions"><button type="button" class="btn secondary" id="tmDong">Đóng</button></div>');
     const oDs = m.querySelector('#tmDs'), oTen = m.querySelector('#tmTen');
-    let ds = [], dsVai = [], coCotMauVai = null, coBangMauVai = null;   // v11.77: màu vải của lệnh + cờ cột; v11.78: cờ bảng DonHangMauVai
+    let ds = [], dsVai = [], coCotMauVai = null, coBangMauVai = null, nguonVai = null;   // v11.77: màu vải + cờ cột; v11.78: cờ bảng; v11.79: lý do từng nguồn
+
+    /* v11.79 (Nguyen 31/12, DH2612248 "cột mầu sắc vải cắt bị mờ không nối được là sao"): ô trống nói ĐÚNG vì sao theo từng nguồn máy chủ đã dò,
+       và phải làm gì tiếp (xuất vải / ghi Cắt / chọn màu dòng vải từ danh mục). Lệnh không cắt ở nhà thì không cần nối. */
+    const oTrongHtml = () => {
+      const n = nguonVai || {};
+      if (n.catONha === false) return '<span style="color:#137333;font-size:11.5px;" title="Lệnh không cắt ở nhà: công đoạn Kho nhập ghi theo chính màu thành phẩm, phiếu nhập tự khớp theo dòng">không cắt ở nhà — không cần nối</span>';
+      const tuDo = Array.isArray(n.dongVaiTuDo) && n.dongVaiTuDo.length ? n.dongVaiTuDo.slice(0, 6).join(', ') : '';
+      return '<span style="color:#8a6d3b;font-size:11.5px;line-height:1.5;">chưa có màu vải để nối — sổ Cắt: ' + (n.cat ? n.cat + ' màu' : 'chưa ghi')
+        + ' · Kho nhập: ' + (n.kn ? n.kn + ' màu' : 'chưa ghi') + ' · vải đã xuất: ' + (n.vaiXuat || 0) + ' · chỉ định vải: ' + (n.chiDinh || 0)
+        + ' · dòng vải Chính có màu danh mục: ' + (n.dongVai || 0)
+        + (tuDo ? ' (gõ tự do: <i>' + esc(tuDo) + '</i> — không khớp tên màu nào trong danh mục)' : '')
+        + '.<br>Nối được sau khi <b>xuất vải</b> hoặc <b>ghi Cắt</b> cho lệnh; hoặc ở Ra lệnh SX chọn màu dòng vải <b>từ danh mục màu</b>.</span>';
+    };
 
     /* v11.78 (Nguyen 31/12: "1 mầu nối được nhiều mầu vải cắt: chọn mầu rồi tích vào các mầu nối vào, mầu vải tích nối màu này rồi thì
        không nối vào mầu khác nữa"): ô của mỗi màu thành phẩm = dãy ô TÍCH các màu vải của lệnh; màu vải đã thuộc màu khác thì MỜ và ghi
@@ -1390,7 +1403,7 @@
           + (x.CoDongVai ? ' · trùng dòng vải' : '') + '</td>'
           + '<td>' + (coBangMauVai === false
             ? '<span style="color:#b06000;font-size:11.5px;" title="Chạy database\\migration_v946.sql trên máy chủ">chưa có bảng — chạy migration_v946</span>'
-            : (dsVai.length ? oVaiHtml(x) : '<span style="color:#8a8a8a;font-size:11.5px;" title="Lệnh chưa ghi Cắt / Kho nhập và chưa khai dòng vải Chính nên chưa có màu vải để nối">lệnh chưa có màu vải</span>')) + '</td>'
+            : (dsVai.length ? oVaiHtml(x) : oTrongHtml())) + '</td>'
           + '<td style="text-align:center;">'
           + '<button type="button" class="btn small secondary tm-bo" data-ms="' + x.MauSacID + '" title="Gỡ màu khỏi lệnh">✕</button>'
           + '</td></tr>').join('')
@@ -1435,6 +1448,7 @@
         ds = d.mau || [];
         dsVai = d.mauVai || []; coCotMauVai = d.coCotMauVai === undefined ? null : !!d.coCotMauVai;   // v11.77
         coBangMauVai = d.coBangMauVai === undefined ? null : !!d.coBangMauVai;   // v11.78: máy chủ cũ (không có cờ) ⇒ null ⇒ vẫn vẽ ô
+        nguonVai = d.mauVaiNguon || null;   // v11.79
         if (d.coBang === false) {
           oDs.innerHTML = '<div class="empty-hint" style="color:#c0392b;text-align:left;">Chưa chạy <b>database\\migration_v918.sql</b> — chưa khai màu được.</div>';
           khoaVi('Chưa chạy <b>database\\migration_v918.sql</b> (bảng DonHangAnhMau).');

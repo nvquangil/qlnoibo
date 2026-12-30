@@ -148,7 +148,13 @@ rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_C
 rem ==================================================================================================
 set DS=
 set DS=!DS! backend\utils\anhMauLenh.js
+set DS=!DS! backend\routes\qlsx.js
+set DS=!DS! backend\routes\temnhan.js
+set DS=!DS! frontend\js\module.temnhan.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html
 set DS=!DS! backend\utils\kiem_vi_tri_kho.js
+set DS=!DS! backend\utils\kiem_tem_in_truc_tiep.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
 
 rem ---- Buoc 0: danh sach co gi khong? TRONG = lan truoc da chep sach va tu don, khong co file moi ----

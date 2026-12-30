@@ -239,35 +239,72 @@ async function boMauKhoiLenh(pool, donHangId, mauSacId) {
    dòng vải Chính ở Ra lệnh SX — để nối được trước khi Cắt). Mối nối lưu ở DonHangAnhMau.MauVaiID; màu thành phẩm nào
    CHÍNH LÀ một màu vải (chép từ vải, cùng MauSacID) thì nối ngầm, không cần ghi. Người dùng cố ý chọn — không tự đoán theo tên.
    ---------------------------------------------------------------------------------------------- */
-async function mauVaiCuaLenh(pool, donHangId) {
+/* v11.79 (Nguyen 31/12, ảnh DH2612248 *"cột mầu sắc vải cắt bị mờ không nối được là sao"*): lệnh MỚI chưa cắt, chưa ghi Kho nhập, và dòng vải ở
+   Ra lệnh SX gõ màu TỰ DO (TenMauTuDo, MauSacID NULL) ⇒ ba nguồn cũ đều trống. Vải của lệnh TRƯỚC khi cắt còn biết được từ:
+     · vải ĐÃ XUẤT cho lệnh (PhieuXuatVai → VaiCay → DanhMucVai.MauSacID) — chính cây sẽ cắt, chính MauSacID Kho nhập sẽ ghi theo;
+     · CHỈ ĐỊNH VẢI SX (ChiDinhVaiSX.MauSacID, khai lúc ra lệnh);
+     · dòng vải Chính gõ tự do mà KHỚP ĐÚNG TÊN một màu trong danh mục (cùng miền "màu vải" — không phải đoán thành phẩm ↔ vải, §5).
+   Trả kèm `nguon` (đếm từng nguồn + tên màu tự do không khớp + cờ cắt ở nhà) để màn hình nói ĐÚNG vì sao ô trống và phải làm gì. */
+async function mauVaiCuaLenhChiTiet(pool, donHangId) {
   const id = parseInt(donHangId, 10);
-  if (!(id > 0)) return [];
+  const nguon = { cat: 0, kn: 0, vaiXuat: 0, chiDinh: 0, dongVai: 0, dongVaiTuDo: [], catONha: null };
+  if (!(id > 0)) return { ds: [], nguon };
   const ra = new Map();
+  const them = (x, tuCat) => { const k = Number(x && x.MauSacID); if (!(k > 0) || ra.has(k)) return; ra.set(k, { MauSacID: k, TenMau: (x.TenMau || ''), tuCat: !!tuCat }); };
+  let Q = null;
+  try { Q = require('../routes/qlsx'); } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong nap duoc routes/qlsx: ' + e.message); }
+  const rs = (Q && Q.__raSoat) || {};
+  /* 1. sổ Cắt — chính MauSacID mà Kho nhập ghi theo. */
   try {
-    const rs = (require('../routes/qlsx') || {}).__raSoat || {};
     if (typeof rs.getCatStageId === 'function' && typeof rs.getCatMauList === 'function') {
       const st = await rs.getCatStageId(pool);
-      if (st) (await rs.getCatMauList(pool, id, st) || []).forEach(m => ra.set(Number(m.MauSacID), { MauSacID: Number(m.MauSacID), TenMau: m.TenMau || '', tuCat: true }));
+      if (st) (await rs.getCatMauList(pool, id, st) || []).forEach(m => { nguon.cat++; them(m, true); });
     }
-  } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau o so Cat (chi con dong vai): ' + e.message); }
-  /* v11.78 (Nguyen 31/12, ảnh DH2612241 *"sao lại mờ không nối được"*): + màu mà công đoạn KHO NHẬP ĐÃ GHI của lệnh — chính là thứ phiếu
-     nhập cần nối tới; lệnh Cắt kiểu cũ không ra màu ở sổ Cắt / không khai dòng vải Chính thì vẫn có màu để nối. Cùng hàm qlsx dùng cho phiếu. */
+  } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau o so Cat: ' + e.message); }
+  /* 2. Kho nhập ĐÃ GHI (v11.78) — cùng hàm qlsx dùng cho phiếu nhập. */
   try {
-    const Q = require('../routes/qlsx');
-    if (typeof Q.slKhoNhapTheoMauCuaLenh === 'function') {
+    if (Q && typeof Q.slKhoNhapTheoMauCuaLenh === 'function') {
       const kn = await Q.slKhoNhapTheoMauCuaLenh(pool, id);
-      const idsKN = Object.keys(kn || {}).map(x => parseInt(x, 10)).filter(x => x > 0 && !ra.has(x));
-      if (idsKN.length) (await pool.request().query(`SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN (${idsKN.join(',')})`)).recordset
-        .forEach(x => ra.set(Number(x.MauSacID), { MauSacID: Number(x.MauSacID), TenMau: x.TenMau || '', tuCat: true }));
+      const idsKN = Object.keys(kn || {}).map(x => parseInt(x, 10)).filter(x => x > 0);
+      nguon.kn = idsKN.length;
+      const can = idsKN.filter(x => !ra.has(x));
+      if (can.length) (await pool.request().query(`SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN (${can.join(',')})`)).recordset.forEach(x => them(x, true));
     }
   } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau Kho nhap: ' + e.message); }
+  /* 3. vải ĐÃ XUẤT cho lệnh — có trước khi cắt. */
+  try {
+    (await pool.request().input('id', sql.Int, id).query(`
+      SELECT DISTINCT dv.MauSacID, ms.TenMau
+      FROM PhieuXuatVaiChiTiet ct
+      JOIN PhieuXuatVai px ON px.PhieuXuatID = ct.PhieuXuatID
+      JOIN VaiCay vc ON vc.CayID = ct.CayID
+      JOIN DanhMucVai dv ON dv.VaiID = vc.VaiID
+      JOIN MauSac ms ON ms.MauSacID = dv.MauSacID
+      WHERE px.DonHangID = @id AND dv.MauSacID IS NOT NULL`)).recordset.forEach(x => { nguon.vaiXuat++; them(x, true); });
+  } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc vai da xuat: ' + e.message); }
+  /* 4. chỉ định vải SX (migration_v645) — khai lúc ra lệnh; máy chưa có bảng thì bỏ qua. */
+  try {
+    (await pool.request().input('id', sql.Int, id).query(`
+      SELECT DISTINCT c.MauSacID, ms.TenMau
+      FROM ChiDinhVaiSX c JOIN MauSac ms ON ms.MauSacID = c.MauSacID
+      WHERE c.DonHangID = @id AND c.MauSacID IS NOT NULL AND ISNULL(c.Kieu, N'Chính') = N'Chính'`)).recordset.forEach(x => { nguon.chiDinh++; them(x, false); });
+  } catch (e) { /* chưa có bảng ChiDinhVaiSX — bỏ qua */ }
+  /* 5. dòng vải Chính có màu danh mục; 6. dòng vải Chính gõ tự do KHỚP ĐÚNG TÊN màu trong danh mục; còn lại ghi tên để báo. */
   (await pool.request().input('id', sql.Int, id).query(`
-    SELECT DISTINCT ms.MauSacID, ms.TenMau
-    FROM DonHangChiTietVai ct JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
-    WHERE ct.DonHangID = @id AND ct.Kieu = N'Chính' AND ct.MauSacID IS NOT NULL`)).recordset
-    .forEach(x => { const k = Number(x.MauSacID); if (!ra.has(k)) ra.set(k, { MauSacID: k, TenMau: x.TenMau || '', tuCat: false }); });
-  return [...ra.values()].sort((a, b) => String(a.TenMau).localeCompare(String(b.TenMau), 'vi'));
+    SELECT ct.MauSacID, ct.TenMauTuDo, ms2.TenMau AS TenDanhMuc, ms.MauSacID AS MauTheoTen, ms.TenMau AS TenKhop
+    FROM DonHangChiTietVai ct
+    LEFT JOIN MauSac ms2 ON ms2.MauSacID = ct.MauSacID
+    LEFT JOIN MauSac ms ON ct.MauSacID IS NULL AND LTRIM(RTRIM(ISNULL(ct.TenMauTuDo, N''))) <> N'' AND ms.TenMau = LTRIM(RTRIM(ct.TenMauTuDo))
+    WHERE ct.DonHangID = @id AND ISNULL(ct.Kieu, N'Chính') = N'Chính'`)).recordset.forEach(x => {
+    if (x.MauSacID != null) { nguon.dongVai++; them({ MauSacID: x.MauSacID, TenMau: x.TenDanhMuc }, false); }
+    else if (x.MauTheoTen != null) { nguon.dongVai++; them({ MauSacID: x.MauTheoTen, TenMau: x.TenKhop }, false); }
+    else { const t = String(x.TenMauTuDo || '').trim(); if (t && !nguon.dongVaiTuDo.includes(t)) nguon.dongVaiTuDo.push(t); }
+  });
+  /* 7. cắt ở nhà? Lệnh KHÔNG cắt ở nhà: Kho nhập ghi theo chính màu thành phẩm ⇒ không cần nối gì. */
+  try { if (typeof rs.lenhCatONha === 'function') nguon.catONha = !!(await rs.lenhCatONha(pool, id)); } catch (e) { nguon.catONha = null; }
+  return { ds: [...ra.values()].sort((a, b) => String(a.TenMau).localeCompare(String(b.TenMau), 'vi')), nguon };
 }
+async function mauVaiCuaLenh(pool, donHangId) { return (await mauVaiCuaLenhChiTiet(pool, donHangId)).ds; }
 /* Mọi cặp (màu thành phẩm, màu vải) ĐÃ KHAI của một lệnh — từ bảng v946; chưa có bảng thì từ cột v945 (mỗi màu tối đa một). */
 async function lienKetMauVai(pool, donHangId) {
   const id = parseInt(donHangId, 10);
@@ -479,5 +516,6 @@ module.exports = {
   chepMauTuVai,                   // v10.75
   coChoNullLinkAnh, LOI_V924,     // v10.55 — gác migration_v924
   coCotMauVai, mauVaiCuaLenh, datMauVaiChoMau, noiMauVai,  // v11.77 — mối nối màu thành phẩm ↔ màu vải
-  coBangMauVai, lienKetMauVai, nhomHoa                      // v11.78 — một màu nối nhiều màu vải, gom nhóm
+  coBangMauVai, lienKetMauVai, nhomHoa,                     // v11.78 — một màu nối nhiều màu vải, gom nhóm
+  mauVaiCuaLenhChiTiet                                      // v11.79 — màu vải + lý do từng nguồn (màn 🎨 Màu nói vì sao trống)
 };

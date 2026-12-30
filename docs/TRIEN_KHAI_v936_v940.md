@@ -11368,3 +11368,33 @@ Bản v11.78: **chưa đẩy GitHub**.
 **v11.78c (31/12, lỗi thật anh gặp ngay khi tích)**: toast *"Lỗi máy chủ: Ambiguous column name 'MauSacID'"* — câu kiểm "màu thành phẩm khác" trong
 `datMauVaiChoMau` viết `SELECT MauSacID, TenMau` khi JOIN `DonHangAnhMau` với `MauSac` (hai bảng cùng cột). Sửa `a.MauSacID, s.TenMau`; bộ kiểm thêm phép
 bắt câu JOIN không ghi bí danh. Chỉ đổi `backend/utils/anhMauLenh.js` ⇒ **`.bat` → `pm2 restart qlnoibo`** là tích được (không migration, không `?v=`).
+
+## §155. v11.79 — Lệnh **chưa cắt** vẫn nối được màu vải: thêm nguồn "vải đã xuất", "chỉ định vải", dòng vải gõ tự do khớp tên; ô trống nói rõ **vì sao**
+
+> Nguyen 31/12/2026 (ảnh 🎨 Màu DH2612248: cả 4 màu ghi "lệnh chưa có màu vải"): *"cột mầu sắc vải cắt bị mờ không nối được là sao"*.
+
+**Phân tích.** DH2612248 là lệnh mới: chưa ghi Cắt, chưa ghi Kho nhập, và dòng vải ở Ra lệnh SX **gõ màu tự do** (`DonHangChiTietVai.TenMauTuDo`,
+`MauSacID` NULL — từ v10.75 màu ở Ra lệnh SX chỉ tham khảo) ⇒ ba nguồn của v11.78 đều trống, mà chữ "lệnh chưa có màu vải" không nói phải làm gì.
+Vải của lệnh **trước khi cắt** vẫn biết được từ hai chỗ có `MauSacID` thật: **vải đã xuất cho lệnh** (`PhieuXuatVai → VaiCay → DanhMucVai.MauSacID` —
+chính cây sẽ cắt, chính màu Kho nhập sẽ ghi theo) và **chỉ định vải SX** (`ChiDinhVaiSX.MauSacID`). Dòng vải gõ tự do mà **khớp đúng tên** một màu trong
+danh mục màu thì dùng (cùng miền "màu vải", không phải đoán thành phẩm ↔ vải — §5); không khớp thì ghi tên ra để người dùng biết. Lệnh **không cắt ở
+nhà** (giao gia công / đóng gói): Kho nhập ghi theo chính màu thành phẩm ⇒ nói "không cần nối".
+
+**Sản phẩm.** `anhMauLenh.mauVaiCuaLenhChiTiet` (6 nguồn + `nguon` đếm từng nguồn + `catONha`; `mauVaiCuaLenh` = `.ds`); `qlsx.__raSoat` export thêm
+`lenhCatONha`; `GET /ttsp/:id/mau` trả `mauVaiNguon`; `module.temnhan.js?v=11.79` 🎨 Màu: ô trống ghi *"chưa có màu vải để nối — sổ Cắt: chưa ghi ·
+Kho nhập: chưa ghi · vải đã xuất: 0 · chỉ định vải: 0 · dòng vải Chính có màu danh mục: 0 (gõ tự do: Nâu, Da… — không khớp tên màu nào trong danh mục).
+Nối được sau khi xuất vải / ghi Cắt; hoặc ở Ra lệnh SX chọn màu dòng vải từ danh mục"*. Bộ kiểm mục 8d.
+
+**Nguyen làm**: `.bat` (9 file) → `pm2 restart qlnoibo` → Ctrl+F5 → 🎨 Màu DH2612248. Không migration.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| DH2612248 đã **xuất vải** cho lệnh | có ô tích theo màu các cây vải đã xuất |
+| DH2612248 chưa xuất vải, chưa cắt, dòng vải gõ tự do | dòng chữ nêu rõ từng nguồn + tên màu gõ tự do + việc phải làm (xuất vải / ghi Cắt / chọn màu từ danh mục) |
+| Lệnh giao gia công đóng gói | "không cắt ở nhà — không cần nối" |
+| DH2612249 (đã nối hôm nay) | không đổi |
+
+**Giả định để anh bác**: (1) màu gõ tự do chỉ dùng khi **trùng đúng tên** danh mục (không "gần giống"); (2) chỉ định vải chỉ lấy dòng Chính; (3) vải đã
+xuất không lọc phiếu huỷ (`getVaiCayDaXuatChoDon` của qlsx cũng không) — nếu kho hay huỷ phiếu xuất thì nói, tôi thêm điều kiện.
+
+Bản v11.79: **chưa đẩy GitHub**.

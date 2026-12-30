@@ -7454,5 +7454,6 @@ module.exports.luuGiaThanhCat = luuGiaThanhCat;
    hệ số từng bàn, quy tắc "đợt nào đang được tính"), đúng loại sai đã trả giá 3 lần. Gắn kèm router
    như tinhGiaThanh/slKhoNhapTheoDon ở trên; không đổi kiểu export nên server.js giữ nguyên. */
 module.exports.__raSoat = {
-  getCatStageId, getCatMauList, getDaiSizeList, effectiveTienDoIds, getStageQtyByColorDai, coCheDoCongDon
+  getCatStageId, getCatMauList, getDaiSizeList, effectiveTienDoIds, getStageQtyByColorDai, coCheDoCongDon,
+  lenhCatONha   // v11.79: anhMauLenh.mauVaiCuaLenhChiTiet — lệnh không cắt ở nhà thì màn 🎨 Màu nói "không cần nối"
 };

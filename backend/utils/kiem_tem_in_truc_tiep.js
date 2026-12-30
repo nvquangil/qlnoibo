@@ -295,7 +295,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.78'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.79'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

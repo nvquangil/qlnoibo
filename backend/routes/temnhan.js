@@ -131,12 +131,15 @@ router.get('/ttsp/:id/mau', XEM, ah(async (req, res) => {
   const pool = await getPool();
   /* `coNull` = đã chạy migration_v924 chưa. Chưa thì màn hình KHOÁ ô thêm màu và nói rõ phải chạy
      file nào — không để người dùng bấm rồi nhận một câu lỗi SQL tiếng Anh (Nguyen gặp 4/12). */
+  /* v11.79: màu vải + lý do từng nguồn — ô trống ở 🎨 Màu phải nói vì sao (DH2612248: lệnh mới, dòng vải gõ màu tự do). */
+  const mv = await AM.mauVaiCuaLenhChiTiet(pool, req.params.id);
   res.json({ success: true, data: {
     mau: await AM.anhMauCuaLenh(pool, req.params.id),
     coBang: await AM.coBang(pool),
     coNull: await AM.coChoNullLinkAnh(pool),
-    /* v11.77: màu vải của lệnh (sổ Cắt ∪ dòng vải Chính) cho ô chọn "Màu vải" cạnh mỗi màu + cờ cột (chưa chạy v945 thì khoá ô). */
-    mauVai: await AM.mauVaiCuaLenh(pool, req.params.id),
+    /* v11.77: màu vải của lệnh (sổ Cắt ∪ Kho nhập ∪ vải đã xuất ∪ chỉ định vải ∪ dòng vải Chính) cho ô "Màu vải" cạnh mỗi màu. */
+    mauVai: mv.ds,
+    mauVaiNguon: mv.nguon,
     coCotMauVai: await AM.coCotMauVai(pool),
     coBangMauVai: await AM.coBangMauVai(pool)   // v11.78: bảng DonHangMauVai (migration_v946) — chưa có thì khoá ô nối
   } });
