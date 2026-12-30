@@ -264,7 +264,7 @@ ok(/IF COL_LENGTH\('dbo\.DonHangAnhMau', 'MauVaiID'\) IS NULL/.test(sqlM5) && /A
   'migration_v945: gác bảng v918, COL_LENGTH, ALTER + FK MauSac, chỉ chú thích "--", câu sqlcmd -d QLNoiBo');
 ok(/migration_v945 \(v11\.77\)', 'DonHangAnhMau', 'MauVaiID'/.test(kCot), 'kiem_cot_migration có dòng v945');
 ok(/if \(_coMV\) return true;/.test(catHam(uA, 'coCotMauVai')) && /COL_LENGTH\('dbo\.DonHangAnhMau', 'MauVaiID'\)/.test(uA), 'anhMauLenh.coCotMauVai chỉ cache khi ĐÃ có cột');
-ok(/\$\{coMV \? 'a\.MauVaiID' : 'CAST\(NULL AS INT\) AS MauVaiID'\},/.test(uA) && /MauVaiID: x\.MauVaiID == null \? null : Number\(x\.MauVaiID\)/.test(uA), 'anhMauCuaLenh trả MauVaiID (NULL khi chưa có cột)');
+ok(/\$\{coMV \? 'a\.MauVaiID' : 'CAST\(NULL AS INT\) AS MauVaiID'\},/.test(uA) && !/MauVaiID: x\.MauVaiID == null \? null : Number\(x\.MauVaiID\)/.test(uA), 'anhMauCuaLenh đọc cột v945 chỉ để lùi; MauVaiID đơn nay suy từ mảng MauVaiIDs (v11.78 — §5)');
 const hVai = catHam(uA, 'mauVaiCuaLenh');
 ok(/rs\.getCatStageId\(pool\)/.test(hVai) && /rs\.getCatMauList\(pool, id, st\)/.test(hVai) && /ct\.Kieu = N'Chính' AND ct\.MauSacID IS NOT NULL/.test(hVai) && /tuCat: true/.test(hVai) && /tuCat: false/.test(hVai),
   'mauVaiCuaLenh = màu ở sổ Cắt (chính MauSacID Kho nhập ghi theo, qua qlsx.__raSoat) ∪ màu dòng vải Chính');
@@ -289,7 +289,7 @@ ok(/const coKN = sx && !choIn && ct\.some\(r => r\.SLKhoNhapCai != null\);/.test
   'màn xem phiếu: cột SL KHO NHẬP (+ phiếu khác) chỉ trên màn hình (choIn ⇒ bản in giữ nguyên), dòng tổng cộng theo');
 
 console.log('\n=== 9. ?v= hai trang + .bat ===');
-for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.77'], ['module.temnhan.js', '11.77']]) {
+for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.78'], ['module.temnhan.js', '11.78']]) {
   const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
   ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }
