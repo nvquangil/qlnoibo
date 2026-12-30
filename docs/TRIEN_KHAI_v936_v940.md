@@ -11046,3 +11046,13 @@ rồi in tiếp mà lệch ⇒ máy không kéo lùi, bấm FEED một lần tr�
 `khoTrangIn`: cuộn liền ⇒ `gD = 0` (các hàng trong trang cách đúng Cao; trang 3 hàng = 120 mm), cuộn có khe giữ như cũ. Áp cho cả in trình
 duyệt (`inHangLoat`) lẫn ảnh in trực tiếp (`viTriTemMm`). Dòng khổ trang nói rõ "K.cách dọc không áp dụng". Bộ kiểm chạy thật khoTrangIn hai
 ca. `module.temnhan.js?v=11.69`. **Nguyen làm**: `.bat` → Ctrl+F5; cuộn liền nên để Hàng/trang 1 cho đơn giản, 3 cũng được.
+
+## §146. v11.70 — Số dưới mã vạch không được rộng hơn dãy vạch
+
+> Nguyen 30/12/2026: *"Hàng mã vạch đang quá ngắn so với số ở dưới, mã vạch phải dài hơn số"*.
+
+Vạch chỉ dài theo **bậc nguyên** (95 mô-đun × 1, 2, 3… chấm: ở 300 dpi = 8 / 16 / 24 mm), còn cỡ số lấy theo cỡ chữ của khối ⇒ khối 24 mm
+cho vạch 16 mm nhưng số 13 chữ ở cỡ 2,8 mm rộng tới 20 mm ⇒ JsBarcode nới canvas theo chữ, nhìn như vạch ngắn. v11.70: cỡ số = min(cỡ cũ,
+(bề rộng vạch − 4) / (số ký tự × 0,6)), tối thiểu 10 chấm ⇒ số luôn nằm gọn dưới vạch. In xong còn nhắc *"nới khối lên X mm là vạch dài
+thêm một bậc"* khi khối chỉ thiếu < 1,5 mm tới bậc kế (ví dụ 24 → 24,2 mm ở 300 dpi cho vạch 3 chấm = 24 mm). Bộ kiểm +2 (khối 13 mm ⇒ cỡ
+số 11; khối 30 mm giữ 22). `module.temnhan.js?v=11.70`. **Nguyen làm**: `.bat` → Ctrl+F5; muốn vạch dài 24 mm thì khối mã vạch **≥ 24,2 mm**.

@@ -193,6 +193,10 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
     ok(r1 && r1.modules === 95 && r1.narrow === 2 && r1.dx === 25 && goiJsBarcode.length === 2 && goiJsBarcode[0].width === 1 && goiJsBarcode[0].displayValue === false && goiJsBarcode[1].width === 2 && goiJsBarcode[1].format === 'EAN13' && goiJsBarcode[1].flat === true && goiJsBarcode[1].margin === 0,
       '🔴 veMaVachCanvas EAN-13 khối 30×10 @203: vẽ 2 lần (lần đo TẮT chữ ⇒ 95 mô-đun, rồi vạch 2 chấm), căn giữa dx 25, flat, không lề', JSON.stringify(r1 && { m: r1.modules, n: r1.narrow, dx: r1.dx }));
     ok(goiJsBarcode[1].height === 52 && goiJsBarcode[1].displayValue === true && goiJsBarcode[1].text === '8936241693737', 'cao vạch 52 (chừa 26 chấm chữ), chữ dưới vạch = chuHien');
+    ok(goiJsBarcode[1].fontSize === 22, 'v11.70: vạch 190 chấm ⇒ cỡ số giữ 22 (13 số × 0,6 × 22 = 172 < 186)');
+    goiJsBarcode.length = 0;
+    const r13 = R.veMaVachCanvas({ loai: 'barcode', rong: 13, cao: 10, hienSo: 1 }, { laC128: false, maHoa: '8936241693737', chuHien: '8936241693737' }, 203);
+    ok(r13 && r13.narrow === 1 && goiJsBarcode[1].fontSize === 11, '🔴 v11.70: khối 13 mm ⇒ vạch 95 chấm ⇒ cỡ số hạ còn 11 để số KHÔNG rộng hơn vạch (Nguyen: "mã vạch phải dài hơn số")', JSON.stringify(goiJsBarcode[1] && goiJsBarcode[1].fontSize));
     goiJsBarcode.length = 0;
     const r2 = R.veMaVachCanvas({ loai: 'barcode', rong: 20, cao: 10, hienSo: 0 }, { laC128: true, maHoa: '8936241693737/2', chuHien: '8936241693737/2' }, 203);
     ok(r2 && r2.modules === 200 && r2.narrow === 1 && goiJsBarcode[1].format === 'CODE128' && goiJsBarcode[1].displayValue === false && goiJsBarcode[1].height === 78, 'Code 128 "…/2" (200 mô-đun) trong 20 mm ⇒ vạch 1 chấm; không hiện số ⇒ vạch cao 78');
@@ -266,7 +270,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.69'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.70'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

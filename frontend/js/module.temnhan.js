@@ -1041,6 +1041,10 @@
       JsBarcode(cv, noiDung, Object.assign({}, tuyChon, { displayValue: false }));   // lần 1: 1 chấm / mô-đun ⇒ cv.width = số mô-đun
       modules = cv.width;
       tuyChon.width = Math.max(1, Math.min(6, Math.floor(Wd / modules)));
+      /* v11.70 (Nguyen 30/12: "mã vạch đang quá ngắn so với số ở dưới, mã vạch phải dài hơn số"): cỡ số KHÔNG được rộng hơn dãy vạch
+         — chữ số Arial ≈ 0,6 em mỗi ký tự; số rộng hơn vạch thì JsBarcode nới canvas theo chữ và nhìn như vạch bị ngắn. */
+      const rongVach = modules * tuyChon.width;
+      tuyChon.fontSize = Math.max(10, Math.min(tuyChon.fontSize, Math.floor((rongVach - 4) / (Math.max(1, String(mv.chuHien).length) * 0.6))));
       JsBarcode(cv, noiDung, tuyChon);                   // lần 2: đúng bề rộng vạch
     } catch (e) { return null; }
     return { cv, dx: Math.max(0, Math.floor((Wd - cv.width) / 2)), narrow: tuyChon.width, modules, Wd, Hd };
@@ -1064,6 +1068,9 @@
         g.drawImage(r.cv, X + r.dx, Y);
         g.restore();
         if (r.narrow < 2 && k === 0) canhBao.push('Khối mã vạch "' + (kh.id || '') + '" rộng ' + so(kh.rong) + ' mm chỉ đủ vạch 1 chấm (' + r.modules + ' mô-đun).');
+        /* v11.70: nói luôn mốc rộng khối để vạch nhảy lên bậc chấm kế tiếp (vạch chỉ dài theo bậc nguyên). */
+        if (k === 0 && r.narrow < 6 && (r.modules * (r.narrow + 1)) / dpi * 25.4 - so(kh.rong) < 1.5 && (r.modules * (r.narrow + 1)) / dpi * 25.4 > so(kh.rong))
+          canhBao.push('Khối "' + (kh.id || '') + '": nới rộng lên ' + (Math.ceil(r.modules * (r.narrow + 1) / dpi * 25.4 * 10) / 10) + ' mm là vạch dài thêm một bậc.');
       });
     });
     return canhBao;
