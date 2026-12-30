@@ -223,7 +223,7 @@ router.post('/in-truc-tiep', SUA, ah(async (req, res) => {
   try { trang = TR.chuanTrang(b.trang); kho = TR.chuanKho(b.kho); }
   catch (e) { return res.status(400).json({ success: false, message: e.message }); }
   if (trang.length > 10) return res.status(400).json({ success: false, message: 'Mỗi yêu cầu tối đa 10 trang (trình duyệt tự chia lô).' });
-  const data = TR.dungLenh({ loaiLenh: cfg.loaiLenh, dpi: cfg.dpi, kho, xoay180: !!cfg.xoay180, soBan: b.soBan, trang });
+  const data = TR.dungLenh({ loaiLenh: cfg.loaiLenh, dpi: cfg.dpi, kho, xoay180: !!cfg.xoay180, dichDocMm: Number(cfg.dichDocMm) || 0, soBan: b.soBan, trang });
   try { await MI.guiTheoCauHinh(cfg, data, { hetGioMs: 30000 }); }
   catch (e) { return res.status(400).json({ success: false, message: e.message }); }
   res.json({ success: true, data: { soTrang: trang.length, soByte: data.length, mayIn: MI.moTa(cfg), loaiLenh: cfg.loaiLenh, dpi: cfg.dpi } });

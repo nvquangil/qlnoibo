@@ -78,6 +78,11 @@ function chuanTrang(ds) {
   });
 }
 
+/* v11.68 (Nguyen 30/12, cuộn liền không khe): dịch cả tem lên/xuống vài mm để canh tinh đầu tem — mm ⇒ chấm, kẹp ±120 chấm. */
+function dichDot(vao, dpi) {
+  const mm = Number(vao && vao.dichDocMm) || 0;
+  return Math.max(-120, Math.min(120, mm2dot(mm, dpi)));
+}
 function dungTspl(vao) {
   const dpi = Number(vao.dpi) || 203, kho = vao.kho, soBan = Math.max(1, Math.min(50, parseInt(vao.soBan, 10) || 1));
   const dir = vao.xoay180 ? 0 : 1;
@@ -86,7 +91,8 @@ function dungTspl(vao) {
     const inv = Buffer.alloc(t.bits.length);
     for (let i = 0; i < t.bits.length; i++) inv[i] = (~t.bits[i]) & 0xFF;   // TSPL BITMAP: bit 0 = đen
     const cuon = kho.kieuCuon === 'vach' ? 'BLINE ' + kho.gapMm + ' mm,0 mm' : 'GAP ' + kho.gapMm + ' mm,0 mm';   // v11.67: lien ⇒ GAP 0 (giấy liền)
-    out += 'SIZE ' + kho.rongMm + ' mm,' + kho.caoMm + ' mm\r\n' + cuon + '\r\nDIRECTION ' + dir + '\r\nCLS\r\n';
+    const dich = dichDot(vao, dpi);   // v11.68: SHIFT y (chấm, âm = lên)
+    out += 'SIZE ' + kho.rongMm + ' mm,' + kho.caoMm + ' mm\r\n' + cuon + '\r\nDIRECTION ' + dir + '\r\n' + (dich ? 'SHIFT ' + dich + '\r\n' : '') + 'CLS\r\n';
     out += 'BITMAP 0,0,' + t.rongByte + ',' + t.cao + ',0,' + inv.toString('binary') + '\r\n';
     for (const mv of t.maVach) {
       const m = tinhMaVach(mv, dpi);
@@ -109,7 +115,8 @@ function dungZpl(vao) {
     for (let i = 0; i < t.bits.length; i++) hex += t.bits[i].toString(16).padStart(2, '0').toUpperCase();   // ^GF: bit 1 = đen; hex HOA (bản ZPL giả lập có máy không nhận chữ thường)
     /* ^MN: Y = dò khe (web sensing), N = giấy liền — kéo đúng ^LL mỗi trang, M = vạch đen (v11.67). Máy in: HPRT HT330 ZPL. */
     const mn = kho.kieuCuon === 'lien' ? '^MNN' : kho.kieuCuon === 'vach' ? '^MNM' : '^MNY';
-    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n' + mn + '\r\n' + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
+    const dich = dichDot(vao, dpi);   // v11.68: ^LT (label top) chấm, âm = lên; máy Zebra kẹp ±120
+    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n' + mn + '\r\n' + (dich ? '^LT' + dich + '\r\n' : '') + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
     out += '^FO0,0^GFA,' + total + ',' + total + ',' + t.rongByte + ',' + hex + '^FS\r\n';
     for (const mv of t.maVach) {
       const m = tinhMaVach(mv, dpi);
@@ -125,4 +132,4 @@ function dungZpl(vao) {
 /* vao = { loaiLenh, dpi, kho: chuanKho(...), xoay180, soBan, trang: chuanTrang(...) } ⇒ chuỗi 'binary'. */
 function dungLenh(vao) { return (vao && vao.loaiLenh === 'ZPL') ? dungZpl(vao) : dungTspl(vao); }
 
-module.exports = { mm2dot, soModuleCode128, tinhMaVach, chuanKho, chuanTrang, dungTspl, dungZpl, dungLenh };
+module.exports = { mm2dot, soModuleCode128, tinhMaVach, chuanKho, chuanTrang, dichDot, dungTspl, dungZpl, dungLenh };

@@ -11018,3 +11018,22 @@ dungZpl / chuanHoaMau / mauTuDong), `kiem_tem_nhieu_cot` phép kiểm hình dạ
 | 3 | Mẫu cũ chưa chọn | vẫn "GAP … (máy dò khe)" như trước |
 
 **Giả định**: (a) cuộn liền không có vạch đen (anh kiểm mặt sau); (b) bước tem đo được chính xác tới 0,1 mm; (c) HPRT nhận `^MNN` / `^MNM`.
+
+## §144. v11.68 — Thước đo bước tem: cuộn "40 × 30" thật ra bước **40 mm**; ô **Dịch dọc (mm)** ở ⚙️ Máy in tem
+
+> Nguyen 30/12/2026, ảnh thước 150 mm in liền (script `thu_thuoc.js`, `^MNN`, vạch mỗi 5 mm): mép giữa các tem rơi ở ≈ 25 / 65 / 105 / 145
+> ⇒ **bước tem 40 mm**, tem ~40 × 40, trong khi mẫu khai Cao 30 ⇒ máy kéo thiếu 10 mm mỗi tem, nội dung chỉ chiếm phần trên.
+
+**Cách đo bước tem cuộn liền** (ghi lại để dùng về sau): in một trang giấy liền dài 150 mm có vạch mm (ZPL `^MNN`, `^LL` 150 mm), đọc số ở mép
+tem ⇒ bước tem, chính xác 0,5 mm mà không cần thước thật. Khai **Cao = bước tem** ở Khổ tem, Cuộn tem = *Không khe*.
+
+**Sản phẩm**: ⚙️ Máy in tem thêm **Dịch dọc (mm)** (−10..10, bước 0,5; lưu cùng cấu hình MAY_IN_TEM): âm = in lên, dương = xuống. ZPL `^LT`
+(label top, chấm, kẹp ±120) sau `^MN`; TSPL `SHIFT y` trước `CLS`. Cuộn liền không có mốc, in lệch đều thì chỉnh ở đây thay vì sửa mẫu.
+Bộ kiểm mục 2c (+4). `module.temnhan.js?v=11.68`.
+
+**Nguyen làm**: `.bat` → Ctrl+F5. Mẫu "không địa chỉ, không CR": **Cao 40**, Cuộn tem *Không khe*, Hàng/trang 1, Dọc; kéo các khối xuống cho
+đầy 40 mm (khối cuối kết thúc ≤ 38). In 10 tem: tem đầu = tem cuối. Nếu cả loạt lệch đều vài mm ⇒ ⚙️ Dịch dọc (âm là lên). Xé tem ở vạch xé
+rồi in tiếp mà lệch ⇒ máy không kéo lùi, bấm FEED một lần trước khi in lô mới.
+
+**Giả định**: (a) bước tem đọc trên thước ≈ 40,0 (anh đọc lại số ở mép tem 2 và 3); (b) HPRT nhận `^LT`; (c) cuộn liền thì máy kéo đúng
+`^LL`, sai số ±0,1 mm/tem chấp nhận với lô ≤ 50 tem.

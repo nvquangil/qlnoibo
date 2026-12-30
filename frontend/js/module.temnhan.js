@@ -1169,12 +1169,14 @@
       + '<div class="form-row"><label>Loại lệnh</label><select name="loaiLenh"><option value="TSPL"' + (cfg.loaiLenh !== 'ZPL' ? ' selected' : '') + '>TSPL (TSC / Xprinter / Godex / HPRT chế độ TSPL)</option><option value="ZPL"' + (cfg.loaiLenh === 'ZPL' ? ' selected' : '') + '>ZPL (Zebra / HPRT HT330 chế độ ZPL)</option></select></div>'
       + '<div class="form-row"><label>Độ phân giải</label><select name="dpi"><option value="203"' + (String(cfg.dpi) !== '300' ? ' selected' : '') + '>203 dpi (TSC TE210 / TTP-244, HPRT HT300)</option><option value="300"' + (String(cfg.dpi) === '300' ? ' selected' : '') + '>300 dpi (HPRT HT330, TSC TE310 / TTP-344)</option></select></div>'
       + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="xoay180"' + (cfg.xoay180 ? ' checked' : '') + '> Xoay 180° (tem ra ngược chiều thì tích)</label></div>'
+      /* v11.68: cuộn liền không khe thì máy không có mốc đầu tem — ô này dịch cả tem lên (âm) / xuống (dương) để canh tinh. */
+      + '<div class="form-row"><label>Dịch dọc (mm)</label><input name="dichDocMm" type="number" step="0.5" min="-10" max="10" value="' + (Number(cfg.dichDocMm) || 0) + '" style="width:90px;"> <span style="font-size:12px;color:#5f6368;">âm = in lên trên, dương = xuống dưới; cuộn liền không khe in lệch đều thì chỉnh ở đây</span></div>'
       + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="enabled"' + (cfg.enabled ? ' checked' : '') + '> Bật in trực tiếp</label></div>'
       + '<div class="empty-hint" style="text-align:left;">Khổ trang, số cột / hàng, lề, khe lấy từ <b>Thiết kế mẫu tem › Khổ tem</b> (K.cách dọc = khe giữa hai hàng tem trên cuộn; để 0 thì dùng 2 mm). Bề rộng trang không được quá bề rộng in của máy (4 inch ≈ 104–108 mm). <b>DPI sai là tem in co nhỏ</b>: khai 203 cho máy 300 dpi thì tem chỉ còn 68 % và máy tự căn giữa phần thừa (đo thật 30/12/2026, HPRT HT330).</div>'
       + '<div class="modal-actions"><button type="button" class="btn secondary" id="tnMiDong">Đóng</button><button type="button" class="btn secondary" id="tnMiThu">🔌 Thử kết nối</button><button type="submit" class="btn">💾 Lưu</button></div></form>');
     const docForm = () => {
       const fd = new FormData(m.querySelector('#tnMiForm'));
-      return { ip: fd.get('ip'), port: fd.get('port'), duongChiaSe: fd.get('duongChiaSe'), loaiLenh: fd.get('loaiLenh'), dpi: fd.get('dpi'), xoay180: fd.get('xoay180') === 'on', enabled: fd.get('enabled') === 'on' };
+      return { ip: fd.get('ip'), port: fd.get('port'), duongChiaSe: fd.get('duongChiaSe'), loaiLenh: fd.get('loaiLenh'), dpi: fd.get('dpi'), xoay180: fd.get('xoay180') === 'on', dichDocMm: fd.get('dichDocMm'), enabled: fd.get('enabled') === 'on' };
     };
     m.querySelector('#tnMiDong').onclick = () => closeModal();
     m.querySelector('#tnMiThu').onclick = async () => {

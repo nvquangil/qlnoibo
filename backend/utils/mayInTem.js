@@ -21,7 +21,7 @@ const { execFile } = require('child_process');
 const { sql } = require('../db');
 
 const PRINTER_KEY = 'MAY_IN_TEM';
-const PRINTER_DEFAULT = Object.freeze({ ip: '', port: 9100, kho: 'doc', loaiLenh: 'TSPL', dpi: 203, enabled: false, xoay180: false, duongChiaSe: '' });
+const PRINTER_DEFAULT = Object.freeze({ ip: '', port: 9100, kho: 'doc', loaiLenh: 'TSPL', dpi: 203, enabled: false, xoay180: false, duongChiaSe: '', dichDocMm: 0 });
 
 function laBool(v) { return typeof v === 'string' ? ['true', 'on', '1'].includes(v.trim().toLowerCase()) : !!v; }
 /* \\TENMAY\TenShare (UNC) hoặc cổng LPT1 / COM1 đã ánh xạ. */
@@ -42,6 +42,8 @@ function chuanCauHinh(vao, cu) {
     dpi: co('dpi') ? (Number(v.dpi) === 300 ? 300 : 203) : (Number(c.dpi) === 300 ? 300 : 203),
     enabled: co('enabled') ? laBool(v.enabled) : !!c.enabled,
     xoay180: co('xoay180') ? laBool(v.xoay180) : !!c.xoay180,
+    /* v11.68: dịch cả tem lên (âm) / xuống (dương) theo mm, kẹp ±10 — chỉnh tinh đầu tem khi cuộn liền không có mốc (ZPL ^LT, TSPL SHIFT). */
+    dichDocMm: Math.max(-10, Math.min(10, Math.round((co('dichDocMm') ? Number(v.dichDocMm) || 0 : Number(c.dichDocMm) || 0) * 10) / 10)),
     duongChiaSe: chiaSe
   };
 }

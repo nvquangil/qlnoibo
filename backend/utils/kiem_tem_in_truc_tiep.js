@@ -105,6 +105,19 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
     const kK = TR.chuanKho({ rongMm: 40, caoMm: 30, gapMm: 3, kieuCuon: 'khe' });
     ok(/GAP 3 mm,0 mm\r\n/.test(TR.dungTspl({ dpi: 203, kho: kK, soBan: 1, trang: tr1 })) && /\^MNY\r\n/.test(TR.dungZpl({ dpi: 203, kho: kK, soBan: 1, trang: tr1 })), 'có khe: GAP g / ^MNY như trước');
   }
+  console.log('\n=== 2c. v11.68 — Dịch dọc (mm): ZPL ^LT, TSPL SHIFT — canh tinh đầu tem cuộn liền ===');
+  if (TR) {
+    const kK2 = TR.chuanKho({ rongMm: 40, caoMm: 40, gapMm: 0, kieuCuon: 'lien' });
+    const tr2 = TR.chuanTrang([{ rongByte: 2, cao: 8, bits: Buffer.alloc(16).toString('base64'), maVach: [] }]);
+    ok(TR.dichDot({ dichDocMm: -2 }, 300) === -24 && TR.dichDot({ dichDocMm: 3 }, 203) === 24 && TR.dichDot({ dichDocMm: -99 }, 300) === -120 && TR.dichDot({}, 300) === 0, 'dichDot: mm → chấm theo dpi, kẹp ±120, thiếu ⇒ 0');
+    const zD = TR.dungZpl({ dpi: 300, kho: kK2, dichDocMm: -2, soBan: 1, trang: tr2 }), tD = TR.dungTspl({ dpi: 300, kho: kK2, dichDocMm: -2, soBan: 1, trang: tr2 });
+    ok(/\^MNN\r\n\^LT-24\r\n\^PON\r\n/.test(zD) && /DIRECTION 1\r\nSHIFT -24\r\nCLS\r\n/.test(tD), '🔴 dịch −2 mm @300 ⇒ ZPL ^LT-24 sau ^MN, TSPL SHIFT -24 trước CLS');
+    ok(!/\^LT/.test(TR.dungZpl({ dpi: 300, kho: kK2, soBan: 1, trang: tr2 })) && !/SHIFT/.test(TR.dungTspl({ dpi: 300, kho: kK2, soBan: 1, trang: tr2 })), 'không dịch ⇒ không có ^LT / SHIFT (lệnh như cũ)');
+  }
+  if (MI) {
+    ok(MI.chuanCauHinh({ dichDocMm: '-1.5' }, {}).dichDocMm === -1.5 && MI.chuanCauHinh({ dichDocMm: 99 }, {}).dichDocMm === 10 && MI.chuanCauHinh({}, { dichDocMm: 2 }).dichDocMm === 2 && MI.chuanCauHinh({}, {}).dichDocMm === 0, 'chuanCauHinh: dichDocMm kẹp ±10, giữ bản cũ khi hộp không gửi');
+  }
+  ok(/name="dichDocMm"/.test(fT) && /dichDocMm: fd\.get\('dichDocMm'\)/.test(fT) && /dichDocMm: Number\(cfg\.dichDocMm\) \|\| 0/.test(rT), 'ô "Dịch dọc (mm)" ở ⚙️, lưu qua PUT /may-in, route đưa vào dungLenh');
   console.log('\n=== 3. mayInTem: một cấu hình MAY_IN_TEM cho cả Kho vải + Tem nhãn; gửi TCP thật tới máy chủ giả ===');
   if (MI) {
     const c = MI.chuanCauHinh({ ip: ' 192.168.1.50 ', port: '9100', loaiLenh: 'TSPL', dpi: '203', enabled: true, kho: 'doc' }, { xoay180: true, duongChiaSe: '\\\\PC-KHO\\TSC', enabled: false });
@@ -244,7 +257,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.67'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.68'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }
