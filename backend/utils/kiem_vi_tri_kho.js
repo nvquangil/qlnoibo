@@ -135,7 +135,9 @@ ok(/if \(h\.DonHangID\)/.test(hDoc) && /const kn = await slKhoNhapTheoMau\(pool,
   'docPhieu: phiếu gắn lệnh ⇒ mỗi dòng màu kèm SLKhoNhapCai (KN lũy kế, CÁI) + SLPhieuKhacCai (phiếu khác chưa huỷ); trả doiChieu');
 ok(/res\.json\(\{ success: true, data: \{ header: h, chiTiet: ct, doiChieu \} \}\);/.test(rN), 'GET /phieu/:id trả doiChieu (form Sửa dùng)');
 const hGoiY = (rN.match(/router\.get\('\/donhang\/:id\/goiy'[\s\S]*?\n\}\);/) || [''])[0];
-ok(/kq\.doiChieu = \{ khoNhap: await slKhoNhapTheoMau\(pool, req\.params\.id\), phieuKhac: await slPhieuNhapTheoMauCuaDon\(pool, req\.params\.id, \{\}\)\.catch\(\(\) => \(\{\}\)\) \};/.test(hGoiY), 'GET /donhang/:id/goiy kèm doiChieu (form Lập mới dùng khi chọn lệnh)');
+/* v11.76 (§5 lật phép v11.74): goiy đóng gói qua dungDoiChieu (kèm tên màu + tổng), phiếu này = {} vì chưa có phiếu. */
+ok(/kq\.doiChieu = await dungDoiChieu\(pool, await slKhoNhapTheoMau\(pool, req\.params\.id\), await slPhieuNhapTheoMauCuaDon\(pool, req\.params\.id, \{\}\)\.catch\(\(\) => \(\{\}\)\), \{\}\);/.test(hGoiY) && !/kq\.doiChieu = \{ khoNhap:/.test(hGoiY),
+  'GET /donhang/:id/goiy kèm doiChieu qua dungDoiChieu (form Lập mới dùng khi chọn lệnh) — v11.76');
 ok((rN.match(/await viTriKho\.dongBoTuLenh\(pool, b\.donHangId\)/g) || []).length === 2 && /gvMsg \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN) && /gvMsg2 \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN),
   'POST + PUT /phieu (SanXuat): sau commit, chép vị trí từ lệnh sang thẻ kho chưa có vị trí — báo trong message, lỗi không chặn phiếu');
 ok(/const the = await require\('\.\/viTriKho'\)\.timTheKhoCuaLenh\(pool, id, cotThe, maSP\);/.test(uA) && !/SELECT TOP 1 \$\{cotThe\} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC/.test(uA),
@@ -203,7 +205,7 @@ ok(/function oDoiChieuHtml\(d\)/.test(hOpen) && /const con = kn - khac - dongNay
 /* v11.76 (§5 lật phép v11.74): không còn chữ "chưa ghi KN" cho màu không khớp — Kho nhập theo màu VẢI, phiếu theo màu THÀNH PHẨM. */
 ok(/— khác hệ màu, xem tóm tắt —/.test(hOpen) && /— lệnh chưa ghi Kho nhập —/.test(hOpen) && !/— chưa ghi KN —/.test(hOpen) && /\(doiChieu\.khoNhapDs && doiChieu\.khoNhapDs\.length\)\s*\n?\s*\?/.test(hOpen),
   '🔴 v11.76: màu không cùng MauSacID ⇒ "khác hệ màu, xem tóm tắt" (không đoán theo tên — §5); chỉ nói "chưa ghi Kho nhập" khi lệnh thật sự chưa ghi');
-ok(/function tomTatDoiChieuHtml\(dc, phieuNayCai, khacHe\)/.test(fN) && /Kho nhập đã ghi<\/b> \(lũy kế, theo màu ở công đoạn Cắt\)/.test(fN) && /const con = kn - khac - nay;/.test(catHam(fN, 'tomTatDoiChieuHtml', '  '))
+ok(/function tomTatDoiChieuHtml\(dc, phieuNayCai, khacHe\)/.test(fN) && /Kho nhập đã ghi<\/b> \(lũy kế, theo màu ở công đoạn Cắt\)/.test(fN) && /, con = kn - khac - nay;/.test(catHam(fN, 'tomTatDoiChieuHtml', '  '))
   && /<div id="nkfDoiChieu"><\/div>/.test(hOpen) && /function capNhatTomTat\(\)/.test(hOpen) && (hOpen.match(/capNhatTomTat\(\);/g) || []).length >= 2 && /bangChiTietHtml\(ct, h, false, kq\.data\.doiChieu\)/.test(fN) && /tomTatDoiChieuHtml\(doiChieuXem, doiChieuXem\.phieuNayTong, ct\.some\(r => r\.SLKhoNhapCai == null\)\)/.test(fN),
   'tóm tắt đối chiếu CẢ LỆNH (KN từng màu vải + tổng · phiếu khác · phiếu này ⇒ còn/thừa) ở form (tính lại khi gõ) và màn xem (không in)');
 ok(/async function dungDoiChieu\(pool, kn, phieuKhac, phieuNay\)/.test(rN) && /SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN/.test(rN) && /khoNhapDs, khoNhapTong:/.test(rN) && /phieuKhacTong: tong\(phieuKhac\), phieuNayTong: tong\(phieuNay\)/.test(rN)
