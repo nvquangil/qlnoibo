@@ -10988,3 +10988,33 @@ HT300; 300: HT330 / TE310 / TTP-344) và dòng nhắc "DPI sai là tem co nhỏ"
 
 **Giả định**: (a) chiều xoay "Ngang" = −90° như đường trình duyệt — ngược thì một lần đổi sang Ngang 180; (b) khổ tem anh tự đo, phần mềm
 không đoán từ ảnh; (c) GAP = K.cách dọc cho cả in ngang.
+
+## §143. v11.67 — Cuộn tem **không khe**: ô "Cuộn tem" (có khe / tem liền / vạch đen) quyết định máy in canh đầu tem bằng gì
+
+> Nguyen 30/12/2026: *"tem đang bị giật xuống dần"* · *"tem thứ 3 mất năm sản xuất"* · *"không có khe"* — cuộn 40 × 30 của anh là tem liền,
+> không có khe; mỗi tem tụt thêm ~3 mm, tem thứ ba mất dòng "Năm sx" ở đáy.
+
+**Vì sao**: lệnh in luôn bảo máy "dò khe" (`^MNY` / `GAP g`). Cuộn không khe thì cảm biến không bắt được gì, máy kéo theo chiều dài trang
+nhưng không có mốc để canh lại ⇒ sai số cộng dồn. Với cuộn liền chỉ có hai cách canh: **kéo đúng bước tem** mỗi trang (giấy liền, `^MNN` /
+`GAP 0`) hoặc **dò vạch đen** in sẵn ở mặt sau liner (`^MNM` / `BLINE`).
+
+**Sản phẩm**: mẫu tem có thêm **Cuộn tem** (Khổ tem): *Có khe (máy dò khe)* — mặc định, như cũ · *Không khe — tem liền (máy kéo đúng Cao mỗi
+tem)* · *Vạch đen mặt sau liner (máy dò vạch)*. Lưu trong `DuLieuJson.trang.kieuCuon` (không cột mới; mẫu cũ ⇒ có khe). `temTruc.chuanKho`
+nhận `kieuCuon`: tem liền ⇒ khe 0, Cao giữ 0,1 mm; vạch đen ⇒ ô K.cách dọc = chiều cao vạch. TSPL: `GAP g` / `GAP 0` / `BLINE h`; ZPL:
+`^MNY` / `^MNN` / `^MNM`. Dòng "Khổ trang in" ghi rõ cách canh. Bộ kiểm `kiem_tem_in_truc_tiep` mục 2b + 5 (chạy thật chuanKho / dungTspl /
+dungZpl / chuanHoaMau / mauTuDong), `kiem_tem_nhieu_cot` phép kiểm hình dạng DuLieuJson đổi theo (§5). `module.temnhan.js?v=11.67`.
+
+**Nguyen làm**: `.bat` (có backend ⇒ restart) → Ctrl+F5. Lật mặt sau cuộn xem có **vạch đen** không:
+- Có vạch đen ⇒ Cuộn tem: *Vạch đen*, K.cách dọc = chiều cao vạch (thường 2–3 mm), Cao = chiều cao tem. Giữ FEED hiệu chuẩn để máy sang chế
+  độ vạch đen.
+- Không có ⇒ Cuộn tem: *Không khe — tem liền*, **Cao = bước tem đo thật**: đo 10 tem liền nhau bằng thước rồi chia 10 (ví dụ 305 mm ⇒ 30,5).
+  Sai 0,1 mm là 100 tem lệch 10 mm, nên đo kỹ. Khối dưới cùng kết thúc cách mép ≥ 1,5 mm.
+- In 10 tem liền: tem đầu và tem cuối phải cùng vị trí.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Khổ tem › Cuộn tem: Không khe | dòng xanh "tem LIỀN không khe: máy kéo đúng 30,5 mm mỗi trang…" |
+| 2 | In trực tiếp 10 tem | không tụt dần, "Năm sx" đủ ở tem cuối |
+| 3 | Mẫu cũ chưa chọn | vẫn "GAP … (máy dò khe)" như trước |
+
+**Giả định**: (a) cuộn liền không có vạch đen (anh kiểm mặt sau); (b) bước tem đo được chính xác tới 0,1 mm; (c) HPRT nhận `^MNN` / `^MNM`.

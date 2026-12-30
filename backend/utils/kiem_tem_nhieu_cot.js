@@ -93,7 +93,8 @@ ok(/tem \/ trang<\/b> \(' \+ k\.N \+ ' cột × ' \+ k\.R \+ ' hàng'/.test(fT),
 
 console.log('\n=== 4. Backend: hai số mới nằm trong DuLieuJson.trang — chạy thật chuanHoaMau / mauTuDong ===');
 ok(/SoHangMotTrang: 1, HuongTrang: 'doc'/.test(fB), 'MAU_MAC_DINH có SoHangMotTrang / HuongTrang');
-ok(/JSON\.stringify\(\{ khoi: mau\.khoi, trang: \{ soHang: mau\.SoHangMotTrang, huong: mau\.HuongTrang \} \}\)/.test(fB), 'luuMau ghi DuLieuJson = { khoi, trang } — không cột mới');
+/* v11.67: DuLieuJson.trang them kieuCuon (khe / lien / vach) — phep kiem doi theo (§5). */
+ok(/JSON\.stringify\(\{ khoi: mau\.khoi, trang: \{ soHang: mau\.SoHangMotTrang, huong: mau\.HuongTrang, kieuCuon: mau\.KieuCuon \} \}\)/.test(fB), 'luuMau ghi DuLieuJson = { khoi, trang: { soHang, huong, kieuCuon } } — không cột mới');
 let TN = null;
 try { TN = require('./temNhan'); } catch (e) { ok(false, 'nạp utils/temNhan.js', e.message); }
 if (TN && TN.chuanHoaMau && TN.mauTuDong) {

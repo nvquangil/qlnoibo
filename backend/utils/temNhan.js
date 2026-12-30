@@ -75,7 +75,7 @@ function laEAN13HopLe(ma) {
 const MAU_MAC_DINH = {
   TenMau: 'Tem treo sản phẩm (mặc định)',
   MoTa: 'Dựng theo tem thật: mã SP + màu góc trái, mã vạch EAN-13 góc phải, tên SP giữa, giá, thành phần, nơi SX, dấu hợp quy CR.',
-  RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc',   // v11.37: hàng/trang + hướng trang in (lưu trong DuLieuJson.trang)
+  RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc', KieuCuon: 'khe',   // v11.37: hàng/trang + hướng trang in; v11.67: loại cuộn — đều lưu trong DuLieuJson.trang
   LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0,
   BoGocMm: 3, VienTem: 1,
   khoi: [
@@ -105,6 +105,10 @@ function soTrong(v, mac, nho, lon) {
   if (!Number.isFinite(n)) return mac;
   return Math.min(lon, Math.max(nho, Math.round(n * 100) / 100));
 }
+/* v11.67 (Nguyen 30/12: "không có khe"): LOẠI CUỘN quyết định máy in canh đầu tem bằng gì — 'khe' = cảm biến dò khe giữa hai tem
+   (TSPL GAP / ZPL ^MNY), 'lien' = tem liền không khe, máy kéo đúng Cao mỗi trang (GAP 0 / ^MNN — Cao phải là bước tem đo thật),
+   'vach' = vạch đen mặt sau liner (BLINE / ^MNM). Lưu trong DuLieuJson.trang, không cột mới. */
+const KIEU_CUON = ['khe', 'lien', 'vach'];
 function chuanHoaMau(vao) {
   const v = vao || {};
   const canhBao = [];
@@ -183,6 +187,7 @@ function chuanHoaMau(vao) {
       SoTemMotHang: Math.min(10, Math.max(1, parseInt(v.SoTemMotHang, 10) || 1)),
       SoHangMotTrang: Math.min(50, Math.max(1, parseInt(v.SoHangMotTrang, 10) || 1)),   // v11.37
       HuongTrang: v.HuongTrang === 'ngang' || v.HuongTrang === 'ngang180' ? v.HuongTrang : 'doc',
+      KieuCuon: KIEU_CUON.indexOf(v.KieuCuon) !== -1 ? v.KieuCuon : 'khe',   // v11.67
       LeTrenMm: soTrong(v.LeTrenMm, 0, 0, 100), LeTraiMm: soTrong(v.LeTraiMm, 0, 0, 100),
       GapNgangMm: soTrong(v.GapNgangMm, 0, 0, 100), GapDocMm: soTrong(v.GapDocMm, 0, 0, 100),
       BoGocMm: soTrong(v.BoGocMm, 0, 0, 20),
@@ -525,6 +530,7 @@ function mauTuDong(row) {
     RongMm: Number(row.RongMm), CaoMm: Number(row.CaoMm), SoTemMotHang: Number(row.SoTemMotHang),
     SoHangMotTrang: Math.min(50, Math.max(1, parseInt(trang.soHang, 10) || 1)),   // v11.37
     HuongTrang: trang.huong === 'ngang' || trang.huong === 'ngang180' ? trang.huong : 'doc',
+    KieuCuon: KIEU_CUON.indexOf(trang.kieuCuon) !== -1 ? trang.kieuCuon : 'khe',   // v11.67: mẫu cũ ⇒ có khe
     LeTrenMm: Number(row.LeTrenMm), LeTraiMm: Number(row.LeTraiMm),
     GapNgangMm: Number(row.GapNgangMm), GapDocMm: Number(row.GapDocMm),
     BoGocMm: Number(row.BoGocMm), VienTem: row.VienTem ? 1 : 0,
@@ -558,7 +564,7 @@ async function luuMau(pool, vao, mauTemID, userId) {
   if (!(await coBangMauTem(pool))) throw new Error('Chưa chạy database\\migration_v921.sql (bảng LabelTemplates).');
   const { mau, canhBao } = chuanHoaMau(vao);
   /* v11.37: DuLieuJson = { khoi, trang } — mauTuDong đọc được cả dạng cũ (mảng khối thuần). Hai số nhỏ, không đẻ cột mới. */
-  const json = JSON.stringify({ khoi: mau.khoi, trang: { soHang: mau.SoHangMotTrang, huong: mau.HuongTrang } });
+  const json = JSON.stringify({ khoi: mau.khoi, trang: { soHang: mau.SoHangMotTrang, huong: mau.HuongTrang, kieuCuon: mau.KieuCuon } });
   const id = parseInt(mauTemID, 10);
   const rq = pool.request()
     .input('ten', sql.NVarChar(150), mau.TenMau).input('mota', sql.NVarChar(300), mau.MoTa)

@@ -89,6 +89,22 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
     ok(TR.dungLenh({ loaiLenh: 'ZPL', dpi: 203, kho, soBan: 1, trang }).startsWith('^XA') && TR.dungLenh({ loaiLenh: 'TSPL', dpi: 203, kho, soBan: 1, trang }).startsWith('SIZE'), 'dungLenh chọn theo loaiLenh');
   }
 
+  console.log('\n=== 2b. v11.67 — LOẠI CUỘN (Nguyen: "không có khe"): khe / tem liền / vạch đen ⇒ GAP-BLINE (TSPL), ^MNY-^MNN-^MNM (ZPL) ===');
+  if (TR) {
+    const kL = TR.chuanKho({ rongMm: 40, caoMm: 30.5, gapMm: 3, kieuCuon: 'lien' });
+    ok(kL.kieuCuon === 'lien' && kL.gapMm === 0 && kL.caoMm === 30.5, '🔴 tem liền: khe ép về 0, Cao giữ 0,1 mm (bước tem đo thật)', JSON.stringify(kL));
+    const kV = TR.chuanKho({ rongMm: 40, caoMm: 30, gapMm: 0, kieuCuon: 'vach' });
+    ok(kV.kieuCuon === 'vach' && kV.gapMm === 2, 'vạch đen: ô khe = chiều cao vạch, 0 ⇒ 2 mm');
+    ok(TR.chuanKho({ rongMm: 40, caoMm: 30, gapMm: 3, kieuCuon: 'bay' }).kieuCuon === 'khe' && TR.chuanKho({ rongMm: 40, caoMm: 30, gapMm: 3 }).kieuCuon === 'khe', 'loại lạ / thiếu ⇒ khe (như cũ)');
+    const bits1 = Buffer.alloc(16, 0);
+    const tr1 = TR.chuanTrang([{ rongByte: 2, cao: 8, bits: bits1.toString('base64'), maVach: [] }]);
+    const tL = TR.dungTspl({ dpi: 300, kho: kL, soBan: 1, trang: tr1 }), zL = TR.dungZpl({ dpi: 300, kho: kL, soBan: 1, trang: tr1 });
+    ok(/^SIZE 40 mm,30\.5 mm\r\nGAP 0 mm,0 mm\r\n/.test(tL) && /\^LL360\r\n\^LH0,0\r\n\^MNN\r\n/.test(zL), '🔴 tem liền: TSPL GAP 0 (giấy liền), ZPL ^MNN, ^LL = 30,5 mm = 360 chấm @300', JSON.stringify(zL.slice(0, 40)));
+    const tV = TR.dungTspl({ dpi: 203, kho: kV, soBan: 1, trang: tr1 }), zV = TR.dungZpl({ dpi: 203, kho: kV, soBan: 1, trang: tr1 });
+    ok(/^SIZE 40 mm,30 mm\r\nBLINE 2 mm,0 mm\r\n/.test(tV) && /\^MNM\r\n/.test(zV), 'vạch đen: TSPL BLINE, ZPL ^MNM');
+    const kK = TR.chuanKho({ rongMm: 40, caoMm: 30, gapMm: 3, kieuCuon: 'khe' });
+    ok(/GAP 3 mm,0 mm\r\n/.test(TR.dungTspl({ dpi: 203, kho: kK, soBan: 1, trang: tr1 })) && /\^MNY\r\n/.test(TR.dungZpl({ dpi: 203, kho: kK, soBan: 1, trang: tr1 })), 'có khe: GAP g / ^MNY như trước');
+  }
   console.log('\n=== 3. mayInTem: một cấu hình MAY_IN_TEM cho cả Kho vải + Tem nhãn; gửi TCP thật tới máy chủ giả ===');
   if (MI) {
     const c = MI.chuanCauHinh({ ip: ' 192.168.1.50 ', port: '9100', loaiLenh: 'TSPL', dpi: '203', enabled: true, kho: 'doc' }, { xoay180: true, duongChiaSe: '\\\\PC-KHO\\TSC', enabled: false });
@@ -188,12 +204,12 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/veTemHtml\(mau, d, \{ px: PX_MM, maVachTrong: true \}\)/.test(catHam(fT, 'htmlTrangRaster')), 'ảnh dựng từ CHÍNH veTemHtml với maVachTrong');
   const hTruc = (fT.match(/  async function inTrucTiep\(mau, ds\) \{[\s\S]*?\n  \}/) || [''])[0];
   ok(hTruc.length > 1500, 'cắt được inTrucTiep');
-  ok(/const LO_TRANG = 10;/.test(fT) && /if \(lo\.length >= LO_TRANG\) await guiLo\(\);/.test(hTruc) && /apiPost\(API \+ '\/in-truc-tiep', \{ kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD \}, soBan: 1, trang: lo \}\)/.test(hTruc),
+  ok(/const LO_TRANG = 10;/.test(fT) && /if \(lo\.length >= LO_TRANG\) await guiLo\(\);/.test(hTruc) && /apiPost\(API \+ '\/in-truc-tiep', \{ kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD, kieuCuon: kho\.kieuCuon \}, soBan: 1, trang: lo \}\)/.test(hTruc),
     'gửi theo lô 10 trang, khổ = khoTrangIn (đã xoay theo Hướng), khe = K.cách dọc');
   ok(/const Wd = Math\.ceil\(Math\.round\(kho\.rongDoc \* dpi \/ 25\.4\) \/ 8\) \* 8, Hd = Math\.round\(kho\.caoDoc \* dpi \/ 25\.4\);/.test(hTruc) && /tyLe = dpi \/ 96/.test(hTruc) && /scale: tyLe/.test(hTruc), '🔴 ảnh đúng DPI máy in: chấm = mm × dpi / 25,4, bề rộng chia hết cho 8, html2canvas scale = dpi / 96');
   ok(/const h2c = await window\.napHtml2Canvas\(\);/.test(hTruc) && /g\.drawImage\(cv, 0, 0\)/.test(hTruc) && /veMaVachLenTrang\(g, mau, nhom\[i\], kho, dpi\)/.test(hTruc) && /const cx = xoayTrangCanvas\(c2, kho\.huong\);/.test(hTruc) && /gopBit\(cx\.getContext\('2d'\)\.getImageData\(0, 0, cx\.width, cx\.height\)\.data, cx\.width, cx\.height\)/.test(hTruc) && /maVach: \[\]/.test(hTruc),
     '🔴 v11.65: html2canvas → vẽ mã vạch lên trang (JsBarcode) → xoay trang theo Hướng → gopBit; không gửi lệnh BARCODE nữa');
-  ok(/kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD \}/.test(hTruc) && !/rongMm: kho\.rongDoc/.test(hTruc), 'khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao)');
+  ok(/kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD, kieuCuon: kho\.kieuCuon \}/.test(hTruc) && !/rongMm: kho\.rongDoc/.test(hTruc), 'khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao) + loại cuộn (v11.67)');
   ok(/canhBaoHep/.test(hTruc) && /nới khối mã vạch ≥ 24 mm/.test(hTruc), 'khối mã vạch hẹp (vạch 1 chấm) ⇒ nói ra sau khi in');
   ok(/function veXemHuong\(k\)/.test(fT) && /id="tnXemHuong"/.test(fT) && /veXemHuong\(k\);/.test(fT) && /transform:rotate\(-90deg\);transform-origin:0 0;/.test(catHam(fT, 'veXemHuong')), 'màn Thiết kế: hình tem như lúc ra khỏi máy in theo Hướng (xoay −90 / +90), cập nhật khi đổi Hướng');
   ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm/.test(fT), 'dòng khổ trang ghi SIZE đã xoay');
@@ -203,8 +219,24 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/const c = layDanhSachTemDeIn\(\); if \(c\) inTrucTiep\(c\.mau, c\.ds\)/.test(fT) && /function xemTruoc\(inLuon\) \{\s*\n\s*const c = layDanhSachTemDeIn\(\);/.test(fT) && /inHangLoat\(mau, ds\);/.test(fT), 'xem trước / in trình duyệt / in trực tiếp cùng layDanhSachTemDeIn (giới hạn 300 tem)');
   ok(/name="duongChiaSe"/.test(fT) && /name="xoay180"/.test(fT) && /apiPut\(API \+ '\/may-in', docForm\(\)\)/.test(fT) && /apiPost\(API \+ '\/may-in\/thu', docForm\(\)\)/.test(fT), 'hộp ⚙️: IP / cổng / máy in chia sẻ / loại lệnh / DPI / xoay 180 / bật — lưu PUT /may-in, thử POST /may-in/thu');
   ok(/300 dpi \(HPRT HT330/.test(fT) && /DPI sai là tem in co nhỏ/.test(fT), 'v11.66: ô DPI ghi tên máy (HT330 = 300 dpi) + nhắc DPI sai là tem co 68 % (đo thật 30/12)');
-  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm, GAP ' \+ \(k\.gD \|\| 2\) \+ ' mm/.test(fT) && !/SIZE ' \+ k\.rongDoc/.test(fT), 'màn Thiết kế: dòng khổ trang ghi SIZE ĐÃ XOAY / GAP của in trực tiếp (v11.65: rong thay rongDoc — §5)');
+  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm' \+ moTaCuon\(k\)/.test(fT) && !/SIZE ' \+ k\.rongDoc/.test(fT) && /function moTaCuon\(k\)/.test(fT) && /tem LIỀN không khe/.test(fT), 'màn Thiết kế: dòng khổ trang ghi SIZE ĐÃ XOAY + mô tả loại cuộn (v11.67: moTaCuon — §5)');
   ok(/__kiem: \{ khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep \}/.test(fT), 'export __kiem cho trang thử');
+
+  ok(/const kieuCuon = mau\.KieuCuon === 'lien' \|\| mau\.KieuCuon === 'vach' \? mau\.KieuCuon : 'khe';/.test(fT) && /huong, kieuCuon, donLe, moiTrang/.test(fT), 'v11.67: khoTrangIn trả kieuCuon');
+  ok(/<select id="tnKieuCuon">/.test(fT) && /value="lien"/.test(fT) && /value="vach"/.test(fT) && /ganDoi\('tnKieuCuon', nho\(\(e\) => \{ mauSua\.KieuCuon = e\.target\.value; capNhatKhoTrang\(\); \}\)\);/.test(fT), 'v11.67: ô "Cuộn tem" (khe / liền / vạch đen) ở Khổ tem, đổi là dòng khổ trang đổi');
+  ok((fT.match(/VienTem: 1, KieuCuon: 'khe', khoi: \[\]/g) || []).length === 2, 'v11.67: mẫu mới mặc định có khe (hai chỗ tạo mẫu)');
+  {
+    const uB = doc('backend', 'utils', 'temNhan.js');
+    ok(/const KIEU_CUON = \['khe', 'lien', 'vach'\];/.test(uB) && /KieuCuon: KIEU_CUON\.indexOf\(v\.KieuCuon\) !== -1 \? v\.KieuCuon : 'khe'/.test(uB) && /KieuCuon: KIEU_CUON\.indexOf\(trang\.kieuCuon\) !== -1 \? trang\.kieuCuon : 'khe'/.test(uB)
+      && /trang: \{ soHang: mau\.SoHangMotTrang, huong: mau\.HuongTrang, kieuCuon: mau\.KieuCuon \}/.test(uB), 'v11.67 backend: KieuCuon chuẩn hoá + lưu/đọc trong DuLieuJson.trang (không cột mới)');
+    try {
+      const TN = require('./temNhan');
+      const khoi1 = [{ id: 't1', loai: 'text', x: 2, y: 1, rong: 20, cao: 5, cuChuPt: 9, chuTinh: 'x' }];
+      ok(TN.chuanHoaMau({ TenMau: 'x', RongMm: 40, CaoMm: 30, KieuCuon: 'lien', khoi: khoi1 }).mau.KieuCuon === 'lien' && TN.chuanHoaMau({ TenMau: 'x', RongMm: 40, CaoMm: 30, KieuCuon: 'bay', khoi: khoi1 }).mau.KieuCuon === 'khe', 'chuanHoaMau: lien giữ, lạ ⇒ khe');
+      const r = TN.mauTuDong({ MauTemID: 1, TenMau: 'x', RongMm: 40, CaoMm: 30.5, SoTemMotHang: 1, LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0, BoGocMm: 0, DuLieuJson: JSON.stringify({ khoi: khoi1, trang: { soHang: 1, huong: 'doc', kieuCuon: 'lien' } }) });
+      ok(r.KieuCuon === 'lien' && r.CaoMm === 30.5, 'mauTuDong đọc kieuCuon; mẫu cũ (không có) ⇒ khe: ' + TN.mauTuDong({ MauTemID: 2, TenMau: 'y', RongMm: 40, CaoMm: 30, SoTemMotHang: 1, DuLieuJson: JSON.stringify(khoi1) }).KieuCuon);
+    } catch (e) { ok(false, 'chạy thật chuanHoaMau / mauTuDong', e.message); }
+  }
 
   console.log('\n=== 6. html2canvas: MỘT bộ nạp ở common.js; module.zalo uỷ quyền ===');
   ok(/^function napHtml2Canvas\(\) \{/m.test(fC) && /cdnjs\.cloudflare\.com\/ajax\/libs\/html2canvas\/1\.4\.1\/html2canvas\.min\.js/.test(fC) && !/unpkg|jsdelivr/.test(fC.slice(fC.indexOf('function napHtml2Canvas'))), 'common.js: napHtml2Canvas nạp từ cdnjs');
@@ -212,7 +244,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.66'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.67'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

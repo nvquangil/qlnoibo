@@ -906,12 +906,19 @@
     const lT = Math.max(0, so(mau.LeTrenMm)), lL = Math.max(0, so(mau.LeTraiMm));
     const gN = Math.max(0, so(mau.GapNgangMm)), gD = Math.max(0, so(mau.GapDocMm));
     const huong = mau.HuongTrang === 'ngang' || mau.HuongTrang === 'ngang180' ? mau.HuongTrang : 'doc';
+    const kieuCuon = mau.KieuCuon === 'lien' || mau.KieuCuon === 'vach' ? mau.KieuCuon : 'khe';   // v11.67: khe / tem liền / vạch đen
     const lam = (v) => Math.round(v * 100) / 100;
     const donLe = N === 1 && R === 1 && huong === 'doc';   // một tem một trang đúng khổ tem — y như trước v11.33
     const rongDoc = lam(donLe ? W : 2 * lL + N * W + (N - 1) * gN);
     const caoDoc = lam(donLe ? H : 2 * lT + R * H + (R - 1) * gD);
-    return { N, R, W, H, lT, lL, gN, gD, huong, donLe, moiTrang: N * R, rongDoc, caoDoc,
+    return { N, R, W, H, lT, lL, gN, gD, huong, kieuCuon, donLe, moiTrang: N * R, rongDoc, caoDoc,
       rong: huong === 'doc' ? rongDoc : caoDoc, cao: huong === 'doc' ? caoDoc : rongDoc };
+  }
+  /* v11.67: chữ mô tả loại cuộn cho dòng "Khổ trang in" — khớp với lệnh temTruc sinh ra. */
+  function moTaCuon(k) {
+    if (k.kieuCuon === 'lien') return ', tem LIỀN không khe: máy kéo đúng ' + k.cao + ' mm mỗi trang — Cao phải là bước tem đo thật (đo 10 tem chia 10)';
+    if (k.kieuCuon === 'vach') return ', vạch đen ' + (k.gD || 2) + ' mm mặt sau (máy dò vạch)';
+    return ', GAP ' + (k.gD || 2) + ' mm (máy dò khe)';
   }
   function chiaHang(ds, N) {
     const n = Math.max(1, parseInt(N, 10) || 1), h = [];
@@ -1119,7 +1126,7 @@
         if (!lo.length) return;
         tienDo('Đang gửi trang ' + (daGui + 1) + '–' + (daGui + lo.length) + ' / ' + nhom.length + ' tới máy in…');
         /* v11.65: khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao của khoTrangIn — in ngang thì hoán chiều). */
-        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rong, caoMm: kho.cao, gapMm: kho.gD }, soBan: 1, trang: lo })).data || {};
+        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rong, caoMm: kho.cao, gapMm: kho.gD, kieuCuon: kho.kieuCuon }, soBan: 1, trang: lo })).data || {};
         daGui += Number(kq.soTrang) || lo.length;
         lo = [];
       };
@@ -1526,7 +1533,7 @@
 
   function veThietKe() {
     const b = document.getElementById('tnBody');
-    if (!mauSua) mauSua = JSON.parse(JSON.stringify(dsMau[0] || { TenMau: 'Mẫu mới', RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc', LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0, BoGocMm: 0, VienTem: 1, khoi: [] }));
+    if (!mauSua) mauSua = JSON.parse(JSON.stringify(dsMau[0] || { TenMau: 'Mẫu mới', RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc', LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0, BoGocMm: 0, VienTem: 1, KieuCuon: 'khe', khoi: [] }));
     /* Mẫu CHƯA LƯU (mẫu mới / vừa nhân bản) chưa có trong danh sách — không thêm một dòng riêng
        thì ô chọn hiện tên MẪU GỐC trong khi đang sửa bản sao, rất dễ lưu đè nhầm. */
     const chuaLuu = !mauSua.MauTemID;
@@ -1560,7 +1567,7 @@
     });
     document.getElementById('tnTyLe').addEventListener('input', (e) => { tyLe = Number(e.target.value) || 4; veCanvas(); });
     document.getElementById('tnMauMoi').addEventListener('click', () => {
-      mauSua = { TenMau: tenChuaDung('Mẫu mới'), RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc', LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0, BoGocMm: 3, VienTem: 1, khoi: [] };
+      mauSua = { TenMau: tenChuaDung('Mẫu mới'), RongMm: 70, CaoMm: 50, SoTemMotHang: 1, SoHangMotTrang: 1, HuongTrang: 'doc', LeTrenMm: 0, LeTraiMm: 0, GapNgangMm: 0, GapDocMm: 0, BoGocMm: 3, VienTem: 1, KieuCuon: 'khe', khoi: [] };
       dsChon = []; xoaLichSu(); veThietKe();
     });
     document.getElementById('tnThemText').addEventListener('click', () => themKhoi('text'));
@@ -1952,6 +1959,11 @@
       + '<select id="tnHuong"><option value="doc"' + (mauSua.HuongTrang === 'ngang' || mauSua.HuongTrang === 'ngang180' ? '' : ' selected') + '>Dọc (Portrait)</option>'
       + '<option value="ngang"' + (mauSua.HuongTrang === 'ngang' ? ' selected' : '') + '>Ngang (Landscape)</option>'
       + '<option value="ngang180"' + (mauSua.HuongTrang === 'ngang180' ? ' selected' : '') + '>Ngang 180 (Landscape 180)</option></select></div>'
+      /* v11.67 (Nguyen 30/12: "không có khe"): máy in canh đầu tem bằng gì — quyết định lệnh GAP/BLINE (TSPL) hay ^MN (ZPL). */
+      + '<div style="display:flex;gap:6px;align-items:center;margin-bottom:4px;"><label style="width:92px;font-size:12px;color:#5f6368;">Cuộn tem</label>'
+      + '<select id="tnKieuCuon"><option value="khe"' + (mauSua.KieuCuon === 'lien' || mauSua.KieuCuon === 'vach' ? '' : ' selected') + '>Có khe giữa các tem (máy dò khe)</option>'
+      + '<option value="lien"' + (mauSua.KieuCuon === 'lien' ? ' selected' : '') + '>Không khe — tem liền (máy kéo đúng Cao mỗi tem)</option>'
+      + '<option value="vach"' + (mauSua.KieuCuon === 'vach' ? ' selected' : '') + '>Vạch đen mặt sau liner (máy dò vạch)</option></select></div>'
       + '<div id="tnKhoTrang" style="font-size:11.5px;color:#1a73e8;margin:-2px 0 6px 98px;"></div>'
       + '<div id="tnXemHuong" style="margin:0 0 6px 98px;"></div>'
       + '<label style="font-size:12px;"><input type="checkbox" id="tnVien"' + (mauSua.VienTem ? ' checked' : '') + '> Vẽ viền ngoài</label>'
@@ -1982,7 +1994,7 @@
             : ' — in NGANG' + (k.huong === 'ngang180' ? ' 180' : '') + ': máy in nhận trang ' + k.rong + ' × ' + k.cao + ' mm (như BarTender: Page ' + k.rongDoc + ' × ' + k.caoDoc + ', Landscape, Rows ' + k.R + ' × Columns ' + k.N + ').');
       /* v11.65 (Nguyen 30/12: "khi chọn dọc, ngang thì tem cũng phải thay đổi theo"): in trực tiếp cũng xoay theo Hướng —
          SIZE là khổ ĐÃ xoay, và vẽ thêm hình tem như lúc ra khỏi máy in. */
-      o.textContent += ' · In trực tiếp máy in tem: SIZE ' + k.rong + ' × ' + k.cao + ' mm, GAP ' + (k.gD || 2) + ' mm' + (k.huong !== 'doc' ? ', xoay ' + (k.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
+      o.textContent += ' · In trực tiếp máy in tem: SIZE ' + k.rong + ' × ' + k.cao + ' mm' + moTaCuon(k) + (k.huong !== 'doc' ? ', xoay ' + (k.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
       veXemHuong(k);
     };
     capNhatKhoTrang();
@@ -1993,6 +2005,7 @@
     ganDoi('tnSoHang', nho((e) => { mauSua.SoHangMotTrang = Math.max(1, parseInt(e.target.value, 10) || 1); capNhatKhoTrang(); }));
     ganDoi('tnGapDoc', nho((e) => { mauSua.GapDocMm = Math.max(0, so(e.target.value)); capNhatKhoTrang(); }));
     ganDoi('tnHuong', nho((e) => { mauSua.HuongTrang = e.target.value; capNhatKhoTrang(); }));
+    ganDoi('tnKieuCuon', nho((e) => { mauSua.KieuCuon = e.target.value; capNhatKhoTrang(); }));   // v11.67
     ganDoi('tnVien', nho((e) => { mauSua.VienTem = e.target.checked ? 1 : 0; veCanvas(); }));
   }
 

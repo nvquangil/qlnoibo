@@ -47,14 +47,17 @@ function tinhMaVach(mv, dpi) {
   return { x: X + Math.max(0, Math.floor((Wd - rongVach) / 2)), y: Y, kieu, noiDung, hienSo, narrow, caoVach, rongVach, modules };
 }
 
-/* Khổ trang: rộng × cao (mm) + khe giữa hai trang (mm). Khe 0 ⇒ 2 mm (khe thường của cuộn tem;
-   GAP 0 là chế độ giấy liên tục — tem sẽ trôi dần). */
+/* Khổ trang: rộng × cao (mm) + khe (mm) + LOẠI CUỘN (v11.67, Nguyen 30/12: "không có khe"):
+     'khe'  — cuộn có khe giữa hai tem: máy dò khe (TSPL GAP g / ZPL ^MNY); khe 0 ⇒ 2 mm (khe thường).
+     'lien' — tem liền không khe: máy kéo đúng CAO mỗi trang (GAP 0 / ^MNN); Cao phải là bước tem đo thật, khe = 0.
+     'vach' — vạch đen mặt sau liner: máy dò vạch (TSPL BLINE h / ZPL ^MNM); h = ô khe (0 ⇒ 2 mm). */
 function chuanKho(kho) {
   const k = kho || {};
   const rongMm = so1(k.rongMm), caoMm = so1(k.caoMm);
   if (!(rongMm >= 5 && rongMm <= 300) || !(caoMm >= 5 && caoMm <= 600)) throw new Error('Khổ trang in không hợp lệ (rộng 5–300 mm, cao 5–600 mm).');
+  const kieuCuon = k.kieuCuon === 'lien' || k.kieuCuon === 'vach' ? k.kieuCuon : 'khe';
   const g = so1(k.gapMm);
-  return { rongMm, caoMm, gapMm: g > 0 ? g : 2 };
+  return { rongMm, caoMm, gapMm: kieuCuon === 'lien' ? 0 : (g > 0 ? g : 2), kieuCuon };
 }
 
 /* Danh sách trang từ trình duyệt: { rongByte, cao, bits (base64 hoặc Buffer, 1 = đen), maVach: [] }. */
@@ -82,7 +85,8 @@ function dungTspl(vao) {
   for (const t of vao.trang) {
     const inv = Buffer.alloc(t.bits.length);
     for (let i = 0; i < t.bits.length; i++) inv[i] = (~t.bits[i]) & 0xFF;   // TSPL BITMAP: bit 0 = đen
-    out += 'SIZE ' + kho.rongMm + ' mm,' + kho.caoMm + ' mm\r\nGAP ' + kho.gapMm + ' mm,0 mm\r\nDIRECTION ' + dir + '\r\nCLS\r\n';
+    const cuon = kho.kieuCuon === 'vach' ? 'BLINE ' + kho.gapMm + ' mm,0 mm' : 'GAP ' + kho.gapMm + ' mm,0 mm';   // v11.67: lien ⇒ GAP 0 (giấy liền)
+    out += 'SIZE ' + kho.rongMm + ' mm,' + kho.caoMm + ' mm\r\n' + cuon + '\r\nDIRECTION ' + dir + '\r\nCLS\r\n';
     out += 'BITMAP 0,0,' + t.rongByte + ',' + t.cao + ',0,' + inv.toString('binary') + '\r\n';
     for (const mv of t.maVach) {
       const m = tinhMaVach(mv, dpi);
@@ -103,8 +107,9 @@ function dungZpl(vao) {
     const total = t.rongByte * t.cao;
     let hex = '';
     for (let i = 0; i < t.bits.length; i++) hex += t.bits[i].toString(16).padStart(2, '0').toUpperCase();   // ^GF: bit 1 = đen; hex HOA (bản ZPL giả lập có máy không nhận chữ thường)
-    /* ^MNY = dò khe giữa hai tem bằng cảm biến (web sensing). Nguyen 30/12: máy in là HPRT HT330 chế độ ZPL, cáp USB. */
-    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n^MNY\r\n' + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
+    /* ^MN: Y = dò khe (web sensing), N = giấy liền — kéo đúng ^LL mỗi trang, M = vạch đen (v11.67). Máy in: HPRT HT330 ZPL. */
+    const mn = kho.kieuCuon === 'lien' ? '^MNN' : kho.kieuCuon === 'vach' ? '^MNM' : '^MNY';
+    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n' + mn + '\r\n' + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
     out += '^FO0,0^GFA,' + total + ',' + total + ',' + t.rongByte + ',' + hex + '^FS\r\n';
     for (const mv of t.maVach) {
       const m = tinhMaVach(mv, dpi);
