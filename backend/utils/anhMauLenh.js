@@ -247,7 +247,7 @@ async function boMauKhoiLenh(pool, donHangId, mauSacId) {
    Trả kèm `nguon` (đếm từng nguồn + tên màu tự do không khớp + cờ cắt ở nhà) để màn hình nói ĐÚNG vì sao ô trống và phải làm gì. */
 async function mauVaiCuaLenhChiTiet(pool, donHangId) {
   const id = parseInt(donHangId, 10);
-  const nguon = { cat: 0, kn: 0, vaiXuat: 0, chiDinh: 0, dongVai: 0, dongVaiTuDo: [], catONha: null };
+  const nguon = { cat: 0, kn: 0, vaiXuat: 0, vaiXuatChiChinh: null, chiDinh: 0, dongVai: 0, dongVaiTuDo: [], catONha: null };
   if (!(id > 0)) return { ds: [], nguon };
   const ra = new Map();
   const them = (x, tuCat) => { const k = Number(x && x.MauSacID); if (!(k > 0) || ra.has(k)) return; ra.set(k, { MauSacID: k, TenMau: (x.TenMau || ''), tuCat: !!tuCat }); };
@@ -271,8 +271,12 @@ async function mauVaiCuaLenhChiTiet(pool, donHangId) {
       if (can.length) (await pool.request().query(`SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN (${can.join(',')})`)).recordset.forEach(x => them(x, true));
     }
   } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau Kho nhap: ' + e.message); }
-  /* 3. vải ĐÃ XUẤT cho lệnh — có trước khi cắt. */
+  /* 3. vải ĐÃ XUẤT cho lệnh — có trước khi cắt. v11.80 (Nguyen 31/12: *"các lệnh đã xuất vải lấy theo vải chính không lấy vải phụ"*; *"lệnh giao
+     gia công đóng gói cũng nối lấy từ pxk kho vải, lấy vải chính"*): chỉ dòng phiếu xuất khai KieuVai = 'Chính'; lệnh chưa khai Kiểu ở dòng nào thì
+     lấy hết — đúng mốc L3 của cayThanhPham.donCoKhaiKieuVai (cùng luật với sổ Cắt, không chép bộ lọc riêng). Lệnh đóng gói cũng đi đường này. */
   try {
+    const coKhaiKieu = await require('./cayThanhPham').donCoKhaiKieuVai(pool, id);
+    nguon.vaiXuatChiChinh = coKhaiKieu;
     (await pool.request().input('id', sql.Int, id).query(`
       SELECT DISTINCT dv.MauSacID, ms.TenMau
       FROM PhieuXuatVaiChiTiet ct
@@ -280,7 +284,7 @@ async function mauVaiCuaLenhChiTiet(pool, donHangId) {
       JOIN VaiCay vc ON vc.CayID = ct.CayID
       JOIN DanhMucVai dv ON dv.VaiID = vc.VaiID
       JOIN MauSac ms ON ms.MauSacID = dv.MauSacID
-      WHERE px.DonHangID = @id AND dv.MauSacID IS NOT NULL`)).recordset.forEach(x => { nguon.vaiXuat++; them(x, true); });
+      WHERE px.DonHangID = @id AND dv.MauSacID IS NOT NULL${coKhaiKieu ? " AND ct.KieuVai = N'Chính'" : ''}`)).recordset.forEach(x => { nguon.vaiXuat++; them(x, true); });
   } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc vai da xuat: ' + e.message); }
   /* 4. chỉ định vải SX (migration_v645) — khai lúc ra lệnh; máy chưa có bảng thì bỏ qua. */
   try {

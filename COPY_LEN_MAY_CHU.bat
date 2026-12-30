@@ -148,8 +148,6 @@ rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_C
 rem ==================================================================================================
 set DS=
 set DS=!DS! backend\utils\anhMauLenh.js
-set DS=!DS! backend\routes\qlsx.js
-set DS=!DS! backend\routes\temnhan.js
 set DS=!DS! frontend\js\module.temnhan.js
 set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html

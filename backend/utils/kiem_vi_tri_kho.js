@@ -265,18 +265,20 @@ console.log('\n=== 8c. v11.78: MỘT màu thành phẩm nối NHIỀU màu vải
 console.log('\n=== 8d. v11.79: màu vải của lệnh — thêm nguồn trước khi cắt (vải đã xuất, chỉ định vải, dòng vải gõ tự do khớp tên) + lý do từng nguồn ===');
 {
   const hCT = catHam(uA, 'mauVaiCuaLenhChiTiet');
-  ok(hCT.length > 1500 && /const nguon = \{ cat: 0, kn: 0, vaiXuat: 0, chiDinh: 0, dongVai: 0, dongVaiTuDo: \[\], catONha: null \};/.test(hCT) && /return \{ ds: \[\.\.\.ra\.values\(\)\]/.test(hCT), 'mauVaiCuaLenhChiTiet trả { ds, nguon } (đếm từng nguồn)');
-  ok(/FROM PhieuXuatVaiChiTiet ct\s*\n\s*JOIN PhieuXuatVai px ON px\.PhieuXuatID = ct\.PhieuXuatID\s*\n\s*JOIN VaiCay vc ON vc\.CayID = ct\.CayID\s*\n\s*JOIN DanhMucVai dv ON dv\.VaiID = vc\.VaiID/.test(hCT) && /WHERE px\.DonHangID = @id AND dv\.MauSacID IS NOT NULL/.test(hCT) && /nguon\.vaiXuat\+\+/.test(hCT),
-    '🔴 nguồn "vải đã xuất cho lệnh" (cây vải → danh mục vải → màu) — có TRƯỚC khi cắt, cùng mối nối getVaiCayDaXuatChoDon của qlsx');
+  ok(hCT.length > 1500 && /const nguon = \{ cat: 0, kn: 0, vaiXuat: 0, vaiXuatChiChinh: null, chiDinh: 0, dongVai: 0, dongVaiTuDo: \[\], catONha: null \};/.test(hCT) && /return \{ ds: \[\.\.\.ra\.values\(\)\]/.test(hCT), 'mauVaiCuaLenhChiTiet trả { ds, nguon } (đếm từng nguồn, cờ chỉ-vải-chính)');
+  ok(/FROM PhieuXuatVaiChiTiet ct\s*\n\s*JOIN PhieuXuatVai px ON px\.PhieuXuatID = ct\.PhieuXuatID\s*\n\s*JOIN VaiCay vc ON vc\.CayID = ct\.CayID\s*\n\s*JOIN DanhMucVai dv ON dv\.VaiID = vc\.VaiID/.test(hCT) && /WHERE px\.DonHangID = @id AND dv\.MauSacID IS NOT NULL\$\{coKhaiKieu \? " AND ct\.KieuVai = N'Chính'" : ''\}/.test(hCT) && /nguon\.vaiXuat\+\+/.test(hCT),
+    '🔴 nguồn "vải đã xuất cho lệnh" (cây vải → danh mục vải → màu) — có TRƯỚC khi cắt; v11.80: CHỈ dòng KieuVai Chính khi lệnh đã khai Kiểu');
+  ok(/const coKhaiKieu = await require\('\.\/cayThanhPham'\)\.donCoKhaiKieuVai\(pool, id\);/.test(hCT) && /nguon\.vaiXuatChiChinh = coKhaiKieu;/.test(hCT),
+    '🔴 v11.80: mốc "lệnh chưa khai Kiểu vải ⇒ lấy hết" dùng LẠI cayThanhPham.donCoKhaiKieuVai (L3) — không chép bộ lọc vải chính riêng (§0.2)');
   ok(/FROM ChiDinhVaiSX c JOIN MauSac ms ON ms\.MauSacID = c\.MauSacID/.test(hCT) && /ISNULL\(c\.Kieu, N'Chính'\) = N'Chính'/.test(hCT) && /nguon\.chiDinh\+\+/.test(hCT), 'nguồn "chỉ định vải SX" (Chính, có màu danh mục); thiếu bảng thì bỏ qua');
   ok(/LEFT JOIN MauSac ms ON ct\.MauSacID IS NULL AND LTRIM\(RTRIM\(ISNULL\(ct\.TenMauTuDo, N''\)\)\) <> N'' AND ms\.TenMau = LTRIM\(RTRIM\(ct\.TenMauTuDo\)\)/.test(hCT) && /nguon\.dongVaiTuDo\.push\(t\)/.test(hCT),
     'dòng vải Chính gõ màu TỰ DO: khớp ĐÚNG TÊN danh mục thì dùng (cùng miền màu vải — §5), không khớp thì ghi tên để báo');
   ok(/rs\.lenhCatONha === 'function'/.test(hCT) && /nguon\.catONha = !!\(await rs\.lenhCatONha\(pool, id\)\)/.test(hCT) && /coCheDoCongDon,\s*\n\s*lenhCatONha/.test(rQ), 'cờ "cắt ở nhà" qua qlsx.__raSoat.lenhCatONha (export thêm một dòng)');
   ok(/const mv = await AM\.mauVaiCuaLenhChiTiet\(pool, req\.params\.id\);/.test(rT) && /mauVai: mv\.ds,\s*\n\s*mauVaiNguon: mv\.nguon,/.test(rT), 'GET /ttsp/:id/mau trả mauVai + mauVaiNguon');
   const hHop3 = (fT.match(/  async function moHopMau\(donHangID, maLenh\) \{[\s\S]*?\n  \}/) || [''])[0];
-  ok(/nguonVai = d\.mauVaiNguon \|\| null;/.test(hHop3) && /const oTrongHtml = \(\) => \{/.test(hHop3) && /không cắt ở nhà — không cần nối/.test(hHop3) && /chưa có màu vải để nối — sổ Cắt: /.test(hHop3)
-    && /không khớp tên màu nào trong danh mục/.test(hHop3) && /\(dsVai\.length \? oVaiHtml\(x\) : oTrongHtml\(\)\)/.test(hHop3) && !/lệnh chưa có màu vải<\/span>/.test(hHop3),
-    '🎨 Màu: ô trống nói đúng vì sao theo từng nguồn + việc phải làm; lệnh không cắt ở nhà ⇒ "không cần nối" (chữ chung "lệnh chưa có màu vải" đã bỏ — §5)');
+  ok(/nguonVai = d\.mauVaiNguon \|\| null;/.test(hHop3) && /const oTrongHtml = \(\) => \{/.test(hHop3) && !/không cắt ở nhà — không cần nối/.test(hHop3) && /nối theo vải chính trên phiếu xuất kho vải/.test(hHop3)
+    && /vải chính đã xuất \(PXK kho vải\)/.test(hHop3) && /chưa có màu vải để nối — sổ Cắt: /.test(hHop3) && /không khớp tên màu nào trong danh mục/.test(hHop3) && /\(dsVai\.length \? oVaiHtml\(x\) : oTrongHtml\(\)\)/.test(hHop3) && !/lệnh chưa có màu vải<\/span>/.test(hHop3),
+    '🎨 Màu: ô trống nói đúng vì sao theo từng nguồn + việc phải làm; v11.80: lệnh không cắt ở nhà CŨNG nối theo vải chính PXK (nhánh "không cần nối" v11.79 đã bỏ — §5)');
 }
 
 console.log('\n=== 8b. v11.77: mối nối màu thành phẩm ↔ màu vải (migration_v945) — phép còn đúng giữ, phép đổi hành vi đã lật ở 8c ===');
@@ -311,7 +313,7 @@ ok(/const coKN = sx && !choIn && ct\.some\(r => r\.SLKhoNhapCai != null\);/.test
   'màn xem phiếu: cột SL KHO NHẬP (+ phiếu khác) chỉ trên màn hình (choIn ⇒ bản in giữ nguyên), dòng tổng cộng theo');
 
 console.log('\n=== 9. ?v= hai trang + .bat ===');
-for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.78'], ['module.temnhan.js', '11.79']]) {
+for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.78'], ['module.temnhan.js', '11.80']]) {
   const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
   ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }

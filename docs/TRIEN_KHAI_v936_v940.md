@@ -11398,3 +11398,10 @@ Nối được sau khi xuất vải / ghi Cắt; hoặc ở Ra lệnh SX chọn 
 xuất không lọc phiếu huỷ (`getVaiCayDaXuatChoDon` của qlsx cũng không) — nếu kho hay huỷ phiếu xuất thì nói, tôi thêm điều kiện.
 
 Bản v11.79: **chưa đẩy GitHub**.
+
+**v11.80 (31/12, anh chốt ngay sau)**: *"lệnh giao gia công đóng gói cũng nối lấy từ pxk kho vải, lấy vải chính. các lệnh đã xuất vải lấy theo vải chính
+không lấy vải phụ"*. (a) Nguồn "vải đã xuất" chỉ lấy dòng phiếu xuất khai **KieuVai = Chính**; lệnh chưa khai Kiểu ở dòng nào thì lấy hết — đúng mốc L3
+của `cayThanhPham.donCoKhaiKieuVai` (cùng luật với sổ Cắt, không chép bộ lọc riêng). (b) **Bỏ** nhánh "không cắt ở nhà — không cần nối" của v11.79: lệnh
+đóng gói cũng nối theo vải chính trên PXK; ô trống chỉ ghi chú thêm "lệnh không cắt ở nhà — nối theo vải chính trên phiếu xuất kho vải".
+`module.temnhan.js?v=11.80`. **Nguyen làm**: `.bat` (7 file) → `pm2 restart qlnoibo` → Ctrl+F5. Giả định: dòng PXK không khai Kiểu (NULL) ở lệnh ĐÃ khai Kiểu
+dòng khác ⇒ coi là không-chính (bỏ) — muốn coi là chính thì nói.

@@ -1350,15 +1350,17 @@
 
     /* v11.79 (Nguyen 31/12, DH2612248 "cột mầu sắc vải cắt bị mờ không nối được là sao"): ô trống nói ĐÚNG vì sao theo từng nguồn máy chủ đã dò,
        và phải làm gì tiếp (xuất vải / ghi Cắt / chọn màu dòng vải từ danh mục). Lệnh không cắt ở nhà thì không cần nối. */
+    /* v11.80 (Nguyen 31/12: "lệnh giao gia công đóng gói cũng nối lấy từ pxk kho vải, lấy vải chính"): KHÔNG còn nhánh "không cắt ở nhà — không cần
+       nối" — lệnh đóng gói cũng nối theo vải chính trên phiếu xuất kho vải; chỉ ghi chú thêm để người dùng biết nguồn. */
     const oTrongHtml = () => {
       const n = nguonVai || {};
-      if (n.catONha === false) return '<span style="color:#137333;font-size:11.5px;" title="Lệnh không cắt ở nhà: công đoạn Kho nhập ghi theo chính màu thành phẩm, phiếu nhập tự khớp theo dòng">không cắt ở nhà — không cần nối</span>';
       const tuDo = Array.isArray(n.dongVaiTuDo) && n.dongVaiTuDo.length ? n.dongVaiTuDo.slice(0, 6).join(', ') : '';
       return '<span style="color:#8a6d3b;font-size:11.5px;line-height:1.5;">chưa có màu vải để nối — sổ Cắt: ' + (n.cat ? n.cat + ' màu' : 'chưa ghi')
-        + ' · Kho nhập: ' + (n.kn ? n.kn + ' màu' : 'chưa ghi') + ' · vải đã xuất: ' + (n.vaiXuat || 0) + ' · chỉ định vải: ' + (n.chiDinh || 0)
+        + ' · Kho nhập: ' + (n.kn ? n.kn + ' màu' : 'chưa ghi') + ' · vải chính đã xuất (PXK kho vải): ' + (n.vaiXuat || 0) + ' · chỉ định vải: ' + (n.chiDinh || 0)
         + ' · dòng vải Chính có màu danh mục: ' + (n.dongVai || 0)
         + (tuDo ? ' (gõ tự do: <i>' + esc(tuDo) + '</i> — không khớp tên màu nào trong danh mục)' : '')
-        + '.<br>Nối được sau khi <b>xuất vải</b> hoặc <b>ghi Cắt</b> cho lệnh; hoặc ở Ra lệnh SX chọn màu dòng vải <b>từ danh mục màu</b>.</span>';
+        + (n.catONha === false ? ' · lệnh không cắt ở nhà — nối theo vải chính trên phiếu xuất kho vải' : '')
+        + '.<br>Nối được sau khi <b>xuất vải</b> (vải chính) hoặc <b>ghi Cắt</b> cho lệnh; hoặc ở Ra lệnh SX chọn màu dòng vải <b>từ danh mục màu</b>.</span>';
     };
 
     /* v11.78 (Nguyen 31/12: "1 mầu nối được nhiều mầu vải cắt: chọn mầu rồi tích vào các mầu nối vào, mầu vải tích nối màu này rồi thì
