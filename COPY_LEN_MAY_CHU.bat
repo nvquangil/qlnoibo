@@ -147,7 +147,6 @@ rem  DANH SACH FILE CAN CHEP - moi ban giao THEM dong moi ngay duoi dong "set DS
 rem  v11.47: chep SACH xong, cac dong nay TU XOA (xem :DON_DS) va nam trong DA_CHEP.txt. Danh sach TRONG = khong co gi moi.
 rem ==================================================================================================
 set DS=
-set DS=!DS! backend\utils\temTruc.js
 set DS=!DS! frontend\js\module.temnhan.js
 set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html

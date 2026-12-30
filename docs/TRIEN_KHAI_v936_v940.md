@@ -10963,9 +10963,21 @@ phụ thuộc cú pháp BARCODE từng hãng (HPRT giả lập ZPL). Chữ dư�
 translate(0, 896) + rotate −90°; ngang 180: đệm bội 8, rotate +90°; dọc ⇒ nguyên), inTrucTiep không gửi BARCODE, khổ đã xoay, cảnh
 báo khối hẹp, veXemHuong. Phép kiểm v11.63 về `chuRieng` / `maVachTrucTiep` đổi thành phép ngược (§5). `module.temnhan.js?v=11.65`.
 
-**Nguyen làm**: `.bat` → Ctrl+F5. ⚙️ Máy in tem: IP `192.168.1.7`, cổng 9100, **ZPL**, 203 dpi, Bật. Mẫu tem: đo tem thật trên cuộn (cạnh
-**ngang với chiều ra giấy** là Rộng), Hàng/trang 1, K.cách dọc = khe thật; chọn *Hướng trang in: Ngang*, nhìn hình "tem ra khỏi máy in"
-đúng chiều thì in thử 3 tem; ngược đầu thì *Ngang 180*. Khối mã vạch ≥ 24 mm.
+**Nguyen làm**: `.bat` → Ctrl+F5. ⚙️ Máy in tem: IP `192.168.1.7`, cổng 9100, **ZPL**, **300 dpi** (xem §142), Bật. Mẫu tem: đo tem thật trên
+cuộn, Hàng/trang 1, K.cách dọc = khe thật; **Hướng Dọc** (tem thử "THU DOC" ra đúng chiều, "THU NGANG" ra chữ dọc — "in ngang" của anh là
+chuyện BarTender/driver). Khối mã vạch ≥ 24 mm.
+
+## §142. v11.66 — HPRT HT330 là máy **300 dpi**: khai 203 là tem co còn 68 %
+
+> Nguyen 30/12/2026, ảnh tem 40 × 30 in trực tiếp: nội dung chỉ cao ~20 mm, rộng ~27 mm, nằm giữa tem, trên trống ~10 mm. 203 / 300 = 0,68.
+> Tem thử "THU 300 DPI" (vạch ở 10 / 20 mm và 10 / 20 / 30 mm tính theo 300 dpi) đo bằng thước ra đúng ⇒ máy 300 dpi. Tem T1 / T2 (ZPL
+> không / có `^MNY`) đều in từ đỉnh tem ⇒ `^MNY` không gây tụt; T3 (TSPL) không ra tem ⇒ máy chỉ nhận ZPL.
+
+Không đổi thuật toán: ảnh đã dựng theo `dpi` của cấu hình (tỷ lệ dpi/96, ^PW/^LL theo dpi). Chỉ: ô DPI ghi tên máy (203: TE210 / TTP-244 /
+HT300; 300: HT330 / TE310 / TTP-344) và dòng nhắc "DPI sai là tem co nhỏ". `module.temnhan.js?v=11.66`, bộ kiểm +1.
+
+**Nguyen làm**: `.bat` → Ctrl+F5 → ⚙️ Máy in tem chọn **300 dpi** → Lưu → in trực tiếp 1 tem: phủ đủ 40 × 30, không còn trống trên. Mẫu "không
+địa chỉ, không CR": khung Mã SP rộng ≥ 14 mm (đang cắt "BH7G00"), Tên sản phẩm đặt dưới mã vạch (đang đè nhau), mã vạch ≥ 24 mm.
 
 | # | Nghiệm thu | Mong đợi |
 |---|---|---|
