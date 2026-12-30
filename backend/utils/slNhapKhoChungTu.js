@@ -95,13 +95,15 @@ async function slPhieuNhapTheoMauCuaDon(pool, donHangId, tuyChon) {
   const id = parseInt(donHangId, 10);
   if (!(id > 0)) return map;
   const tru = parseInt((tuyChon || {}).truPhieuNKID, 10) || null;
-  const rows = (await pool.request().input('d', sql.Int, id).input('p', sql.Int, tru).query(`
+  const chi = parseInt((tuyChon || {}).chiPhieuNKID, 10) || null;   // v11.76: chỉ MỘT phiếu (phiếu đang xem) — cùng phép quy CÁI
+  const rows = (await pool.request().input('d', sql.Int, id).input('p', sql.Int, tru).input('c', sql.Int, chi).query(`
     SELECT ct.MauSacID, ISNULL(SUM(${QUY_VE_CAI}), 0) AS SLCai, COUNT(DISTINCT p.PhieuNKID) AS SoPhieu
     FROM PhieuNhapKhoHang p
     JOIN PhieuNhapKhoHangChiTiet ct ON ct.PhieuNKID = p.PhieuNKID
     LEFT JOIN TheKhoHangHoa h ON h.MaHangID = ct.MaHangID
     WHERE p.DonHangID = @d AND p.TrangThai <> N'Đã hủy'
       AND (@p IS NULL OR p.PhieuNKID <> @p)
+      AND (@c IS NULL OR p.PhieuNKID = @c)
     GROUP BY ct.MauSacID`)).recordset;
   rows.forEach(r => { if (r.MauSacID != null) map[Number(r.MauSacID)] = { SLCai: Number(r.SLCai) || 0, SoPhieu: Number(r.SoPhieu) || 0 }; });
   return map;

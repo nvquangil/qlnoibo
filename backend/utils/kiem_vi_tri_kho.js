@@ -199,7 +199,15 @@ const hOpen = (fN.match(/  async function openForm\(id\) \{[\s\S]*?\n  \}/) || [
 ok(hOpen.length > 10000, 'cắt được openForm', String(hOpen.length));
 ok(/let doiChieu = \(sua && sua\.doiChieu\) \? sua\.doiChieu : null;/.test(hOpen) && /doiChieu = g\.doiChieu \|\| null;/.test(hOpen), 'form: doiChieu từ phiếu (Sửa) hoặc từ gợi ý theo lệnh (Lập mới)');
 ok(/function caiCuaDong\(d\)/.test(hOpen) && /return d\.donViQuyDoi && c\(d\.donVi\) === c\(d\.donViQuyDoi\) \? sl \* \(Number\(d\.loaiRi\) \|\| 1\) : sl;/.test(hOpen), 'dòng này quy CÁI: chọn ĐVT quy đổi ⇒ × tỷ lệ (cùng nghĩa QUY_VE_CAI)');
-ok(/function oDoiChieuHtml\(d\)/.test(hOpen) && /const con = kn - khac - dongNay;/.test(hOpen) && /'THỪA ' \+ fmtNumber\(-con\)/.test(hOpen) && /— chưa ghi KN —/.test(hOpen), 'ô đối chiếu: KN · phiếu khác · dòng này ⇒ còn / thừa / đủ; màu chưa ghi KN nói rõ');
+ok(/function oDoiChieuHtml\(d\)/.test(hOpen) && /const con = kn - khac - dongNay;/.test(hOpen) && /'THỪA ' \+ fmtNumber\(-con\)/.test(hOpen), 'ô đối chiếu: KN · phiếu khác · dòng này ⇒ còn / thừa / đủ');
+/* v11.76 (§5 lật phép v11.74): không còn chữ "chưa ghi KN" cho màu không khớp — Kho nhập theo màu VẢI, phiếu theo màu THÀNH PHẨM. */
+ok(/— khác hệ màu, xem tóm tắt —/.test(hOpen) && /— lệnh chưa ghi Kho nhập —/.test(hOpen) && !/— chưa ghi KN —/.test(hOpen) && /\(doiChieu\.khoNhapDs && doiChieu\.khoNhapDs\.length\)\s*\n?\s*\?/.test(hOpen),
+  '🔴 v11.76: màu không cùng MauSacID ⇒ "khác hệ màu, xem tóm tắt" (không đoán theo tên — §5); chỉ nói "chưa ghi Kho nhập" khi lệnh thật sự chưa ghi');
+ok(/function tomTatDoiChieuHtml\(dc, phieuNayCai, khacHe\)/.test(fN) && /Kho nhập đã ghi<\/b> \(lũy kế, theo màu ở công đoạn Cắt\)/.test(fN) && /const con = kn - khac - nay;/.test(catHam(fN, 'tomTatDoiChieuHtml', '  '))
+  && /<div id="nkfDoiChieu"><\/div>/.test(hOpen) && /function capNhatTomTat\(\)/.test(hOpen) && (hOpen.match(/capNhatTomTat\(\);/g) || []).length >= 2 && /bangChiTietHtml\(ct, h, false, kq\.data\.doiChieu\)/.test(fN) && /tomTatDoiChieuHtml\(doiChieuXem, doiChieuXem\.phieuNayTong, ct\.some\(r => r\.SLKhoNhapCai == null\)\)/.test(fN),
+  'tóm tắt đối chiếu CẢ LỆNH (KN từng màu vải + tổng · phiếu khác · phiếu này ⇒ còn/thừa) ở form (tính lại khi gõ) và màn xem (không in)');
+ok(/async function dungDoiChieu\(pool, kn, phieuKhac, phieuNay\)/.test(rN) && /SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN/.test(rN) && /khoNhapDs, khoNhapTong:/.test(rN) && /phieuKhacTong: tong\(phieuKhac\), phieuNayTong: tong\(phieuNay\)/.test(rN)
+  && /chiPhieuNKID: h\.PhieuNKID/.test(rN) && /AND \(@c IS NULL OR p\.PhieuNKID = @c\)/.test(uS), 'máy chủ: doiChieu kèm TÊN màu KN + 3 tổng; "phiếu này" quy CÁI bằng CÙNG QUY_VE_CAI (chiPhieuNKID)');
 ok(/\$\{sx && doiChieu \? '<th style="width:11%;" title="Lũy kế công đoạn Kho nhập của lệnh \(CÁI\), cùng số với form Ghi tiến độ">SL kho nhập/.test(hOpen) && /\$\{sx && doiChieu \? `<td class="nk-kn" style="font-size:12px;">\$\{oDoiChieuHtml\(d\)\}<\/td>` : ''\}/.test(hOpen),
   'cột "SL kho nhập (CÁI, đối chiếu)" chỉ khi phiếu TỪ SẢN XUẤT và có số đối chiếu');
 ok(/const soCot = sx \? \(doiChieu \? 10 : 9\) : 11;/.test(hOpen) && /<tfoot><tr><td colspan="\$\{sx \? \(doiChieu \? 10 : 9\) : 11\}"/.test(hOpen), 'colspan dòng phụ / tfoot +1 khi có cột (§5)');
@@ -209,7 +217,7 @@ ok(/const coKN = sx && !choIn && ct\.some\(r => r\.SLKhoNhapCai != null\);/.test
   'màn xem phiếu: cột SL KHO NHẬP (+ phiếu khác) chỉ trên màn hình (choIn ⇒ bản in giữ nguyên), dòng tổng cộng theo');
 
 console.log('\n=== 9. ?v= hai trang + .bat ===');
-for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.74']]) {
+for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.76']]) {
   const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
   ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }

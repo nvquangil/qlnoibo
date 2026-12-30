@@ -219,7 +219,11 @@
     function oDoiChieuHtml(d) {
       if (!doiChieu || !d.mauSacId) return '<span style="color:#bbb;">—</span>';
       const kn = doiChieu.khoNhap && doiChieu.khoNhap[d.mauSacId];
-      if (kn == null) return '<span style="color:#bbb;" title="Công đoạn Kho nhập của lệnh chưa ghi màu này">— chưa ghi KN —</span>';
+      /* v11.76: Kho nhập ghi theo màu VẢI (Cắt), phiếu dùng màu THÀNH PHẨM — không cùng MauSacID thì KHÔNG đoán theo tên (§5),
+         chỉ nói đúng tình trạng và chỉ xuống dòng tóm tắt (so theo tổng cả lệnh). Chữ "chưa ghi KN" chỉ khi lệnh thật sự chưa ghi. */
+      if (kn == null) return (doiChieu.khoNhapDs && doiChieu.khoNhapDs.length)
+        ? '<span style="color:#8a6d3b;" title="Kho nhập ghi theo màu VẢI ở công đoạn Cắt; phiếu dùng màu THÀNH PHẨM — hai hệ màu khác nhau, so theo dòng tóm tắt dưới bảng">— khác hệ màu, xem tóm tắt —</span>'
+        : '<span style="color:#bbb;" title="Lệnh chưa ghi công đoạn Kho nhập ở Ghi tiến độ">— lệnh chưa ghi Kho nhập —</span>';
       const khac = Number(((doiChieu.phieuKhac || {})[d.mauSacId] || {}).SLCai) || 0;
       const dongNay = caiCuaDong(d);
       const con = kn - khac - dongNay;
@@ -608,9 +612,17 @@
              nhập tới dòng thứ mười phải cuộn ngược lên đầu bảng mới bấm được. */''}
         <tfoot><tr><td colspan="${sx ? (doiChieu ? 10 : 9) : 11}" style="padding:6px;background:#fafbfc;">
           <button type="button" class="btn small secondary" id="nkfThemDong">+ Thêm dòng (kế thừa mã hàng dòng trên)</button>
-        </td></tr></tfoot></table>`;
+        </td></tr></tfoot></table>
+        ${sx && doiChieu ? '<div id="nkfDoiChieu"></div>' : ''}`;
       ganDong(sx);
       tinhTong(sx);
+      capNhatTomTat();
+    }
+    /* v11.76: dòng tóm tắt đối chiếu cả lệnh (không phụ thuộc hệ màu) — tính lại mỗi lần gõ số lượng. */
+    function capNhatTomTat() {
+      const o = $('#nkfDoiChieu');
+      if (!o) return;
+      o.innerHTML = tomTatDoiChieuHtml(doiChieu, dongForm.reduce((s, d) => s + caiCuaDong(d), 0), dongForm.some(d => d.mauSacId && doiChieu && doiChieu.khoNhap && doiChieu.khoNhap[d.mauSacId] == null));
     }
 
     function dongHtml(d, i, sx) {
@@ -899,6 +911,7 @@
         if (o) o.textContent = fmtTien((Number(d.soLuong) || 0) * (Number(d.donGia) || 0));
       }
       const oKn = tr.querySelector('.nk-kn'); if (oKn) oKn.innerHTML = oDoiChieuHtml(d);   // v11.74: gõ số là đối chiếu lại ngay
+      capNhatTomTat();   // v11.76
       tinhTong(sx);
     }
 
@@ -1051,7 +1064,22 @@
       </table>`;
   }
 
-  function bangChiTietHtml(ct, h, choIn) {
+  /* v11.76 (Nguyen 30/12: *"công đoạn nhập cho lệnh 145 đã có"* mà cột ghi "chưa ghi KN"): TÓM TẮT ĐỐI CHIẾU CẢ LỆNH, dùng chung
+     form Lập/Sửa và màn Xem. Kho nhập ghi theo màu VẢI ở Cắt (Chì 109, Đỏ 40…), phiếu dùng màu THÀNH PHẨM (Kem Chì, Kem đỏ…) —
+     không đoán khớp theo tên (§5), nên so theo TỔNG: KN (từng màu vải + tổng) · phiếu khác · phiếu này ⇒ còn / đủ / THỪA.
+     `khacHe` = có dòng phiếu không cùng MauSacID với Kho nhập ⇒ nói rõ vì sao cột từng dòng không so được. */
+  function tomTatDoiChieuHtml(dc, phieuNayCai, khacHe) {
+    if (!dc || !dc.khoNhapDs || !dc.khoNhapDs.length) return '';
+    const kn = Number(dc.khoNhapTong) || 0, khac = Number(dc.phieuKhacTong) || 0, nay = Number(phieuNayCai) || 0, con = kn - khac - nay;
+    const mau = con < 0 ? '#c0392b' : (con > 0 ? '#e37400' : '#137333');
+    return `<div class="empty-hint" style="text-align:left;margin:6px 0 0;line-height:1.6;">
+      <b>Kho nhập đã ghi</b> (lũy kế, theo màu ở công đoạn Cắt): ${dc.khoNhapDs.map(x => escapeHtml(x.TenMau) + ' <b>' + fmtNumber(x.cai) + '</b>').join(' · ')}
+      = <b>${fmtNumber(kn)} cái</b> · phiếu khác đã lập <b>${fmtNumber(khac)}</b> · phiếu này <b>${fmtNumber(nay)}</b>
+      ⇒ <b style="color:${mau};">${con < 0 ? 'THỪA ' + fmtNumber(-con) : (con > 0 ? 'còn ' + fmtNumber(con) : 'đủ')}</b>.
+      ${khacHe ? '<br>Màu trên phiếu là màu <b>thành phẩm</b>, Kho nhập ghi theo màu <b>vải</b> — cột từng dòng chỉ so được khi màu được chép từ vải; so theo tổng ở đây.' : ''}
+    </div>`;
+  }
+  function bangChiTietHtml(ct, h, choIn, doiChieuXem) {
     const sx = h.LoaiNhap === 'SanXuat';
     const P = 'text-align:right;', G = 'text-align:center;';
     const tongTien = ct.reduce((s, r) => s + (Number(r.ThanhTien) || 0), 0);
@@ -1088,7 +1116,8 @@
           <td colspan="2"></td>
           <td style="${P}">${fmtTien(tongTien)}</td><td></td></tr>`}
       </tbody></table>
-      ${sx ? '' : `<p style="margin-top:6px;"><i>Bằng chữ: ${escapeHtml(docSoTienBangChu(tongTien))}</i></p>`}`;
+      ${sx ? '' : `<p style="margin-top:6px;"><i>Bằng chữ: ${escapeHtml(docSoTienBangChu(tongTien))}</i></p>`}
+      ${sx && !choIn && doiChieuXem ? tomTatDoiChieuHtml(doiChieuXem, doiChieuXem.phieuNayTong, ct.some(r => r.SLKhoNhapCai == null)) : ''}`;
   }
 
   async function xemPhieu(id) {
@@ -1100,7 +1129,7 @@
         ${h.TrangThai === 'Đã hủy' ? '<span class="badge red">Đã hủy</span>' : ''}</h3></div>
       <div class="modal-body">
         ${dauPhieuHtml(h)}
-        ${bangChiTietHtml(ct, h, false)}
+        ${bangChiTietHtml(ct, h, false, kq.data.doiChieu)}
       </div>
       <div class="modal-foot">
         <button class="btn secondary" id="nkvDong">Đóng</button>

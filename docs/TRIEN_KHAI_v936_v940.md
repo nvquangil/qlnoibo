@@ -11245,3 +11245,41 @@ hoặc ✎ cột Mã vạch; chưa có giá thì khai Giá bán ở Thẻ kho (h
 "Bộ cộc tay bé trai Ronaldo size 2-7" thì khai Tên sản phẩm trên tem, hoặc anh nói "lấy tên thẻ kho khi trống" tôi thêm một dòng; (2) không tạo
 tiến độ Kho nhập cho lệnh cũ — nếu anh vẫn muốn có số đối chiếu cho phiếu cũ, nói rõ, tôi viết script riêng tạo **một đợt KN = tổng phiếu** (nhưng
 khi đó cột đối chiếu luôn "đủ", không còn ý nghĩa kiểm tra).
+
+> **Sửa lại (cùng ngày, §152)**: lệnh DH2611145 **ĐÃ** ghi Kho nhập (ảnh Ghi tiến độ) — "chưa ghi KN" ở §151 là kết luận sai của tôi, nguyên nhân
+> thật là hai hệ màu. Giả định (2) vì thế không còn đặt ra.
+
+## §152. v11.76 — Đối chiếu Kho nhập trên phiếu: **hai hệ màu** (màu vải ở Cắt ≠ màu thành phẩm) ⇒ so theo dòng khi cùng màu, luôn so theo **tổng cả lệnh**
+
+> Nguyen 30/12/2026 (ảnh Ghi nhận tiến độ › Kho nhập DH2611145: Chì 109 **198**, Đỏ 40 **200**, Tím than 78 **191**, Xanh 133 **192**): *"công đoạn
+> nhập cho lệnh 145 đã có. bạn đọc lại quy tắc khi công đoạn kho nhập nhập thì mới hiện lệnh sx ở phiếu nhập kho mà"*.
+
+**Phân tích — tôi sai ở đâu.** Cột v11.74 khớp theo `MauSacID`. Kho nhập ghi theo **màu vải** của công đoạn Cắt (`getCatMauList` ← cây vải ←
+`DanhMucVai.MauSacID`: "Chì 109", "Đỏ 40"…), còn phiếu nhập / tem dùng **màu thành phẩm** khai tay ở Tem nhãn (`DonHangAnhMau`: "Kem Chì", "Kem
+đỏ"…). Hai bộ `MauSacID` khác nhau, CSDL **không có mối nối** (DonHangAnhMau chỉ có MauSacID thành phẩm), và theo §5 (v10.75) **không được đoán khớp
+theo tên** ("Kem Chì" ≈ "Chì 109"? "Thiên thanh" ≈ "Tím than 78"?). Nên không dòng nào khớp, và câu "— chưa ghi KN —" là sai sự thật. Chính vì
+hai hệ màu này mà luật "lệnh hiện ở phiếu nhập khi đã ghi Kho nhập" (v9.09, `locLenhChoPhieuNhap`) từ trước đã so **tổng cái**, không so theo màu.
+
+**Sản phẩm.**
+- Dòng: cùng `MauSacID` (màu chép từ vải, hoặc lệnh không cắt ở nhà) ⇒ so theo dòng như v11.74; khác ⇒ *"— khác hệ màu, xem tóm tắt —"* (tooltip
+  giải thích); chỉ khi lệnh **thật sự** chưa ghi Kho nhập mới ghi *"— lệnh chưa ghi Kho nhập —"*.
+- **Tóm tắt cả lệnh** dưới bảng (form Lập/Sửa — tính lại khi gõ; màn Xem — không in): *Kho nhập đã ghi (theo màu ở Cắt): Chì 109 198 · Đỏ 40 200 ·
+  Tím than 78 191 · Xanh 133 192 = 781 cái · phiếu khác 0 · phiếu này 774 ⇒ còn 7* — tổng thì luôn so được, và người kho nhìn tên màu vải cạnh
+  tên màu thành phẩm tự đối chiếu được từng màu (Kem Chì 198 ↔ Chì 109 198).
+- Máy chủ (`nhapkho.js dungDoiChieu`): KN kèm **tên màu** + tổng; phiếu khác + tổng; "phiếu này" quy CÁI bằng **cùng** `QUY_VE_CAI`
+  (`slPhieuNhapTheoMauCuaDon` thêm `chiPhieuNKID`). Không migration. `module.nhapkho.js?v=11.76`. Bộ kiểm lật phép v11.74 (§5).
+
+**Nguyen làm**: `.bat` → `pm2 restart qlnoibo` → Ctrl+F5 → Thẻ kho › Phiếu nhập kho › mở NK260368 (Xem) và Lập phiếu chọn DH2611145.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| Xem NK260368 | dưới bảng: *Kho nhập đã ghi: Chì 109 198 · Đỏ 40 200 · Tím than 78 191 · Xanh 133 192 = 781 cái · phiếu khác 0 · phiếu này 774 ⇒ còn 7* |
+| Lập phiếu › chọn DH2611145 › gõ số | cột từng dòng ghi "khác hệ màu, xem tóm tắt"; tóm tắt đổi ngay theo số gõ |
+| Lệnh có màu chép từ vải | cột từng dòng so được như v11.74 |
+| In phiếu | không có tóm tắt |
+
+**Giả định để anh bác**: muốn so **từng màu** khi hai hệ màu khác nhau thì phải có bảng nối "màu vải ↔ màu thành phẩm" của lệnh (một ô chọn ở Tem nhãn ›
+Thông tin sản phẩm cạnh mỗi màu) — làm được, anh nói thì tôi làm; chưa làm vì là dữ liệu mới phải khai tay cho từng lệnh.
+
+**Quy ước mới (anh chốt 30/12)**: tôi **không tự đẩy GitHub**; mỗi bản vẫn commit cục bộ, chỉ `git push` khi anh báo "commit github / đưa lên".
+Bản v11.76 này: **chưa đẩy**.

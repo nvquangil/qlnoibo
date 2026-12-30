@@ -58,6 +58,22 @@ async function slKhoNhapTheoMau(pool, donHangId) {
   try { return await require('./qlsx').slKhoNhapTheoMauCuaLenh(pool, donHangId); }
   catch (e) { console.error('[nhapkho] khong doc duoc SL kho nhap theo mau cua lenh ' + donHangId + ': ' + e.message); return {}; }
 }
+/* v11.76 (Nguyen 30/12, ảnh Ghi tiến độ DH2611145: *"công đoạn nhập cho lệnh 145 đã có"* mà cột đối chiếu ghi "chưa ghi KN"):
+   Kho nhập ghi theo MÀU VẢI ở công đoạn Cắt (Chì 109, Đỏ 40…) còn phiếu nhập / tem dùng MÀU THÀNH PHẨM (Kem Chì, Kem đỏ…)
+   — hai hệ màu, KHÔNG có mối nối trong CSDL và KHÔNG được đoán theo tên (§5 "tên vật liệu ≠ tên thành phẩm"). Dòng nào cùng
+   MauSacID (màu chép từ vải) thì so theo dòng; còn lại so theo TỔNG cả lệnh. Gói đối chiếu: KN theo màu kèm TÊN + tổng, phiếu
+   khác + tổng, phiếu này (tổng, quy CÁI cùng QUY_VE_CAI) — màn hình vẽ dòng tóm tắt dưới bảng. */
+async function dungDoiChieu(pool, kn, phieuKhac, phieuNay) {
+  const ids = Object.keys(kn || {}).map(x => parseInt(x, 10)).filter(Number.isInteger);
+  let ten = new Map();
+  if (ids.length) {
+    try { ten = new Map((await pool.request().query(`SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN (${ids.join(',')})`)).recordset.map(r => [Number(r.MauSacID), r.TenMau || ''])); }
+    catch (e) { console.error('[nhapkho dungDoiChieu] ten mau: ' + e.message); }
+  }
+  const khoNhapDs = ids.map(id => ({ MauSacID: id, TenMau: ten.get(id) || ('#' + id), cai: Number(kn[id]) || 0 })).sort((a, b) => a.TenMau.localeCompare(b.TenMau, 'vi'));
+  const tong = (m) => Object.values(m || {}).reduce((s, x) => s + (Number(x && typeof x === 'object' ? x.SLCai : x) || 0), 0);
+  return { khoNhap: kn || {}, khoNhapDs, khoNhapTong: khoNhapDs.reduce((s, x) => s + x.cai, 0), phieuKhac: phieuKhac || {}, phieuKhacTong: tong(phieuKhac), phieuNayTong: tong(phieuNay) };
+}
 
 const router = express.Router();
 
@@ -116,7 +132,7 @@ router.get('/donhang/:id/goiy', requireAuth, requirePermission('KHOHANG', 'view'
     const kq = await require('../utils/anhMauLenh').goiYTheKhoTuLenh(pool, req.params.id);
     if (!kq) return res.status(404).json({ success: false, message: 'Không tìm thấy lệnh sản xuất.' });
     /* v11.74: form Lập phiếu vừa chọn lệnh ⇒ kèm số đối chiếu theo màu (KN lũy kế + mọi phiếu đã lập của lệnh). */
-    kq.doiChieu = { khoNhap: await slKhoNhapTheoMau(pool, req.params.id), phieuKhac: await slPhieuNhapTheoMauCuaDon(pool, req.params.id, {}).catch(() => ({})) };
+    kq.doiChieu = await dungDoiChieu(pool, await slKhoNhapTheoMau(pool, req.params.id), await slPhieuNhapTheoMauCuaDon(pool, req.params.id, {}).catch(() => ({})), {});   // v11.76
     res.json({ success: true, data: kq });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Không lấy được gợi ý theo lệnh: ' + err.message }); }
 });
@@ -475,14 +491,16 @@ async function docPhieu(pool, id) {
   let doiChieu = null;
   if (h.DonHangID) {
     const kn = await slKhoNhapTheoMau(pool, h.DonHangID);
-    let phieuKhac = {};
-    try { phieuKhac = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { truPhieuNKID: h.PhieuNKID }); }
-    catch (e) { console.error('[nhapkho docPhieu] SL phieu khac theo mau: ' + e.message); }
+    let phieuKhac = {}, phieuNay = {};
+    try {
+      phieuKhac = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { truPhieuNKID: h.PhieuNKID });
+      phieuNay = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { chiPhieuNKID: h.PhieuNKID });   // v11.76: tổng phiếu này quy CÁI (cùng công thức)
+    } catch (e) { console.error('[nhapkho docPhieu] SL phieu theo mau: ' + e.message); }
     ct.forEach(r => {
       r.SLKhoNhapCai = kn[r.MauSacID] != null ? Number(kn[r.MauSacID]) : null;
       r.SLPhieuKhacCai = Number((phieuKhac[r.MauSacID] || {}).SLCai) || 0;
     });
-    doiChieu = { khoNhap: kn, phieuKhac };
+    doiChieu = await dungDoiChieu(pool, kn, phieuKhac, phieuNay);   // v11.76: + tên màu KN, tổng ba bên
   }
   return { h, ct, doiChieu };
 }
