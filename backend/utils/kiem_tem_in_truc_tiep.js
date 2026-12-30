@@ -236,6 +236,15 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/__kiem: \{ khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep \}/.test(fT), 'export __kiem cho trang thử');
 
   ok(/const kieuCuon = mau\.KieuCuon === 'lien' \|\| mau\.KieuCuon === 'vach' \? mau\.KieuCuon : 'khe';/.test(fT) && /huong, kieuCuon, donLe, moiTrang/.test(fT), 'v11.67: khoTrangIn trả kieuCuon');
+  {
+    /* v11.69: tem liền ⇒ khe dọc trong trang = 0 (chạy thật khoTrangIn). */
+    const hKho = catHam(fT, 'khoTrangIn');
+    const cK = vm.createContext({ Math }); vm.runInContext('const so = (v) => Number(v) || 0;\n' + hKho + '\n;__k = khoTrangIn;', cK);
+    const kLien = cK.__k({ RongMm: 40, CaoMm: 40, SoTemMotHang: 1, SoHangMotTrang: 3, GapDocMm: 3, KieuCuon: 'lien' });
+    const kKhe = cK.__k({ RongMm: 40, CaoMm: 40, SoTemMotHang: 1, SoHangMotTrang: 3, GapDocMm: 3, KieuCuon: 'khe' });
+    ok(kLien.gD === 0 && kLien.caoDoc === 120 && kKhe.gD === 3 && kKhe.caoDoc === 126, '🔴 v11.69: tem liền 3 hàng/trang ⇒ hàng cách đúng 40 (trang 120), có khe ⇒ 126 như cũ', JSON.stringify([kLien.gD, kLien.caoDoc, kKhe.gD, kKhe.caoDoc]));
+    ok(/K\.cách dọc không áp dụng/.test(fT), 'dòng khổ trang nói rõ K.cách dọc không áp dụng với tem liền nhiều hàng');
+  }
   ok(/<select id="tnKieuCuon">/.test(fT) && /value="lien"/.test(fT) && /value="vach"/.test(fT) && /ganDoi\('tnKieuCuon', nho\(\(e\) => \{ mauSua\.KieuCuon = e\.target\.value; capNhatKhoTrang\(\); \}\)\);/.test(fT), 'v11.67: ô "Cuộn tem" (khe / liền / vạch đen) ở Khổ tem, đổi là dòng khổ trang đổi');
   ok((fT.match(/VienTem: 1, KieuCuon: 'khe', khoi: \[\]/g) || []).length === 2, 'v11.67: mẫu mới mặc định có khe (hai chỗ tạo mẫu)');
   {
@@ -257,7 +266,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.68'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.69'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

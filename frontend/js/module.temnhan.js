@@ -904,9 +904,11 @@
     const N = Math.min(10, Math.max(1, parseInt(mau.SoTemMotHang, 10) || 1));
     const R = Math.min(50, Math.max(1, parseInt(mau.SoHangMotTrang, 10) || 1));
     const lT = Math.max(0, so(mau.LeTrenMm)), lL = Math.max(0, so(mau.LeTraiMm));
-    const gN = Math.max(0, so(mau.GapNgangMm)), gD = Math.max(0, so(mau.GapDocMm));
     const huong = mau.HuongTrang === 'ngang' || mau.HuongTrang === 'ngang180' ? mau.HuongTrang : 'doc';
     const kieuCuon = mau.KieuCuon === 'lien' || mau.KieuCuon === 'vach' ? mau.KieuCuon : 'khe';   // v11.67: khe / tem liền / vạch đen
+    /* v11.69 (Nguyen 30/12: "3 hàng/1 trang bị lệch nhau dần từ hàng 2"): tem LIỀN không có khe ⇒ các hàng trong trang cách
+       nhau ĐÚNG một bước tem (Cao); ô K.cách dọc không áp dụng — áp vào là hàng 2, 3 lệch thêm một khe mỗi hàng. */
+    const gN = Math.max(0, so(mau.GapNgangMm)), gD = kieuCuon === 'lien' ? 0 : Math.max(0, so(mau.GapDocMm));
     const lam = (v) => Math.round(v * 100) / 100;
     const donLe = N === 1 && R === 1 && huong === 'doc';   // một tem một trang đúng khổ tem — y như trước v11.33
     const rongDoc = lam(donLe ? W : 2 * lL + N * W + (N - 1) * gN);
@@ -916,7 +918,7 @@
   }
   /* v11.67: chữ mô tả loại cuộn cho dòng "Khổ trang in" — khớp với lệnh temTruc sinh ra. */
   function moTaCuon(k) {
-    if (k.kieuCuon === 'lien') return ', tem LIỀN không khe: máy kéo đúng ' + k.cao + ' mm mỗi trang — Cao phải là bước tem đo thật (đo 10 tem chia 10)';
+    if (k.kieuCuon === 'lien') return ', tem LIỀN không khe: máy kéo đúng ' + k.cao + ' mm mỗi trang — Cao phải là bước tem đo thật (đo 10 tem chia 10)' + (k.R > 1 ? '; ' + k.R + ' hàng cách nhau đúng ' + k.H + ' mm, K.cách dọc không áp dụng' : '');
     if (k.kieuCuon === 'vach') return ', vạch đen ' + (k.gD || 2) + ' mm mặt sau (máy dò vạch)';
     return ', GAP ' + (k.gD || 2) + ' mm (máy dò khe)';
   }

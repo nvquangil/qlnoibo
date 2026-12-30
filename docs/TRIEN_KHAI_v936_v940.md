@@ -11037,3 +11037,12 @@ rồi in tiếp mà lệch ⇒ máy không kéo lùi, bấm FEED một lần tr�
 
 **Giả định**: (a) bước tem đọc trên thước ≈ 40,0 (anh đọc lại số ở mép tem 2 và 3); (b) HPRT nhận `^LT`; (c) cuộn liền thì máy kéo đúng
 `^LL`, sai số ±0,1 mm/tem chấp nhận với lô ≤ 50 tem.
+
+## §145. v11.69 — Tem liền nhiều hàng / trang: hàng cách nhau đúng một bước tem, bỏ K.cách dọc
+
+> Nguyen 30/12/2026: *"mặt sau không có vạch đen, các tem thì không bị lệch nhưng 3 hàng/1 trang bị lệch nhau dần từ hàng 2"* — với
+> Hàng/trang 1 tem đã đúng; Hàng/trang 3 thì hàng 2 lệch 3 mm, hàng 3 lệch 6 mm = đúng ô K.cách dọc 3.
+
+`khoTrangIn`: cuộn liền ⇒ `gD = 0` (các hàng trong trang cách đúng Cao; trang 3 hàng = 120 mm), cuộn có khe giữ như cũ. Áp cho cả in trình
+duyệt (`inHangLoat`) lẫn ảnh in trực tiếp (`viTriTemMm`). Dòng khổ trang nói rõ "K.cách dọc không áp dụng". Bộ kiểm chạy thật khoTrangIn hai
+ca. `module.temnhan.js?v=11.69`. **Nguyen làm**: `.bat` → Ctrl+F5; cuộn liền nên để Hàng/trang 1 cho đơn giản, 3 cũng được.
