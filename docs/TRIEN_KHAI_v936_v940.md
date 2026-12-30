@@ -11405,3 +11405,7 @@ của `cayThanhPham.donCoKhaiKieuVai` (cùng luật với sổ Cắt, không ch�
 đóng gói cũng nối theo vải chính trên PXK; ô trống chỉ ghi chú thêm "lệnh không cắt ở nhà — nối theo vải chính trên phiếu xuất kho vải".
 `module.temnhan.js?v=11.80`. **Nguyen làm**: `.bat` (7 file) → `pm2 restart qlnoibo` → Ctrl+F5. Giả định: dòng PXK không khai Kiểu (NULL) ở lệnh ĐÃ khai Kiểu
 dòng khác ⇒ coi là không-chính (bỏ) — muốn coi là chính thì nói.
+
+**v11.80b (31/12, Nguyen: *"nhớ viết các migration vào cài đầy đủ"*)**: thêm `migration_v944/v945/v946` vào `BO_SUNG` của `database/tao_file_cai_dat.js`
+(thứ tự bắt buộc v945 < v946) rồi chạy `node database\tao_file_cai_dat.js` ⇒ `CAI_DAT_DAY_DU.sql` gộp thành **178 mục** (176–178), tự kiểm đủ mục / nguyên
+văn / không lẫn script một lần. Bộ kiểm `kiem_vi_tri_kho.js` mục 1 thêm 4 phép canh việc này. Máy chủ đang chạy KHÔNG chạy file cài đặt — chỉ máy mới.

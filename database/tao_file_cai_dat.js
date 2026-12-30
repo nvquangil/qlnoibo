@@ -95,7 +95,13 @@ const BO_SUNG = [
   'migration_v936.sql', 'migration_v937.sql', 'migration_v938.sql', 'migration_v939.sql', 'migration_v940.sql',
   'migration_v941.sql', // v11.54: PCCC học báo giả + AI (7 cột CanhBaoChay) — sau v930
   'migration_v942.sql',  // v11.58: phân hệ SOQUY (Modules + sao chép quyền + đổi 4 dòng ChucNang)
-  'migration_v943.sql'   // v11.60: PCCC gom lần lọc trùng (2 cột CanhBaoChay) — sau v941
+  'migration_v943.sql',  // v11.60: PCCC gom lần lọc trùng (2 cột CanhBaoChay) — sau v941
+  /* v11.73 → v11.78 (bổ sung 31/12/2026, Nguyen: "nhớ viết các migration vào cài đầy đủ"):
+       v944 = vị trí trong kho: TheKhoHangHoa.ViTriKho + DonHangSanXuat.ViTriKho (v11.73 / v11.74)
+       v945 = DonHangAnhMau.MauVaiID — mối nối màu thành phẩm ↔ màu vải, bản MỘT màu (v11.77) — sau v918
+       v946 = bảng DonHangMauVai — một màu thành phẩm NHIỀU màu vải, chép mối nối từ cột v945 (v11.78) — sau v918 và v945
+     🔴 Thứ tự BẮT BUỘC: v945 trước v946 (v946 đọc cột của v945 để chép; máy mới chạy đúng thứ tự thì chép 0 dòng, vô hại). */
+  'migration_v944.sql', 'migration_v945.sql', 'migration_v946.sql'
 ];
 const LOAI_BO_CO_Y = {
   'migration_v906.sql': 'luật số size của Ri đã bỏ trong ngày (v9.82→v9.88 chốt lại HeSoQuyDoi)',

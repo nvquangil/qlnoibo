@@ -57,6 +57,18 @@ ok(/IF COL_LENGTH\('dbo\.DonHangSanXuat', 'ViTriKho'\) IS NULL/.test(sqlM) && /A
 ok(/-d QLNoiBo -i database\\migration_v944\.sql/.test(sqlM) && !/\/\*/.test(sqlM), 'ghi câu sqlcmd có -d QLNoiBo; chỉ chú thích "--" (§5 v10.82)');
 ok(/IF OBJECT_ID\('dbo\.TheKhoHangHoa', 'U'\) IS NULL/.test(sqlM) && /RAISERROR/.test(sqlM), 'nối nhầm CSDL (không có bảng) thì RAISERROR, không ALTER bừa');
 ok(/migration_v944 \(v11\.73\)', 'TheKhoHangHoa', 'ViTriKho'/.test(kCot) && /migration_v944 \(v11\.74\)', 'DonHangSanXuat', 'ViTriKho'/.test(kCot), 'kiem_cot_migration.js có 2 dòng v944 (tên bảng chép từ ALTER TABLE)');
+/* v11.80b (Nguyen 31/12: "nhớ viết các migration vào cài đầy đủ"): ba migration phải nằm trong BO_SUNG của tao_file_cai_dat.js VÀ đã được gộp
+   thật vào CAI_DAT_DAY_DU.sql (nội dung nguyên văn, đúng thứ tự v944 < v945 < v946). Không được lọt script sửa dữ liệu một lần. */
+{
+  const sTao = doc('database', 'tao_file_cai_dat.js'), sDD = doc('database', 'CAI_DAT_DAY_DU.sql');
+  ok(/'migration_v944\.sql', 'migration_v945\.sql', 'migration_v946\.sql'/.test(sTao), 'tao_file_cai_dat.js: BO_SUNG có v944, v945, v946 (đúng thứ tự)');
+  const i4 = sDD.indexOf('/* [') >= 0 ? sDD.search(/\/\* \[\s*\d+\/\d+\]\s+migration_v944\.sql\s+\*\//) : -1;
+  const i5 = sDD.search(/\/\* \[\s*\d+\/\d+\]\s+migration_v945\.sql\s+\*\//), i6 = sDD.search(/\/\* \[\s*\d+\/\d+\]\s+migration_v946\.sql\s+\*\//);
+  ok(i4 > 0 && i5 > i4 && i6 > i5, 'CAI_DAT_DAY_DU.sql đã gộp v944 → v945 → v946 theo thứ tự', JSON.stringify([i4, i5, i6]));
+  const thanDD = (t) => doc('database', t).replace(/\r\n/g, '\n').replace(/\s+$/, '');
+  ok(['migration_v944.sql', 'migration_v945.sql', 'migration_v946.sql'].every(t => thanDD(t) && sDD.replace(/\r\n/g, '\n').indexOf(thanDD(t)) !== -1), 'nội dung ba migration có mặt NGUYÊN VĂN trong file cài đặt');
+  ok(!/dong_bo_ma_sp_tu_phieu_nhap|sua_gio_canhbao/.test(sDD.match(/^\/\* \[\s*\d+\/\d+\]\s+(\S+)\s+\*\/$/gm).join(' ')), 'file cài đặt không lẫn script chạy một lần');
+}
 
 console.log('\n=== 2. utils/viTriKho.js — MỘT luật (chạy thật chuanViTriKho) ===');
 ok(uV.length > 1500 && /module\.exports = \{ MIGRATION, coCotViTriKho, coCotViTriKhoLenh, chuanViTriKho, timTheKhoCuaLenh, dsViTriKhoDaDung, viTriKhoCuaLenh, ghiViTriKhoNhap, dongBoTuLenh \};/.test(uV), 'util có đủ 9 hàm/hằng export');
