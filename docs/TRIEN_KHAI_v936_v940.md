@@ -10911,3 +10911,28 @@ nhị phân tới máy chủ TCP giả nguyên vẹn + FIN, `testPrinter` cổng
 
 **Giả định để Nguyen bác**: (a) máy in là loại TSPL (TSC) — Zebra thì chọn ZPL; (b) khối mã vạch **xoay** vẫn đi qua ảnh (hiếm); (c) máy in
 chia sẻ Windows chưa thử được ở đây (không có máy in) — thử xong báo tôi; (d) gửi xong là ghi "đã in" ngay.
+
+## §140. v11.64 — In qua trình duyệt: nhắc **ba điều kiện của driver** ngay lúc bấm In
+
+> Nguyen 30/12/2026: *"vẫn lỗi như vậy, chưa thay đổi. in qua trình duyệt"* · *"in qua trình duyệt thì sao"* · *"máy in đang cáp usb"* ·
+> *"HPRT HT330 - ZPL"* — máy in tem là **HPRT HT330, chế độ ZPL, cáp USB** vào máy anh (chưa đi được đường in trực tiếp của v11.63),
+> tờ in: nội dung co còn ~70 %, mỗi tem dính đầu tem sau. v11.64 thêm cho ZPL: `^MNY` (dò khe bằng cảm biến), hex `^GFA` chữ HOA.
+
+**Phân tích.** Đường trình duyệt chỉ đúng khi **ba thứ** khớp nhau: (1) khổ giấy khai trong **driver** (Printing preferences › Page Setup › Stock)
+= khổ trang của mẫu (một tem = 40 × 30, khe 3); (2) hộp thoại in Chrome chọn đúng khổ đó, **Margins: None**; (3) **Scale: 100** (không
+"fit"). Thiếu một là Chrome co trang vào vùng in của driver ⇒ tí hon / lệch / trôi. Phần mềm không đọc được driver nên không tự sửa được —
+chỉ nhắc đúng lúc. Mẫu phải để **Hàng/trang 1** (mỗi tem một trang); "3 hàng/trang 40 × 90" là mẹo BarTender, qua Chrome càng dễ lệch.
+
+**Sản phẩm**: `module.temnhan.js` — bấm *🖨️ In qua trình duyệt* ⇒ toast 15 giây ghi đúng số: *"Khổ giấy = R × C mm (khai trước trong driver…,
+khe g mm), Margins: None, Scale: 100, bỏ Headers and footers… Khỏi phụ thuộc driver: dùng In trực tiếp"*. `kiem_tem_in_truc_tiep.js` +1 phép,
+`?v=` tách theo file. `module.temnhan.js?v=11.64`.
+
+**Nguyen làm**: `.bat` → Ctrl+F5. Máy in USB: cách chắc nhất là **cắm USB vào SERVER** rồi Share tên `TSC` ⇒ ⚙️ Máy in tem điền `\\localhost\TSC`
+(§139 cách 1); giữ ở máy anh thì Share + `net use` từ SERVER (§139 cách 2). In qua trình duyệt tạm thời: driver Stock 40 × 30 khe 3, Chrome
+chọn đúng khổ, Margins None, Scale 100, mẫu Hàng/trang 1.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Bấm 🖨️ In qua trình duyệt | toast nhắc "Khổ giấy = 40 × 30 mm … Margins: None, Scale: 100" |
+| 2 | Driver Stock 40 × 30 + Chrome đúng ba thứ | tem đúng cỡ, không trôi |
+| 3 | 🏷️ In trực tiếp sau khi Share máy in | như §139 |

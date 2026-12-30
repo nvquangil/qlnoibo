@@ -102,8 +102,9 @@ function dungZpl(vao) {
   for (const t of vao.trang) {
     const total = t.rongByte * t.cao;
     let hex = '';
-    for (let i = 0; i < t.bits.length; i++) hex += t.bits[i].toString(16).padStart(2, '0');   // ^GF: bit 1 = đen
-    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n' + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
+    for (let i = 0; i < t.bits.length; i++) hex += t.bits[i].toString(16).padStart(2, '0').toUpperCase();   // ^GF: bit 1 = đen; hex HOA (bản ZPL giả lập có máy không nhận chữ thường)
+    /* ^MNY = dò khe giữa hai tem bằng cảm biến (web sensing). Nguyen 30/12: máy in là HPRT HT330 chế độ ZPL, cáp USB. */
+    out += '^XA\r\n^PW' + W + '\r\n^LL' + H + '\r\n^LH0,0\r\n^MNY\r\n' + (vao.xoay180 ? '^POI\r\n' : '^PON\r\n');
     out += '^FO0,0^GFA,' + total + ',' + total + ',' + t.rongByte + ',' + hex + '^FS\r\n';
     for (const mv of t.maVach) {
       const m = tinhMaVach(mv, dpi);

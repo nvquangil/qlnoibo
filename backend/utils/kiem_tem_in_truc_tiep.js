@@ -80,7 +80,8 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
     ok(/DIRECTION 0\r\n/.test(out3) && out3.endsWith('PRINT 1,3\r\n'), 'xoay 180 ⇒ DIRECTION 0; soBan 3 ⇒ PRINT 1,3');
     ok(TR.dungTspl({ dpi: 203, kho, soBan: 999, trang }).endsWith('PRINT 1,50\r\n'), 'soBan kẹp ≤ 50');
     const z = TR.dungZpl({ dpi: 203, kho, xoay180: false, soBan: 3, trang });
-    ok(/\^XA\r\n\^PW895\r\n\^LL176\r\n\^LH0,0\r\n\^PON\r\n/.test(z) && z.indexOf('^FO0,0^GFA,16,16,2,80' + '00'.repeat(14) + '01^FS') > 0, 'ZPL: ^PW/^LL theo chấm, ^GFA hex KHÔNG đảo (bit 1 = đen)', JSON.stringify(z.slice(0, 80)));
+    ok(/\^XA\r\n\^PW895\r\n\^LL176\r\n\^LH0,0\r\n\^MNY\r\n\^PON\r\n/.test(z) && z.indexOf('^FO0,0^GFA,16,16,2,80' + '00'.repeat(14) + '01^FS') > 0, 'ZPL: ^PW/^LL theo chấm, ^MNY dò khe, ^GFA hex KHÔNG đảo (bit 1 = đen)', JSON.stringify(z.slice(0, 80)));
+    { const bAB = Buffer.alloc(16, 0xAB); const zAB = TR.dungZpl({ dpi: 203, kho, soBan: 1, trang: [{ rongByte: 2, cao: 8, bits: bAB, maVach: [] }] }); ok(zAB.indexOf('^GFA,16,16,2,' + 'AB'.repeat(16) + '^FS') > 0, 'ZPL ^GFA hex chữ HOA (0xAB ⇒ "AB")'); }
     ok(z.indexOf('^FO41,8^BY2,2,52^BEN,52,Y,N^FD893624169373^FS') > 0 && /\^PQ3\r\n\^XZ\r\n$/.test(z), 'ZPL: ^BE EAN-13 (12 số, máy tính số kiểm), ^PQ3, ^XZ');
     ok(/\^POI/.test(TR.dungZpl({ dpi: 203, kho, xoay180: true, soBan: 1, trang })), 'ZPL xoay 180 ⇒ ^POI');
     const z128 = TR.dungZpl({ dpi: 203, kho, soBan: 1, trang: [{ rongByte: 2, cao: 8, bits, maVach: [{ x: 0, y: 0, rong: 30, cao: 10, kieu: '128', noiDung: 'AB/1', hienSo: 0 }] }] });
@@ -187,10 +188,13 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/const napHtml2Canvas = \(\) => \(typeof window\.napHtml2Canvas === 'function'/.test(fZ) && !/html2canvas\.min\.js/.test(fZ) && (fZ.match(/napHtml2Canvas\(\)/g) || []).length === 2, 'module.zalo: uỷ quyền window.napHtml2Canvas, không còn URL riêng; "napHtml2Canvas()" đúng 2 lần (kiem_phan_bo_vip đếm)');
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
-  for (const f of ['common.js', 'module.temnhan.js', 'module.zalo.js']) {
+  /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.64'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
-    ok(a === '11.63' && b === '11.63', f + ' ?v=11.63 ở cả index.html và m.html', a + ' / ' + b);
+    ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }
+  ok(/const kq = khoTrangIn\(mau\);\s*\n\s*toast\('🖨️ Hộp thoại in Chrome: Khổ giấy = ' \+ kq\.rong \+ ' × ' \+ kq\.cao \+ ' mm/.test(fT) && /Margins: None, Scale: 100, bỏ Headers and footers/.test(fT) && /\n\s*inHangLoat\(mau, ds\);/.test(fT),
+    'v11.64: bấm In qua trình duyệt ⇒ nhắc ba điều kiện (khổ giấy driver = khổ trang, Margins None, Scale 100) rồi mới in');
   for (const f of ['backend\\utils\\mayInTem.js', 'backend\\utils\\temTruc.js', 'backend\\routes\\khovai.js', 'backend\\routes\\temnhan.js', 'frontend\\js\\module.temnhan.js', 'frontend\\js\\common.js', 'frontend\\js\\module.zalo.js', 'frontend\\index.html', 'frontend\\m.html', 'backend\\utils\\kiem_tem_in_truc_tiep.js', 'backend\\utils\\kiem_tem_nhieu_cot.js', 'backend\\utils\\kiem_zalo_ca_nhan.js']) {
     ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat có ' + f);
   }

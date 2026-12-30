@@ -850,6 +850,11 @@
       + ds.slice(0, 12).map(d => veTemHtml(mau, d, { px: PX_MM })).join('')
       + '</div>' + (ds.length > 12 ? '<div class="empty-hint" style="text-align:left;">… và ' + (ds.length - 12) + ' tem nữa.</div>' : '');
     if (inLuon) {
+      /* v11.64 (Nguyen 30/12: "in qua trình duyệt thì sao"): đường này chỉ đúng khi DRIVER + HỘP THOẠI IN khớp đúng khổ
+         trang — tem tí hon / lệch / trôi đều do thiếu một trong ba điều kiện dưới. Nhắc ngay lúc bấm, vì tờ in hỏng
+         mới phát hiện thì đã mất tem. Muốn khỏi phụ thuộc driver: 🏷️ In trực tiếp (v11.63). */
+      const kq = khoTrangIn(mau);
+      toast('🖨️ Hộp thoại in Chrome: Khổ giấy = ' + kq.rong + ' × ' + kq.cao + ' mm (khai TRƯỚC trong driver máy in: Printing preferences › Page Setup › Stock, khe ' + (kq.gD || 2) + ' mm), Margins: None, Scale: 100, bỏ Headers and footers. Thiếu một trong ba là tem tí hon / lệch. Khỏi phụ thuộc driver: dùng 🏷️ In trực tiếp máy in tem.', 'info', 15000);
       inHangLoat(mau, ds);
       /* v10.57 — dấu vết "đã in" nằm trên LỆNH. In từ mã hàng (không có lệnh) thì không hỏi, không
          ghi gì: hỏi một câu rồi không làm được gì là tệ hơn không hỏi. */
@@ -1094,7 +1099,7 @@
       + '<div class="form-row"><label>IP máy in (cổng mạng)</label><input name="ip" value="' + esc(cfg.ip || '') + '" placeholder="VD: 192.168.1.50 — để trống nếu dùng máy in chia sẻ"></div>'
       + '<div class="form-row"><label>Cổng</label><input name="port" type="number" value="' + (Number(cfg.port) || 9100) + '"></div>'
       + '<div class="form-row"><label>Máy in chia sẻ Windows</label><input name="duongChiaSe" value="' + esc(cfg.duongChiaSe || '') + '" placeholder="\\\\TENMAY\\TSC — máy in cắm USB vào một máy trong mạng, bật Share" style="font-family:monospace;"></div>'
-      + '<div class="form-row"><label>Loại lệnh</label><select name="loaiLenh"><option value="TSPL"' + (cfg.loaiLenh !== 'ZPL' ? ' selected' : '') + '>TSPL (TSC / Xprinter / Godex)</option><option value="ZPL"' + (cfg.loaiLenh === 'ZPL' ? ' selected' : '') + '>ZPL (Zebra)</option></select></div>'
+      + '<div class="form-row"><label>Loại lệnh</label><select name="loaiLenh"><option value="TSPL"' + (cfg.loaiLenh !== 'ZPL' ? ' selected' : '') + '>TSPL (TSC / Xprinter / Godex / HPRT chế độ TSPL)</option><option value="ZPL"' + (cfg.loaiLenh === 'ZPL' ? ' selected' : '') + '>ZPL (Zebra / HPRT HT330 chế độ ZPL)</option></select></div>'
       + '<div class="form-row"><label>Độ phân giải</label><select name="dpi"><option value="203"' + (String(cfg.dpi) !== '300' ? ' selected' : '') + '>203 dpi (phổ biến)</option><option value="300"' + (String(cfg.dpi) === '300' ? ' selected' : '') + '>300 dpi</option></select></div>'
       + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="xoay180"' + (cfg.xoay180 ? ' checked' : '') + '> Xoay 180° (tem ra ngược chiều thì tích)</label></div>'
       + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="enabled"' + (cfg.enabled ? ' checked' : '') + '> Bật in trực tiếp</label></div>'
