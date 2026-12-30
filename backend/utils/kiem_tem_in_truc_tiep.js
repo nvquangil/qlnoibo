@@ -130,13 +130,18 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(!/\/\* .*công thức/.test('') && !/Math\.round\(\(Number\(mm\)/.test(rT), 'routes/temnhan.js không chứa công thức (mọi luật ở utils)');
 
   console.log('\n=== 5. module.temnhan.js: ảnh từ CHÍNH veTemHtml, lưới một công thức, mã vạch để trống trong ảnh (chạy thật) ===');
-  const hVt = catHam(fT, 'viTriTemMm'), hGop = catHam(fT, 'gopBit'), hB64 = catHam(fT, 'base64Bytes'), hNd = catHam(fT, 'noiDungMaVach'), hMv = catHam(fT, 'maVachTrucTiep');
-  ok(hVt && hGop && hB64 && hNd && hMv, 'cắt được 5 hàm thuần', [hVt, hGop, hB64, hNd, hMv].map(x => x.length).join(','));
-  if (hVt && hGop && hB64 && hNd && hMv) {
-    const ctx = vm.createContext({ Math, String, Number, Uint8Array, btoa: (s) => Buffer.from(s, 'binary').toString('base64'), so: (v) => Number(v) || 0, giaTriKhoi: (k, dl) => (dl || {})[k.nguon || 'MaVach'] });
+  /* v11.65: maVachTrucTiep (lệnh BARCODE của máy in) đã bỏ — mã vạch vẽ lên ảnh bằng veMaVachCanvas (JsBarcode canvas, vạch = số chấm nguyên). */
+  const hVt = catHam(fT, 'viTriTemMm'), hGop = catHam(fT, 'gopBit'), hB64 = catHam(fT, 'base64Bytes'), hNd = catHam(fT, 'noiDungMaVach'), hMv = catHam(fT, 'veMaVachCanvas'), hXoay = catHam(fT, 'xoayTrangCanvas');
+  ok(hVt && hGop && hB64 && hNd && hMv && hXoay && !/function maVachTrucTiep\(/.test(fT), 'cắt được 6 hàm thuần; maVachTrucTiep đã bỏ', [hVt, hGop, hB64, hNd, hMv, hXoay].map(x => x.length).join(','));
+  if (hVt && hGop && hB64 && hNd && hMv && hXoay) {
+    /* JsBarcode giả: EAN13 = 95 mô-đun, CODE128 = 11×(n+2)+13 (bộ C khi toàn số chẵn); canvas giả chỉ có width/height. */
+    const goiJsBarcode = [];
+    const JsBarcodeGia = (cv, nd, o) => { const n = (/^\d+$/.test(nd) && nd.length % 2 === 0) ? nd.length / 2 : nd.length; const mod = o.format === 'EAN13' ? 95 : 11 * (n + 2) + 13; cv.width = mod * o.width; cv.height = o.height + (o.displayValue ? o.fontSize : 0); goiJsBarcode.push(Object.assign({ nd }, o)); };
+    const ctx = vm.createContext({ Math, String, Number, Uint8Array, btoa: (s) => Buffer.from(s, 'binary').toString('base64'), so: (v) => Number(v) || 0, giaTriKhoi: (k, dl) => (dl || {})[k.nguon || 'MaVach'],
+      window: { JsBarcode: JsBarcodeGia }, JsBarcode: JsBarcodeGia, document: { createElement: () => ({ width: 0, height: 0 }) } });
     /* NGUONG_MUC là hằng ngoài hàm — lấy đúng số đang khai trong module để chạy thật. */
     const nguongMuc = (fT.match(/const NGUONG_MUC = (\d+);/) || [])[1] || '128';
-    vm.runInContext('const NGUONG_MUC = ' + nguongMuc + ';\n' + hVt + '\n' + hGop + '\n' + hB64 + '\n' + hNd + '\n' + hMv + '\n;__r = { viTriTemMm, gopBit, base64Bytes, noiDungMaVach, maVachTrucTiep };', ctx);
+    vm.runInContext('const NGUONG_MUC = ' + nguongMuc + ';\n' + hVt + '\n' + hGop + '\n' + hB64 + '\n' + hNd + '\n' + hMv + '\n' + hXoay + '\n;__r = { viTriTemMm, gopBit, base64Bytes, noiDungMaVach, veMaVachCanvas, xoayTrangCanvas };', ctx);
     const R = ctx.__r;
     const vt = R.viTriTemMm({ lL: 1.5, N: 3, W: 35, gN: 2, lT: 0, H: 22, gD: 3 }, 4);
     ok(vt.left === 38.5 && vt.top === 25, 'viTriTemMm: tem thứ 4 (0-based) trong lưới 3 cột ⇒ cột 1 hàng 1: left 1,5 + 37 = 38,5; top 22 + 3 = 25', JSON.stringify(vt));
@@ -155,33 +160,50 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
     const nd2 = R.noiDungMaVach({ loai: 'barcode', kieuMa: 'code128', ghepMau: 1, nguon: 'MaVach' }, { MaVach: '8936241693737', SttMau: '2' });
     ok(nd2.maHoa === '8936241693737/2' && nd2.laC128 === true && nd2.hopLe === true, 'Code 128 + ghép: mã hoá cả "/2"');
     ok(R.noiDungMaVach({ loai: 'barcode', kieuMa: 'ean13', nguon: 'MaVach' }, { MaVach: '12345' }).hopLe === false, 'EAN-13 thiếu số ⇒ hopLe false');
-    const mau = { khoi: [kE, { loai: 'text', x: 0, y: 12, rong: 30, cao: 5 }, { loai: 'barcode', kieuMa: 'ean13', hienSo: 1, nguon: 'MaVach', x: 0, y: 0, rong: 10, cao: 10, xoay: 90 }, { loai: 'barcode', kieuMa: 'ean13', hienSo: 1, nguon: 'MaVach', x: 5, y: 12, rong: 25, cao: 8 }] };
-    const kho = { lL: 1.5, N: 3, W: 35, gN: 2, lT: 0, H: 22, gD: 0 };
-    const ds = [{ MaVach: '8936241693737', SttMau: '1' }, { MaVach: '8936241693737', SttMau: '2' }];
-    const mv = R.maVachTrucTiep(mau, ds, kho);
-    ok(mv.length === 4 && mv[0].x === 3.5 && mv[0].y === 1 && mv[0].hienSo === 0 && mv[1].x === 6.5 && mv[1].hienSo === 1 && mv[2].x === 40.5 && mv[2].kieu === 'EAN13' && mv[2].noiDung === '8936241693737',
-      '🔴 maVachTrucTiep: 2 tem × 2 khối (khối xoay 90 bỏ qua — vẫn qua ảnh); toạ độ = vị trí tem + khối; ghép màu ⇒ máy in KHÔNG in số (chữ đã vào ảnh)', JSON.stringify(mv));
+    const r1 = R.veMaVachCanvas({ loai: 'barcode', rong: 30, cao: 10, hienSo: 1 }, { laC128: false, maHoa: '8936241693737', chuHien: '8936241693737' }, 203);
+    ok(r1 && r1.modules === 95 && r1.narrow === 2 && r1.dx === 25 && goiJsBarcode.length === 2 && goiJsBarcode[0].width === 1 && goiJsBarcode[0].displayValue === false && goiJsBarcode[1].width === 2 && goiJsBarcode[1].format === 'EAN13' && goiJsBarcode[1].flat === true && goiJsBarcode[1].margin === 0,
+      '🔴 veMaVachCanvas EAN-13 khối 30×10 @203: vẽ 2 lần (lần đo TẮT chữ ⇒ 95 mô-đun, rồi vạch 2 chấm), căn giữa dx 25, flat, không lề', JSON.stringify(r1 && { m: r1.modules, n: r1.narrow, dx: r1.dx }));
+    ok(goiJsBarcode[1].height === 52 && goiJsBarcode[1].displayValue === true && goiJsBarcode[1].text === '8936241693737', 'cao vạch 52 (chừa 26 chấm chữ), chữ dưới vạch = chuHien');
+    goiJsBarcode.length = 0;
+    const r2 = R.veMaVachCanvas({ loai: 'barcode', rong: 20, cao: 10, hienSo: 0 }, { laC128: true, maHoa: '8936241693737/2', chuHien: '8936241693737/2' }, 203);
+    ok(r2 && r2.modules === 200 && r2.narrow === 1 && goiJsBarcode[1].format === 'CODE128' && goiJsBarcode[1].displayValue === false && goiJsBarcode[1].height === 78, 'Code 128 "…/2" (200 mô-đun) trong 20 mm ⇒ vạch 1 chấm; không hiện số ⇒ vạch cao 78');
+    ok(R.veMaVachCanvas({ loai: 'barcode', rong: 0.5, cao: 10 }, { laC128: false, maHoa: '8936241693737', chuHien: '' }, 203) === null, 'khối < 8 chấm ⇒ null');
+    /* xoayTrangCanvas: chạy với canvas giả ghi lại phép biến đổi — kiểm chiều xoay và kích thước. */
+    const ghiLai = []; const cvGia = (w, h) => ({ width: w, height: h, getContext: () => ({ fillRect() {}, translate: (x, y) => ghiLai.push(['t', x, y]), rotate: (a) => ghiLai.push(['r', Math.round(a * 180 / Math.PI)]), drawImage: () => ghiLai.push(['d']), set fillStyle(v) {} }) });
+    ctx.document.createElement = () => cvGia(0, 0);
+    const cN = R.xoayTrangCanvas(cvGia(896, 176), 'ngang');
+    ok(cN.width === 176 && cN.height === 896 && JSON.stringify(ghiLai) === '[["t",0,896],["r",-90],["d"]]', '🔴 in NGANG: trang 896×176 ⇒ 176×896, translate(0, 896) rồi rotate −90° (cùng chiều inHangLoat)', JSON.stringify(ghiLai) + ' ' + cN.width + 'x' + cN.height);
+    ghiLai.length = 0;
+    const c180 = R.xoayTrangCanvas(cvGia(896, 180), 'ngang180');
+    ok(c180.width === 184 && c180.height === 896 && JSON.stringify(ghiLai) === '[["t",180,0],["r",90],["d"]]', 'in NGANG 180: rộng 180 đệm lên 184 (bội 8), translate(180, 0) rồi rotate +90°', JSON.stringify(ghiLai));
+    const cD = cvGia(896, 176); ok(R.xoayTrangCanvas(cD, 'doc') === cD, 'dọc ⇒ trả nguyên canvas');
   }
+
   const hVe = (fT.match(/  function veTemHtml\(mau, dl, tuyChon\) \{[\s\S]*?\n  \}/) || [''])[0];
-  ok(/const mv = noiDungMaVach\(k, dl\);/.test(hVe) && /if \(o\.maVachTrong && !k\.xoay && mv\.hopLe\) \{/.test(hVe) && /svgMaVach\(mv\.maHoa, k, mv\.chuHien\)/.test(hVe), 'veTemHtml: mã vạch qua noiDungMaVach; maVachTrong ⇒ khối trống (chữ ghép vẽ vào ảnh); xem trước / in trình duyệt vẫn SVG');
+  ok(/const mv = noiDungMaVach\(k, dl\);/.test(hVe) && /svgMaVach\(mv\.maHoa, k, mv\.chuHien\)/.test(hVe), 'veTemHtml: mã vạch qua noiDungMaVach; xem trước / in trình duyệt vẫn SVG');
   ok(!/const maHoa = k\.kieuMa === 'code128' \? ghep : goc;/.test(hVe) && !/const ghep = \(k\.ghepMau && goc && stt\)/.test(hVe), 'veTemHtml KHÔNG còn bản riêng của luật ghép mã (một chỗ — §0.2)');
-  ok(/const chuRieng = k\.hienSo !== 0 && mv\.chuHien !== mv\.maHoa;/.test(hVe), 'chữ ghép "/số màu" (khác chuỗi mã hoá) vẽ vào ảnh');
+  ok(/if \(o\.maVachTrong && mv\.hopLe\) return '<div style="' \+ chung \+ '"><\/div>';/.test(hVe) && !/const chuRieng = /.test(hVe), 'v11.65: khối mã vạch để TRỐNG hoàn toàn trong ảnh (kể cả xoay, kể cả chữ ghép) — JsBarcode vẽ vạch + chữ (phép kiểm v11.63 đổi theo, §5)');
   const hIn = (fT.match(/  function inHangLoat\(mau, ds\) \{[\s\S]*?\n  \}/) || [''])[0];
   ok(/const vt = viTriTemMm\(kho, k\);/.test(hIn) && /const vt = viTriTemMm\(kho, k\);/.test(catHam(fT, 'htmlTrangRaster')), 'inHangLoat (trình duyệt) và htmlTrangRaster (ảnh) cùng viTriTemMm');
   ok(/veTemHtml\(mau, d, \{ px: PX_MM, maVachTrong: true \}\)/.test(catHam(fT, 'htmlTrangRaster')), 'ảnh dựng từ CHÍNH veTemHtml với maVachTrong');
   const hTruc = (fT.match(/  async function inTrucTiep\(mau, ds\) \{[\s\S]*?\n  \}/) || [''])[0];
   ok(hTruc.length > 1500, 'cắt được inTrucTiep');
-  ok(/const LO_TRANG = 10;/.test(fT) && /if \(lo\.length >= LO_TRANG\) await guiLo\(\);/.test(hTruc) && /apiPost\(API \+ '\/in-truc-tiep', \{ kho: \{ rongMm: kho\.rongDoc, caoMm: kho\.caoDoc, gapMm: kho\.gD \}, soBan: 1, trang: lo \}\)/.test(hTruc),
-    'gửi theo lô 10 trang, khổ = lưới DỌC của khoTrangIn (rongDoc × caoDoc), khe = K.cách dọc');
+  ok(/const LO_TRANG = 10;/.test(fT) && /if \(lo\.length >= LO_TRANG\) await guiLo\(\);/.test(hTruc) && /apiPost\(API \+ '\/in-truc-tiep', \{ kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD \}, soBan: 1, trang: lo \}\)/.test(hTruc),
+    'gửi theo lô 10 trang, khổ = khoTrangIn (đã xoay theo Hướng), khe = K.cách dọc');
   ok(/const Wd = Math\.ceil\(Math\.round\(kho\.rongDoc \* dpi \/ 25\.4\) \/ 8\) \* 8, Hd = Math\.round\(kho\.caoDoc \* dpi \/ 25\.4\);/.test(hTruc) && /tyLe = dpi \/ 96/.test(hTruc) && /scale: tyLe/.test(hTruc), '🔴 ảnh đúng DPI máy in: chấm = mm × dpi / 25,4, bề rộng chia hết cho 8, html2canvas scale = dpi / 96');
-  ok(/const h2c = await window\.napHtml2Canvas\(\);/.test(hTruc) && /g\.drawImage\(cv, 0, 0\)/.test(hTruc) && /gopBit\(g\.getImageData\(0, 0, Wd, Hd\)\.data, Wd, Hd\)/.test(hTruc), 'html2canvas (common.js) → ép về đúng Wd × Hd → gopBit');
+  ok(/const h2c = await window\.napHtml2Canvas\(\);/.test(hTruc) && /g\.drawImage\(cv, 0, 0\)/.test(hTruc) && /veMaVachLenTrang\(g, mau, nhom\[i\], kho, dpi\)/.test(hTruc) && /const cx = xoayTrangCanvas\(c2, kho\.huong\);/.test(hTruc) && /gopBit\(cx\.getContext\('2d'\)\.getImageData\(0, 0, cx\.width, cx\.height\)\.data, cx\.width, cx\.height\)/.test(hTruc) && /maVach: \[\]/.test(hTruc),
+    '🔴 v11.65: html2canvas → vẽ mã vạch lên trang (JsBarcode) → xoay trang theo Hướng → gopBit; không gửi lệnh BARCODE nữa');
+  ok(/kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD \}/.test(hTruc) && !/rongMm: kho\.rongDoc/.test(hTruc), 'khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao)');
+  ok(/canhBaoHep/.test(hTruc) && /nới khối mã vạch ≥ 24 mm/.test(hTruc), 'khối mã vạch hẹp (vạch 1 chấm) ⇒ nói ra sau khi in');
+  ok(/function veXemHuong\(k\)/.test(fT) && /id="tnXemHuong"/.test(fT) && /veXemHuong\(k\);/.test(fT) && /transform:rotate\(-90deg\);transform-origin:0 0;/.test(catHam(fT, 'veXemHuong')), 'màn Thiết kế: hình tem như lúc ra khỏi máy in theo Hướng (xoay −90 / +90), cập nhật khi đổi Hướng');
+  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm/.test(fT), 'dòng khổ trang ghi SIZE đã xoay');
   ok(/position:fixed;left:0;top:0;z-index:-1;background:#fff/.test(hTruc) && /finally \{ hop\.remove\(\); \}/.test(hTruc), 'hộp dựng ở (0,0) z-index âm (html2canvas chụp ngoài khung nhìn ra trắng), luôn dọn');
   ok(/if \(lenhDL && lenhDL\.lenh && lenhDL\.lenh\.DonHangID\) danhDauDaIn\(\);/.test(hTruc) && /Đã gửi ' \+ daGui \+ ' \/ ' \+ nhom\.length \+ ' trang rồi mới lỗi/.test(hTruc), 'gửi xong đánh dấu đã in (không có nút Huỷ như hộp thoại in); lỗi giữa chừng nói đã in tới đâu');
   ok(/id="tnInTruc"/.test(fT) && /id="tnMayIn"/.test(fT) && /id="tnMayInTT"/.test(fT) && /🖨️ In qua trình duyệt/.test(fT), 'nút 🏷️ In trực tiếp + ⚙️ Máy in tem + dòng trạng thái; nút cũ đổi tên "In qua trình duyệt" (vẫn còn cho iPad)');
   ok(/const c = layDanhSachTemDeIn\(\); if \(c\) inTrucTiep\(c\.mau, c\.ds\)/.test(fT) && /function xemTruoc\(inLuon\) \{\s*\n\s*const c = layDanhSachTemDeIn\(\);/.test(fT) && /inHangLoat\(mau, ds\);/.test(fT), 'xem trước / in trình duyệt / in trực tiếp cùng layDanhSachTemDeIn (giới hạn 300 tem)');
   ok(/name="duongChiaSe"/.test(fT) && /name="xoay180"/.test(fT) && /apiPut\(API \+ '\/may-in', docForm\(\)\)/.test(fT) && /apiPost\(API \+ '\/may-in\/thu', docForm\(\)\)/.test(fT), 'hộp ⚙️: IP / cổng / máy in chia sẻ / loại lệnh / DPI / xoay 180 / bật — lưu PUT /may-in, thử POST /may-in/thu');
-  ok(/In trực tiếp máy in tem \(v11\.63\): SIZE ' \+ k\.rongDoc \+ ' × ' \+ k\.caoDoc \+ ' mm, GAP ' \+ \(k\.gD \|\| 2\) \+ ' mm/.test(fT), 'màn Thiết kế: dòng khổ trang ghi thêm SIZE / GAP của in trực tiếp');
-  ok(/__kiem: \{ khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, maVachTrucTiep, noiDungMaVach, inTrucTiep \}/.test(fT), 'export __kiem cho trang thử');
+  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm, GAP ' \+ \(k\.gD \|\| 2\) \+ ' mm/.test(fT) && !/SIZE ' \+ k\.rongDoc/.test(fT), 'màn Thiết kế: dòng khổ trang ghi SIZE ĐÃ XOAY / GAP của in trực tiếp (v11.65: rong thay rongDoc — §5)');
+  ok(/__kiem: \{ khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep \}/.test(fT), 'export __kiem cho trang thử');
 
   console.log('\n=== 6. html2canvas: MỘT bộ nạp ở common.js; module.zalo uỷ quyền ===');
   ok(/^function napHtml2Canvas\(\) \{/m.test(fC) && /cdnjs\.cloudflare\.com\/ajax\/libs\/html2canvas\/1\.4\.1\/html2canvas\.min\.js/.test(fC) && !/unpkg|jsdelivr/.test(fC.slice(fC.indexOf('function napHtml2Canvas'))), 'common.js: napHtml2Canvas nạp từ cdnjs');
@@ -189,7 +211,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.64'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.65'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

@@ -10936,3 +10936,43 @@ chọn đúng khổ, Margins None, Scale 100, mẫu Hàng/trang 1.
 | 1 | Bấm 🖨️ In qua trình duyệt | toast nhắc "Khổ giấy = 40 × 30 mm … Margins: None, Scale: 100" |
 | 2 | Driver Stock 40 × 30 + Chrome đúng ba thứ | tem đúng cỡ, không trôi |
 | 3 | 🏷️ In trực tiếp sau khi Share máy in | như §139 |
+
+## §141. v11.65 — In trực tiếp: **Hướng Dọc / Ngang xoay cả trang**, mã vạch vẽ lên ảnh bằng chấm nguyên, hình "tem ra khỏi máy in" ở Thiết kế
+
+> Nguyen 30/12/2026: *"ok tôi đã cắm dây mạng vào máy in"* · *"máy in 192.168.1.7"* · *"khi chọn dọc, ngang thì tem cũng phải thay đổi theo,
+> đây không thấy thay đổi gì"* · *"đúng của tôi là in ngang"* + ảnh tem BarTender (ngang, chữ chạy theo cạnh dài) + ảnh cuộn 3 cột in trực
+> tiếp (đúng ô, không trôi, nhưng nội dung chỉ chiếm phần trên tem).
+
+**Đã kiểm thật với máy in**: quét LAN thấy HPRT ở `192.168.1.7:9100`, máy chủ QLNoiBo ở `192.168.1.66` cùng mạng; gửi một tem ZPL thử
+("QLNoiBo ZPL OK" + EAN-13 vạch 2 chấm) từ máy Nguyen ⇒ máy in ra đúng (ảnh). Đường ZPL qua TCP 9100 hoạt động với HPRT HT330.
+
+**Vì sao "không thấy thay đổi gì"**: v11.63 cố ý bỏ qua *Hướng trang in* khi in trực tiếp (coi là chuyện của driver). Với cuộn của anh, tem
+nằm NGANG so với chiều ra giấy ⇒ phải xoay cả trang 90° như BarTender "Landscape". v11.65 làm đúng điều đó, cùng chiều với đường trình
+duyệt (v11.37): *Ngang* = xoay −90°, *Ngang 180* = xoay +90°; SIZE gửi máy in là khổ **đã xoay** (`kho.rong × kho.cao`).
+
+**Mã vạch không còn gửi lệnh BARCODE** (v11.63) mà **vẽ thẳng lên ảnh** bằng JsBarcode trên canvas: vẽ lần 1 với 1 chấm / mô-đun để đo số
+mô-đun, lần 2 với vạch hẹp = số chấm nguyên lớn nhất vừa khối (căn giữa). Nét đều như máy in tự vẽ, lại xoay được cả trang và không
+phụ thuộc cú pháp BARCODE từng hãng (HPRT giả lập ZPL). Chữ dưới vạch, kể cả "/số màu", do JsBarcode vẽ. Khối hẹp quá (vạch 1 chấm =
+0,125 mm) ⇒ in xong báo: *nới khối ≥ 24 mm (2 chấm) hoặc ≥ 36 mm (3 chấm)*. `utils/temTruc.js` vẫn nhận `maVach` (trình duyệt gửi rỗng).
+
+**Màn Thiết kế**: dưới dòng "Khổ trang in" có hình **tem ra khỏi máy in** xoay theo Hướng (canvas sửa vẫn dọc để kéo thả); dòng khổ ghi
+"SIZE (đã xoay), GAP, xoay ±90°".
+
+**Bộ kiểm** `kiem_tem_in_truc_tiep.js`: `veMaVachCanvas` chạy thật với JsBarcode giả (EAN-13 khối 30 × 10 @203 ⇒ vẽ 2 lần, 95 mô-đun, vạch
+2 chấm, dx 25; Code 128 "…/2" 200 mô-đun trong 20 mm ⇒ 1 chấm), `xoayTrangCanvas` chạy thật với canvas giả (ngang: 896×176 ⇒ 176×896,
+translate(0, 896) + rotate −90°; ngang 180: đệm bội 8, rotate +90°; dọc ⇒ nguyên), inTrucTiep không gửi BARCODE, khổ đã xoay, cảnh
+báo khối hẹp, veXemHuong. Phép kiểm v11.63 về `chuRieng` / `maVachTrucTiep` đổi thành phép ngược (§5). `module.temnhan.js?v=11.65`.
+
+**Nguyen làm**: `.bat` → Ctrl+F5. ⚙️ Máy in tem: IP `192.168.1.7`, cổng 9100, **ZPL**, 203 dpi, Bật. Mẫu tem: đo tem thật trên cuộn (cạnh
+**ngang với chiều ra giấy** là Rộng), Hàng/trang 1, K.cách dọc = khe thật; chọn *Hướng trang in: Ngang*, nhìn hình "tem ra khỏi máy in"
+đúng chiều thì in thử 3 tem; ngược đầu thì *Ngang 180*. Khối mã vạch ≥ 24 mm.
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | Thiết kế › đổi Hướng Dọc ↔ Ngang | hình "tem ra khỏi máy in" xoay theo, dòng SIZE hoán chiều |
+| 2 | In trực tiếp 3 tem, Ngang | tem đúng chiều, đúng ô, không trôi |
+| 3 | Máy quét | đọc mã vạch, vạch đều |
+| 4 | Khối mã vạch 20 mm | in xong có cảnh báo "vạch 1 chấm" |
+
+**Giả định**: (a) chiều xoay "Ngang" = −90° như đường trình duyệt — ngược thì một lần đổi sang Ngang 180; (b) khổ tem anh tự đo, phần mềm
+không đoán từ ảnh; (c) GAP = K.cách dọc cho cả in ngang.

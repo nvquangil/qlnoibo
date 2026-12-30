@@ -219,11 +219,9 @@
         /* v11.63 — in trực tiếp (o.maVachTrong): máy in tự vẽ vạch bằng lệnh BARCODE nên trong ẢNH khối này
            để trống; chữ ghép "/số màu" (khác chuỗi mã hoá) máy in không in được dưới vạch ⇒ vẽ chữ đó vào ảnh.
            Khối xoay hoặc mã không hợp lệ vẫn vẽ SVG như thường. */
-        if (o.maVachTrong && !k.xoay && mv.hopLe) {
-          const chuRieng = k.hienSo !== 0 && mv.chuHien !== mv.maHoa;
-          return '<div style="' + chung + '">' + (chuRieng ? '<div style="position:absolute;left:0;right:0;bottom:0;height:' + Math.round(h * 0.28)
-            + 'px;display:flex;align-items:flex-end;justify-content:center;font-family:Arial,Helvetica,sans-serif;font-size:' + (so(k.cuChuPt) * (px / PX_MM)) + 'pt;">' + esc(mv.chuHien) + '</div>' : '') + '</div>';
-        }
+        /* v11.65: ảnh in trực tiếp để TRỐNG khối (kể cả khối xoay, kể cả chữ ghép "/số màu") — veMaVachLenTrang vẽ
+           vạch + chữ thẳng lên ảnh bằng JsBarcode với vạch hẹp = số chấm nguyên. */
+        if (o.maVachTrong && mv.hopLe) return '<div style="' + chung + '"></div>';
         return '<div style="' + chung + chon + keo + '"' + moc + '>' + svgMaVach(mv.maHoa, k, mv.chuHien) + '</div>';
       }
       if (k.loai === 'hopquy') {
@@ -1013,22 +1011,78 @@
           + veTemHtml(mau, d, { px: PX_MM, maVachTrong: true }) + '</div>';
       }).join('') + '</div>';
   }
-  /* Các khối mã vạch của một trang, toạ độ mm trong trang — máy in tự vẽ (lệnh BARCODE). */
-  function maVachTrucTiep(mau, nhom, kho) {
-    const ra = [];
+  /* v11.65 — MÃ VẠCH VẼ THẲNG LÊN ẢNH bằng JsBarcode trên canvas, bề rộng vạch hẹp = số chấm NGUYÊN (không qua SVG
+     co giãn): nét đều như máy in tự vẽ, xoay được cả trang (in ngang), và không phụ thuộc cú pháp BARCODE của từng
+     hãng (TSPL / ZPL / HPRT giả lập). Lần 1 vẽ với width 1 để ĐO số mô-đun (cv.width), lần 2 vẽ đúng bề rộng.
+     Chữ dưới vạch (kể cả chữ ghép "/số màu") cũng do JsBarcode vẽ (`text`). Trả null khi không vẽ được. */
+  function veMaVachCanvas(kh, mv, dpi) {
+    if (!window.JsBarcode) return null;
+    const Wd = Math.round(so(kh.rong) * dpi / 25.4), Hd = Math.round(so(kh.cao) * dpi / 25.4);
+    if (Wd < 8 || Hd < 8) return null;
+    const hienSo = kh.hienSo !== 0;
+    const chuCao = hienSo ? Math.round(dpi * 0.13) : 0;
+    const caoVach = Math.max(8, Hd - chuCao - Math.round(dpi * 0.01));
+    const noiDung = mv.laC128 ? String(mv.maHoa) : String(mv.maHoa).replace(/\D/g, '');
+    const tuyChon = { format: mv.laC128 ? 'CODE128' : 'EAN13', width: 1, height: caoVach, displayValue: hienSo, text: String(mv.chuHien),
+      font: 'Arial', fontSize: Math.max(12, Math.round(chuCao * 0.85)), textMargin: 0, margin: 0, flat: true, background: '#ffffff', lineColor: '#000000' };
+    const cv = document.createElement('canvas');
+    let modules = 0;
+    try {
+      /* Lần 1 TẮT chữ: có chữ thì canvas rộng theo chữ (13 số Arial 22 px ≈ 160 px > 95 mô-đun) ⇒ đo sai (đo thật 30/12). */
+      JsBarcode(cv, noiDung, Object.assign({}, tuyChon, { displayValue: false }));   // lần 1: 1 chấm / mô-đun ⇒ cv.width = số mô-đun
+      modules = cv.width;
+      tuyChon.width = Math.max(1, Math.min(6, Math.floor(Wd / modules)));
+      JsBarcode(cv, noiDung, tuyChon);                   // lần 2: đúng bề rộng vạch
+    } catch (e) { return null; }
+    return { cv, dx: Math.max(0, Math.floor((Wd - cv.width) / 2)), narrow: tuyChon.width, modules, Wd, Hd };
+  }
+  /* Vẽ mọi khối mã vạch của một trang lên canvas trang (g = context, toạ độ chấm). Trả danh sách cảnh báo khối hẹp. */
+  function veMaVachLenTrang(g, mau, nhom, kho, dpi) {
+    const canhBao = [];
     nhom.forEach((d, k) => {
       const vt = viTriTemMm(kho, k);
       (mau.khoi || []).forEach(kh => {
-        if (kh.loai !== 'barcode' || kh.xoay) return;
+        if (kh.loai !== 'barcode') return;
         const mv = noiDungMaVach(kh, d);
         if (!mv.hopLe) return;
-        ra.push({ x: vt.left + so(kh.x), y: vt.top + so(kh.y), rong: so(kh.rong), cao: so(kh.cao),
-          kieu: mv.laC128 ? '128' : 'EAN13', noiDung: mv.laC128 ? mv.maHoa : mv.maHoa.replace(/\D/g, ''),
-          /* máy in chỉ in được CHÍNH chuỗi mã hoá dưới vạch; chữ ghép "/số màu" đã vẽ vào ảnh (veTemHtml) */
-          hienSo: (kh.hienSo !== 0 && mv.chuHien === mv.maHoa) ? 1 : 0 });
+        const r = veMaVachCanvas(kh, mv, dpi);
+        if (!r) return;
+        const X = Math.round((vt.left + so(kh.x)) * dpi / 25.4), Y = Math.round((vt.top + so(kh.y)) * dpi / 25.4);
+        g.save();
+        if (kh.xoay) {   // khối xoay: quay quanh tâm khối, như transform:rotate của veTemHtml
+          g.translate(X + r.Wd / 2, Y + r.Hd / 2); g.rotate(so(kh.xoay) * Math.PI / 180); g.translate(-(X + r.Wd / 2), -(Y + r.Hd / 2));
+        }
+        g.drawImage(r.cv, X + r.dx, Y);
+        g.restore();
+        if (r.narrow < 2 && k === 0) canhBao.push('Khối mã vạch "' + (kh.id || '') + '" rộng ' + so(kh.rong) + ' mm chỉ đủ vạch 1 chấm (' + r.modules + ' mô-đun).');
       });
     });
-    return ra;
+    return canhBao;
+  }
+  /* Xoay cả trang theo Hướng trang in — cùng chiều với inHangLoat (trình duyệt): 'ngang' = rotate(−90°), 'ngang180' = rotate(+90°).
+     Trang xoay rộng = cao cũ (đệm lên bội của 8 — phần đệm trắng ở mép phải), cao = rộng cũ. 'doc' trả nguyên canvas. */
+  function xoayTrangCanvas(c2, huong) {
+    if (huong !== 'ngang' && huong !== 'ngang180') return c2;
+    const Wd = c2.width, Hd = c2.height;
+    const Wx = Math.ceil(Hd / 8) * 8, Hx = Wd;
+    const c3 = document.createElement('canvas'); c3.width = Wx; c3.height = Hx;
+    const g3 = c3.getContext('2d'); g3.fillStyle = '#fff'; g3.fillRect(0, 0, Wx, Hx);
+    if (huong === 'ngang') { g3.translate(0, Hx); g3.rotate(-Math.PI / 2); }   // góc trên-trái cũ xuống góc dưới-trái: cạnh trên thành cạnh trái
+    else { g3.translate(Hd, 0); g3.rotate(Math.PI / 2); }                       // cạnh trên thành cạnh phải
+    g3.drawImage(c2, 0, 0);
+    return c3;
+  }
+  /* v11.65 — màn Thiết kế: vẽ tem NHƯ LÚC RA KHỎI MÁY IN theo Hướng trang in (Nguyen: "chọn dọc, ngang thì tem cũng phải
+     thay đổi theo"). Canvas sửa vẫn để dọc cho dễ kéo thả; hình này chỉ để nhìn. */
+  function veXemHuong(k) {
+    const o = document.getElementById('tnXemHuong');
+    if (!o) return;
+    if (k.huong === 'doc') { o.innerHTML = ''; return; }
+    const px = PX_MM * 0.45, W = k.W * px, H = k.H * px;
+    const xoay = k.huong === 'ngang' ? 'left:0;top:' + W + 'px;transform:rotate(-90deg);transform-origin:0 0;' : 'left:' + H + 'px;top:0;transform:rotate(90deg);transform-origin:0 0;';
+    o.innerHTML = '<div style="font-size:11.5px;color:#5f6368;">Tem ra khỏi máy in (' + (k.huong === 'ngang' ? 'ngang, xoay −90°' : 'ngang 180, xoay +90°') + '): ' + k.H + ' × ' + k.W + ' mm</div>'
+      + '<div style="position:relative;width:' + H + 'px;height:' + W + 'px;border:1px dashed #9aa0a6;overflow:hidden;background:#fff;">'
+      + '<div style="position:absolute;width:' + W + 'px;height:' + H + 'px;' + xoay + '">' + veTemHtml(mauSua, DL_MAU_THU, { px: px }) + '</div></div>';
   }
   async function docCauHinhMayIn() { return (await apiGet(API + '/may-in')).data || {}; }
   async function hienMayIn() {
@@ -1057,13 +1111,15 @@
     hop.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;background:#fff;pointer-events:none;';
     document.body.appendChild(hop);
     let daGui = 0;
+    const canhBaoHep = [];   // v11.65: khối mã vạch hẹp quá ⇒ vạch 1 chấm — nói ra sau khi in
     try {
       const h2c = await window.napHtml2Canvas();
       let lo = [];
       const guiLo = async () => {
         if (!lo.length) return;
         tienDo('Đang gửi trang ' + (daGui + 1) + '–' + (daGui + lo.length) + ' / ' + nhom.length + ' tới máy in…');
-        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rongDoc, caoMm: kho.caoDoc, gapMm: kho.gD }, soBan: 1, trang: lo })).data || {};
+        /* v11.65: khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao của khoTrangIn — in ngang thì hoán chiều). */
+        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rong, caoMm: kho.cao, gapMm: kho.gD }, soBan: 1, trang: lo })).data || {};
         daGui += Number(kq.soTrang) || lo.length;
         lo = [];
       };
@@ -1075,13 +1131,17 @@
         /* Ép về đúng Wd × Hd (html2canvas làm tròn kích thước theo cách của nó; bề rộng phải chia hết cho 8). */
         const c2 = document.createElement('canvas'); c2.width = Wd; c2.height = Hd;
         const g = c2.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, Wd, Hd); g.drawImage(cv, 0, 0);
-        const b = gopBit(g.getImageData(0, 0, Wd, Hd).data, Wd, Hd);
-        lo.push({ rongByte: b.rongByte, cao: Hd, bits: base64Bytes(b.bits), maVach: maVachTrucTiep(mau, nhom[i], kho) });
+        /* v11.65: mã vạch vẽ thẳng lên ảnh (vạch = số chấm nguyên) rồi xoay cả trang theo Hướng trang in. */
+        veMaVachLenTrang(g, mau, nhom[i], kho, dpi).forEach(c => { if (canhBaoHep.indexOf(c) < 0) canhBaoHep.push(c); });
+        const cx = xoayTrangCanvas(c2, kho.huong);
+        const b = gopBit(cx.getContext('2d').getImageData(0, 0, cx.width, cx.height).data, cx.width, cx.height);
+        lo.push({ rongByte: b.rongByte, cao: cx.height, bits: base64Bytes(b.bits), maVach: [] });
         if (lo.length >= LO_TRANG) await guiLo();
       }
       await guiLo();
       closeModal();
-      toast('Đã gửi ' + daGui + ' trang (' + ds.length + ' tem) tới máy in ' + (cfg.moTa || '') + '.', 'success', 8000);
+      toast('Đã gửi ' + daGui + ' trang (' + ds.length + ' tem) tới máy in ' + (cfg.moTa || '') + (kho.huong !== 'doc' ? ' — in NGANG (xoay ' + (kho.huong === 'ngang' ? '−' : '+') + '90°), khổ ' + kho.rong + ' × ' + kho.cao + ' mm' : '') + '.', 'success', 8000);
+      if (canhBaoHep.length) toast('⚠️ ' + canhBaoHep.join(' ') + ' Vạch 1 chấm (0,125 mm) máy quét dễ đọc sai — nới khối mã vạch ≥ 24 mm (vạch 2 chấm) hoặc ≥ 36 mm (3 chấm).', 'info', 15000);
       /* Lệnh đã đi thẳng ra máy in — không có nút Huỷ như hộp thoại in của trình duyệt ⇒ đánh dấu luôn. */
       if (lenhDL && lenhDL.lenh && lenhDL.lenh.DonHangID) danhDauDaIn();
     } catch (e) {
@@ -1893,6 +1953,7 @@
       + '<option value="ngang"' + (mauSua.HuongTrang === 'ngang' ? ' selected' : '') + '>Ngang (Landscape)</option>'
       + '<option value="ngang180"' + (mauSua.HuongTrang === 'ngang180' ? ' selected' : '') + '>Ngang 180 (Landscape 180)</option></select></div>'
       + '<div id="tnKhoTrang" style="font-size:11.5px;color:#1a73e8;margin:-2px 0 6px 98px;"></div>'
+      + '<div id="tnXemHuong" style="margin:0 0 6px 98px;"></div>'
       + '<label style="font-size:12px;"><input type="checkbox" id="tnVien"' + (mauSua.VienTem ? ' checked' : '') + '> Vẽ viền ngoài</label>'
       + '</fieldset>';
     /* Tên mẫu nhận TỪNG PHÍM vào `mauSua` (gõ xong bấm thẳng 💾 Lưu cũng không mất chữ), nhưng chỉ
@@ -1919,7 +1980,10 @@
         : 'Khổ trang in: ' + k.rongDoc + ' × ' + k.caoDoc + ' mm (' + k.N + ' cột × ' + k.R + ' hàng = ' + k.moiTrang + ' tem / trang)'
           + (k.huong === 'doc' ? ' — đặt khổ giấy của máy in đúng số này.'
             : ' — in NGANG' + (k.huong === 'ngang180' ? ' 180' : '') + ': máy in nhận trang ' + k.rong + ' × ' + k.cao + ' mm (như BarTender: Page ' + k.rongDoc + ' × ' + k.caoDoc + ', Landscape, Rows ' + k.R + ' × Columns ' + k.N + ').');
-      o.textContent += ' · In trực tiếp máy in tem (v11.63): SIZE ' + k.rongDoc + ' × ' + k.caoDoc + ' mm, GAP ' + (k.gD || 2) + ' mm — không phụ thuộc driver.';
+      /* v11.65 (Nguyen 30/12: "khi chọn dọc, ngang thì tem cũng phải thay đổi theo"): in trực tiếp cũng xoay theo Hướng —
+         SIZE là khổ ĐÃ xoay, và vẽ thêm hình tem như lúc ra khỏi máy in. */
+      o.textContent += ' · In trực tiếp máy in tem: SIZE ' + k.rong + ' × ' + k.cao + ' mm, GAP ' + (k.gD || 2) + ' mm' + (k.huong !== 'doc' ? ', xoay ' + (k.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
+      veXemHuong(k);
     };
     capNhatKhoTrang();
     ganDoi('tnSoTem', nho((e) => { mauSua.SoTemMotHang = Math.max(1, parseInt(e.target.value, 10) || 1); capNhatKhoTrang(); }));
@@ -2274,5 +2338,5 @@
 
   window.ModuleTemNhan = { render, veTemHtml, giaTriKhoi,
     /* v11.63: cho bộ kiểm / trang thử — không phải API cho màn khác. */
-    __kiem: { khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, maVachTrucTiep, noiDungMaVach, inTrucTiep } };
+    __kiem: { khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep } };
 })();
