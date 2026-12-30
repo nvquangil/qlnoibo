@@ -87,9 +87,13 @@ async function coCotTenHoaDonSP(pool) {
    và `CoDongVai` nay chỉ còn ý nghĩa "màu này trùng tên một dòng vải" — KHÔNG còn nghĩa "gỡ xong sẽ
    tự hiện lại" (xem boMauKhoiLenh). */
 /* v11.77 (Nguyen 31/12: *"cần một mối nối màu vải ↔ màu thành phẩm khai ở Tem nhãn › Thông tin sản phẩm (một ô chọn cạnh mỗi màu)"*):
-   cột DonHangAnhMau.MauVaiID (migration_v945). Kho nhập ghi theo MÀU VẢI ở sổ Cắt, phiếu nhập / tem dùng MÀU THÀNH PHẨM — hai bộ
-   MauSacID, không đoán theo tên (§5). Chỉ cache khi ĐÃ có cột (chạy migration xong không phải restart). */
-let _coMV = false;
+   cột DonHangAnhMau.MauVaiID (migration_v945) — MỘT màu vải.
+   v11.78 (Nguyen 31/12: *"1 mầu có thể nối được 2 hoặc 3 mầu vải cắt … tích vào các mầu nối vào, mầu vải tích nối màu này rồi thì không
+   nối vào mầu khác nữa"*): bảng DonHangMauVai (migration_v946) — NHIỀU cặp (màu thành phẩm, màu vải) cho một lệnh, mỗi màu vải thuộc tối đa
+   MỘT màu thành phẩm; v946 chép mối nối của cột v945 sang bảng. ĐỌC: bảng (nếu có) › cột v945 (lùi); GHI: chỉ bảng.
+   Kho nhập ghi theo MÀU VẢI ở sổ Cắt, phiếu nhập / tem dùng MÀU THÀNH PHẨM — hai bộ MauSacID, không đoán theo tên (§5).
+   Chỉ cache khi ĐÃ có cột / bảng (chạy migration xong không phải restart). */
+let _coMV = false, _coBangMV = false;
 async function coCotMauVai(pool) {
   if (_coMV) return true;
   try {
@@ -97,6 +101,14 @@ async function coCotMauVai(pool) {
     _coMV = !!(r && r.c != null);
   } catch (e) { _coMV = false; }
   return _coMV;
+}
+async function coBangMauVai(pool) {
+  if (_coBangMV) return true;
+  try {
+    const r = (await pool.request().query("SELECT OBJECT_ID('dbo.DonHangMauVai', 'U') AS id")).recordset[0];
+    _coBangMV = !!(r && r.id != null);
+  } catch (e) { _coBangMV = false; }
+  return _coBangMV;
 }
 async function anhMauCuaLenh(pool, donHangId) {
   const id = parseInt(donHangId, 10);
@@ -123,19 +135,27 @@ async function anhMauCuaLenh(pool, donHangId) {
     OUTER APPLY (SELECT TOP 1 ct3.MauSacID FROM DonHangChiTietVai ct3
                  WHERE ct3.DonHangID = @id AND ct3.MauSacID = m.MauSacID AND ct3.Kieu = N'Chính') v2
     ORDER BY a.ThuTu, ms.TenMau`);
-  return r.recordset.map((x, i) => ({
-    MauSacID: Number(x.MauSacID), TenMau: x.TenMau,
-    LinkAnh: x.AnhLenh || x.AnhVai || null,
-    Nguon: x.AnhLenh ? 'lenh' : (x.AnhVai ? 'vai' : null),
-    ThuTu: x.ThuTuLenh != null ? Number(x.ThuTuLenh) : i,
-    /* KhaiOLenh = có dòng trong DonHangAnhMau. Từ v10.75 MỌI dòng trả về đều khai tay ⇒ luôn true;
-       giữ trường này để màn hình cũ không vỡ.
-       CoDongVai = màu này TRÙNG TÊN một dòng vải của lệnh. Từ v10.75 nó KHÔNG còn nghĩa "gỡ xong sẽ
-       tự hiện lại" (đã bỏ nhánh suy màu từ vải) — chỉ còn là thông tin tham khảo. */
-    KhaiOLenh: x.IDAnhMau != null,
-    CoDongVai: !!Number(x.CoDongVai),
-    MauVaiID: x.MauVaiID == null ? null : Number(x.MauVaiID)   // v11.77: màu vải đã nối (NULL = chưa)
-  }));
+  /* v11.78: MỘT màu thành phẩm nối NHIỀU màu vải — đọc bảng DonHangMauVai; chưa có bảng thì lùi về cột v945 (một màu). */
+  const theoTP = {};
+  (await lienKetMauVai(pool, id)).forEach(l => { (theoTP[l.MauSacID] = theoTP[l.MauSacID] || []).push(l.MauVaiID); });
+  return r.recordset.map((x, i) => {
+    const ms = Number(x.MauSacID);
+    const dsVai = theoTP[ms] || (x.MauVaiID == null ? [] : [Number(x.MauVaiID)]);
+    return {
+      MauSacID: ms, TenMau: x.TenMau,
+      LinkAnh: x.AnhLenh || x.AnhVai || null,
+      Nguon: x.AnhLenh ? 'lenh' : (x.AnhVai ? 'vai' : null),
+      ThuTu: x.ThuTuLenh != null ? Number(x.ThuTuLenh) : i,
+      /* KhaiOLenh = có dòng trong DonHangAnhMau. Từ v10.75 MỌI dòng trả về đều khai tay ⇒ luôn true;
+         giữ trường này để màn hình cũ không vỡ.
+         CoDongVai = màu này TRÙNG TÊN một dòng vải của lệnh. Từ v10.75 nó KHÔNG còn nghĩa "gỡ xong sẽ
+         tự hiện lại" (đã bỏ nhánh suy màu từ vải) — chỉ còn là thông tin tham khảo. */
+      KhaiOLenh: x.IDAnhMau != null,
+      CoDongVai: !!Number(x.CoDongVai),
+      MauVaiIDs: dsVai,                            // v11.78: các màu vải đã nối (rỗng = chưa)
+      MauVaiID: dsVai.length ? dsVai[0] : null     // tương thích v11.77 (màu vải đầu)
+    };
+  });
 }
 
 /* ------------------------------------------------------------------------------------------------
@@ -230,6 +250,17 @@ async function mauVaiCuaLenh(pool, donHangId) {
       if (st) (await rs.getCatMauList(pool, id, st) || []).forEach(m => ra.set(Number(m.MauSacID), { MauSacID: Number(m.MauSacID), TenMau: m.TenMau || '', tuCat: true }));
     }
   } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau o so Cat (chi con dong vai): ' + e.message); }
+  /* v11.78 (Nguyen 31/12, ảnh DH2612241 *"sao lại mờ không nối được"*): + màu mà công đoạn KHO NHẬP ĐÃ GHI của lệnh — chính là thứ phiếu
+     nhập cần nối tới; lệnh Cắt kiểu cũ không ra màu ở sổ Cắt / không khai dòng vải Chính thì vẫn có màu để nối. Cùng hàm qlsx dùng cho phiếu. */
+  try {
+    const Q = require('../routes/qlsx');
+    if (typeof Q.slKhoNhapTheoMauCuaLenh === 'function') {
+      const kn = await Q.slKhoNhapTheoMauCuaLenh(pool, id);
+      const idsKN = Object.keys(kn || {}).map(x => parseInt(x, 10)).filter(x => x > 0 && !ra.has(x));
+      if (idsKN.length) (await pool.request().query(`SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN (${idsKN.join(',')})`)).recordset
+        .forEach(x => ra.set(Number(x.MauSacID), { MauSacID: Number(x.MauSacID), TenMau: x.TenMau || '', tuCat: true }));
+    }
+  } catch (e) { console.error('[anhMauLenh mauVaiCuaLenh] khong doc duoc mau Kho nhap: ' + e.message); }
   (await pool.request().input('id', sql.Int, id).query(`
     SELECT DISTINCT ms.MauSacID, ms.TenMau
     FROM DonHangChiTietVai ct JOIN MauSac ms ON ms.MauSacID = ct.MauSacID
@@ -237,35 +268,104 @@ async function mauVaiCuaLenh(pool, donHangId) {
     .forEach(x => { const k = Number(x.MauSacID); if (!ra.has(k)) ra.set(k, { MauSacID: k, TenMau: x.TenMau || '', tuCat: false }); });
   return [...ra.values()].sort((a, b) => String(a.TenMau).localeCompare(String(b.TenMau), 'vi'));
 }
-async function datMauVaiChoMau(pool, donHangId, mauSacId, mauVaiId) {
+/* Mọi cặp (màu thành phẩm, màu vải) ĐÃ KHAI của một lệnh — từ bảng v946; chưa có bảng thì từ cột v945 (mỗi màu tối đa một). */
+async function lienKetMauVai(pool, donHangId) {
+  const id = parseInt(donHangId, 10);
+  if (!(id > 0) || !(await coBang(pool))) return [];
+  if (await coBangMauVai(pool)) {
+    return (await pool.request().input('id', sql.Int, id).query('SELECT MauSacID, MauVaiID FROM DonHangMauVai WHERE DonHangID = @id ORDER BY ID')).recordset
+      .map(r => ({ MauSacID: Number(r.MauSacID), MauVaiID: Number(r.MauVaiID) }));
+  }
+  if (await coCotMauVai(pool)) {
+    return (await pool.request().input('id', sql.Int, id).query('SELECT MauSacID, MauVaiID FROM DonHangAnhMau WHERE DonHangID = @id AND MauVaiID IS NOT NULL')).recordset
+      .map(r => ({ MauSacID: Number(r.MauSacID), MauVaiID: Number(r.MauVaiID) }));
+  }
+  return [];
+}
+/* v11.78: GHI danh sách màu vải của MỘT màu thành phẩm (thay cả bộ: xoá rồi chèn trong một transaction). Rỗng = bỏ nối hết.
+   Nhận mảng, hoặc một giá trị (tương thích v11.77). Chỉ ghi vào bảng v946 — không ghi cột v945 nữa.
+   🔴 Mỗi màu vải thuộc tối đa MỘT màu thành phẩm của lệnh (Nguyen: "mầu vải tích nối màu này rồi thì không nối vào mầu khác nữa") —
+   gác ở đây, màn hình chỉ làm mờ. Màu vải chính là một màu thành phẩm KHÁC của lệnh (nối ngầm) cũng không nối được. */
+async function datMauVaiChoMau(pool, donHangId, mauSacId, mauVaiIds) {
   const id = parseInt(donHangId, 10), ms = parseInt(mauSacId, 10);
   if (!(id > 0) || !(ms > 0)) throw new Error('Thiếu lệnh hoặc màu.');
   if (!(await coBang(pool))) throw new Error('Chưa chạy database\\migration_v918.sql (bảng DonHangAnhMau).');
-  if (!(await coCotMauVai(pool))) throw new Error('Chưa chạy database\\migration_v945.sql (cột DonHangAnhMau.MauVaiID) — chưa nối được màu vải.');
-  const v = mauVaiId == null || mauVaiId === '' ? null : parseInt(mauVaiId, 10);
-  if (v != null && !(v > 0)) throw new Error('Màu vải không hợp lệ.');
-  if (v != null && !(await mauVaiCuaLenh(pool, id)).some(x => x.MauSacID === v)) throw new Error('Màu vải này không thuộc lệnh (không có ở sổ Cắt lẫn dòng vải Chính).');
-  const r = await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms).input('v', sql.Int, v)
-    .query('UPDATE DonHangAnhMau SET MauVaiID = @v, UpdatedAt = SYSDATETIME() WHERE DonHangID = @d AND MauSacID = @m');
-  if (!((r.rowsAffected && r.rowsAffected[0]) || 0)) throw new Error('Màu này không có trong danh sách màu của lệnh.');
-  return { mauSacId: ms, mauVaiId: v };
+  if (!(await coBangMauVai(pool))) throw new Error('Chưa chạy database\\migration_v946.sql (bảng DonHangMauVai) — chưa nối được màu vải.');
+  const vao = Array.isArray(mauVaiIds) ? mauVaiIds : (mauVaiIds == null || mauVaiIds === '' ? [] : [mauVaiIds]);
+  const ds = [...new Set(vao.map(v => parseInt(v, 10)).filter(v => v > 0))];
+  if (ds.length !== vao.filter(v => v != null && v !== '').length) throw new Error('Màu vải không hợp lệ.');
+  const cuaLenh = new Map((await mauVaiCuaLenh(pool, id)).map(x => [x.MauSacID, x.TenMau]));
+  const tenVai = (v) => cuaLenh.get(v) || ('#' + v);
+  const la = ds.filter(v => !cuaLenh.has(v));
+  if (la.length) throw new Error('Màu vải ' + la.map(tenVai).join(', ') + ' không thuộc lệnh (không có ở sổ Cắt, Kho nhập lẫn dòng vải Chính).');
+  const tpKhac = (await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms)
+    .query('SELECT MauSacID, TenMau FROM DonHangAnhMau a JOIN MauSac s ON s.MauSacID = a.MauSacID WHERE a.DonHangID = @d AND a.MauSacID <> @m')).recordset;
+  if (!tpKhac.length && !(await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms).query('SELECT TOP 1 1 AS x FROM DonHangAnhMau WHERE DonHangID = @d AND MauSacID = @m')).recordset[0])
+    throw new Error('Màu này không có trong danh sách màu của lệnh.');
+  const chinhNo = ds.filter(v => tpKhac.some(t => Number(t.MauSacID) === v));
+  if (chinhNo.length) throw new Error('Màu vải ' + chinhNo.map(tenVai).join(', ') + ' chính là một màu thành phẩm khác của lệnh (đã nối ngầm) — không nối thêm được.');
+  const giu = (await pool.request().input('d', sql.Int, id).input('m', sql.Int, ms).query(`
+    SELECT v.MauVaiID, s.TenMau FROM DonHangMauVai v JOIN MauSac s ON s.MauSacID = v.MauSacID
+    WHERE v.DonHangID = @d AND v.MauSacID <> @m`)).recordset;
+  const trung = ds.filter(v => giu.some(g => Number(g.MauVaiID) === v));
+  if (trung.length) throw new Error('Màu vải ' + trung.map(tenVai).join(', ') + ' đã nối với màu ' + [...new Set(giu.filter(g => trung.includes(Number(g.MauVaiID))).map(g => g.TenMau))].join(', ') + ' — bỏ nối ở đó trước.');
+  const tran = new sql.Transaction(pool);
+  await tran.begin();
+  try {
+    await new sql.Request(tran).input('d', sql.Int, id).input('m', sql.Int, ms).query('DELETE FROM DonHangMauVai WHERE DonHangID = @d AND MauSacID = @m');
+    for (const v of ds) {
+      await new sql.Request(tran).input('d', sql.Int, id).input('m', sql.Int, ms).input('v', sql.Int, v)
+        .query('INSERT INTO DonHangMauVai (DonHangID, MauSacID, MauVaiID) VALUES (@d, @m, @v)');
+    }
+    await tran.commit();
+  } catch (e) { try { await tran.rollback(); } catch (e2) { /* đã kết thúc */ } throw e; }
+  return { mauSacId: ms, mauVaiIds: ds };
 }
-/* Bản đồ cho phiếu nhập kho: { coCot, mauVai: { MauSacID thành phẩm → MauSacID vải }, tenMauVai: { MauSacID vải → tên } }.
-   Nối NGẦM khi màu thành phẩm chính là một màu vải của lệnh. */
-async function noiMauVai(pool, donHangId) {
+/* v11.78: GOM NHÓM — một màu thành phẩm nối nhiều màu vải ⇒ đơn vị so sánh là NHÓM liên thông (union-find) của các màu nối với nhau
+   (mỗi màu vải chỉ thuộc một màu thành phẩm nên nhóm = màu thành phẩm + các màu vải của nó; dữ liệu cũ lỡ chung màu vải vẫn gom đúng).
+   Nút 'tp:ID' (thành phẩm) và 'vai:ID' (vải); màu thành phẩm CHÍNH LÀ một màu vải (chép từ vải) nối ngầm tp:X–vai:X.
+   Hàm thuần (không CSDL) — bộ kiểm chạy thật. */
+function nhomHoa(tpIds, vaiIds, lienKet) {
+  const cha = new Map();
+  const them = (k) => { if (!cha.has(k)) cha.set(k, k); };
+  const tim = (k) => { while (cha.get(k) !== k) { cha.set(k, cha.get(cha.get(k))); k = cha.get(k); } return k; };
+  const noi = (a, b) => { them(a); them(b); const ra = tim(a), rb = tim(b); if (ra !== rb) cha.set(ra, rb); };
+  const vaiSet = new Set((vaiIds || []).map(Number));
+  (tpIds || []).forEach(id => them('tp:' + Number(id)));
+  vaiSet.forEach(id => them('vai:' + id));
+  (lienKet || []).forEach(l => noi('tp:' + Number(l.MauSacID), 'vai:' + Number(l.MauVaiID)));
+  (tpIds || []).forEach(id => { if (vaiSet.has(Number(id))) noi('tp:' + Number(id), 'vai:' + Number(id)); });
+  const comp = new Map();
+  for (const k of cha.keys()) {
+    const r = tim(k);
+    if (!comp.has(r)) comp.set(r, { tp: [], vai: [] });
+    const [loai, id] = k.split(':');
+    comp.get(r)[loai].push(Number(id));
+  }
+  const nhomDs = [], nhomTP = {}, nhomVai = {};
+  for (const c of comp.values()) {
+    if (!c.vai.length) continue;   // màu thành phẩm chưa nối gì ⇒ không thuộc nhóm nào
+    c.tp.sort((a, b) => a - b); c.vai.sort((a, b) => a - b);
+    const id = 'n' + c.vai[0];
+    nhomDs.push({ id, tp: c.tp, vai: c.vai });
+    c.tp.forEach(x => { nhomTP[x] = id; });
+    c.vai.forEach(x => { nhomVai[x] = id; });
+  }
+  return { nhomDs, nhomTP, nhomVai };
+}
+/* Bản đồ cho phiếu nhập kho: { coBang, coCot, lienKet, tenMauVai, nhomDs, nhomTP, nhomVai }. `vaiThem` = thêm màu vải (vd các
+   màu Kho nhập đã ghi) làm nút, để màu thành phẩm trùng MauSacID với chúng vẫn nối ngầm dù sổ Cắt không đọc được. */
+async function noiMauVai(pool, donHangId, vaiThem) {
   const id = parseInt(donHangId, 10);
-  const ra = { coCot: await coCotMauVai(pool), mauVai: {}, tenMauVai: {} };
+  const ra = { coBang: await coBangMauVai(pool), coCot: await coCotMauVai(pool), lienKet: [], tenMauVai: {}, nhomDs: [], nhomTP: {}, nhomVai: {} };
   if (!(id > 0) || !(await coBang(pool))) return ra;
   const vai = await mauVaiCuaLenh(pool, id);
-  const vaiIds = new Set(vai.map(v => v.MauSacID));
   vai.forEach(v => { ra.tenMauVai[v.MauSacID] = v.TenMau; });
-  const rows = (await pool.request().input('id', sql.Int, id)
-    .query(`SELECT MauSacID, ${ra.coCot ? 'MauVaiID' : 'CAST(NULL AS INT) AS MauVaiID'} FROM DonHangAnhMau WHERE DonHangID = @id`)).recordset;
-  rows.forEach(r => {
-    const ms = Number(r.MauSacID);
-    if (r.MauVaiID != null) ra.mauVai[ms] = Number(r.MauVaiID);
-    else if (vaiIds.has(ms)) ra.mauVai[ms] = ms;   // chép từ vải ⇒ nối ngầm
-  });
+  const vaiIds = new Set(vai.map(v => v.MauSacID));
+  (vaiThem || []).forEach(v => { const n = parseInt(v, 10); if (n > 0) vaiIds.add(n); });
+  const tpIds = (await pool.request().input('id', sql.Int, id).query('SELECT MauSacID FROM DonHangAnhMau WHERE DonHangID = @id')).recordset.map(r => Number(r.MauSacID));
+  ra.lienKet = await lienKetMauVai(pool, id);
+  Object.assign(ra, nhomHoa(tpIds, [...vaiIds], ra.lienKet));
   return ra;
 }
 
@@ -377,5 +477,6 @@ module.exports = {
   themMauChoLenh, boMauKhoiLenh,  // v10.52
   chepMauTuVai,                   // v10.75
   coChoNullLinkAnh, LOI_V924,     // v10.55 — gác migration_v924
-  coCotMauVai, mauVaiCuaLenh, datMauVaiChoMau, noiMauVai   // v11.77 — mối nối màu thành phẩm ↔ màu vải
+  coCotMauVai, mauVaiCuaLenh, datMauVaiChoMau, noiMauVai,  // v11.77 — mối nối màu thành phẩm ↔ màu vải
+  coBangMauVai, lienKetMauVai, nhomHoa                      // v11.78 — một màu nối nhiều màu vải, gom nhóm
 };

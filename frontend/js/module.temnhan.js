@@ -1346,10 +1346,30 @@
       + '<div id="tmDs"><div class="empty-hint">Đang tải...</div></div>'
       + '<div class="modal-actions"><button type="button" class="btn secondary" id="tmDong">Đóng</button></div>');
     const oDs = m.querySelector('#tmDs'), oTen = m.querySelector('#tmTen');
-    let ds = [], dsVai = [], coCotMauVai = null;   // v11.77: màu vải của lệnh + cờ cột MauVaiID
+    let ds = [], dsVai = [], coCotMauVai = null, coBangMauVai = null;   // v11.77: màu vải của lệnh + cờ cột; v11.78: cờ bảng DonHangMauVai
 
-    /* v11.77: màu vải đang nối của một màu thành phẩm — đã khai thì lấy, chưa khai mà chính nó là màu vải (chép từ vải) thì nối ngầm. */
-    const vaiChon = (x) => x.MauVaiID != null ? x.MauVaiID : (dsVai.some(v => Number(v.MauSacID) === Number(x.MauSacID)) ? x.MauSacID : '');
+    /* v11.78 (Nguyen 31/12: "1 mầu nối được nhiều mầu vải cắt: chọn mầu rồi tích vào các mầu nối vào, mầu vải tích nối màu này rồi thì
+       không nối vào mầu khác nữa"): ô của mỗi màu thành phẩm = dãy ô TÍCH các màu vải của lệnh; màu vải đã thuộc màu khác thì MỜ và ghi
+       tên màu đang giữ; màu thành phẩm chính là một màu vải (chép từ vải) thì tích sẵn, không bỏ được ("chính nó"). */
+    const vaiDaNoi = (x) => Array.isArray(x.MauVaiIDs) ? x.MauVaiIDs.map(Number) : (x.MauVaiID != null ? [Number(x.MauVaiID)] : []);
+    const laChinhNo = (x) => dsVai.some(v => Number(v.MauSacID) === Number(x.MauSacID));
+    const timVai = (id) => dsVai.find(v => Number(v.MauSacID) === Number(id)) || { MauSacID: Number(id), TenMau: '#' + id };
+    /* Màu thành phẩm KHÁC đang giữ một màu vải (đã tích, hoặc chính nó là màu vải đó) — để làm mờ ở màu đang xét. */
+    const aiGiu = (x, vaiId) => { const o = ds.find(y => Number(y.MauSacID) !== Number(x.MauSacID) && (vaiDaNoi(y).includes(Number(vaiId)) || Number(y.MauSacID) === Number(vaiId))); return o ? o.TenMau : null; };
+    const oVaiHtml = (x) => {
+      const da = vaiDaNoi(x);
+      return '<div style="display:flex;flex-wrap:wrap;gap:2px 10px;">' + dsVai.map(v => {
+        const id = Number(v.MauSacID);
+        const chinhNo = laChinhNo(x) && id === Number(x.MauSacID);
+        const checked = chinhNo || da.includes(id);
+        const giu = checked ? null : aiGiu(x, id);
+        return '<label style="font-size:12px;white-space:nowrap;cursor:pointer;' + (giu ? 'color:#9aa0a6;cursor:not-allowed;' : '') + '" title="'
+          + (chinhNo ? 'Chính màu này (chép từ vải) — luôn nối' : (giu ? 'Đã nối với màu ' + esc(giu) + ' — bỏ tích ở đó trước' : 'Tích để nối màu vải này')) + '">'
+          + '<input type="checkbox" class="tm-vai-tick" data-ms="' + x.MauSacID + '" data-vai="' + id + '"' + (checked ? ' checked' : '') + (chinhNo || giu ? ' disabled' : '') + '> '
+          + esc(v.TenMau) + (v.tuCat ? '' : ' <span style="color:#5f6368;">(dòng vải)</span>') + (chinhNo ? ' <span style="color:#5f6368;font-size:11px;">(chính nó)</span>' : '')
+          + (giu ? ' <span style="font-size:11px;">(' + esc(giu) + ')</span>' : '') + '</label>';
+      }).join('') + '</div>';
+    };
     const ve = () => {
       /* 🔴 v10.75: MỌI dòng ở đây đều là màu khai tay ⇒ gỡ được hết, không còn ổ khoá nào.
          Cột cuối giờ nói ẢNH lấy từ đâu (ảnh cây vải vẫn dùng làm ảnh gợi ý), không phải MÀU từ đâu.
@@ -1368,12 +1388,9 @@
           + '<td style="font-size:11.5px;color:#5f6368;">' + (x.Nguon === 'lenh' ? 'ảnh của màu (Ghi sản lượng)'
             : (x.Nguon === 'vai' ? 'ảnh cây vải (gợi ý)' : 'chưa có ảnh'))
           + (x.CoDongVai ? ' · trùng dòng vải' : '') + '</td>'
-          + '<td>' + (coCotMauVai === false
-            ? '<span style="color:#b06000;font-size:11.5px;" title="Chạy database\\migration_v945.sql trên máy chủ">chưa có cột — chạy migration_v945</span>'
-            : '<select class="tm-vai" data-ms="' + x.MauSacID + '" style="width:100%;font-size:12px;"' + (dsVai.length ? '' : ' disabled title="Lệnh chưa có màu vải nào (chưa ghi Cắt, chưa khai dòng vải Chính)"') + '>'
-              + '<option value="">— chưa nối —</option>'
-              + dsVai.map(v => '<option value="' + v.MauSacID + '"' + (String(vaiChon(x)) === String(v.MauSacID) ? ' selected' : '') + '>' + esc(v.TenMau) + (v.tuCat ? '' : ' (dòng vải)') + '</option>').join('')
-              + '</select>') + '</td>'
+          + '<td>' + (coBangMauVai === false
+            ? '<span style="color:#b06000;font-size:11.5px;" title="Chạy database\\migration_v946.sql trên máy chủ">chưa có bảng — chạy migration_v946</span>'
+            : (dsVai.length ? oVaiHtml(x) : '<span style="color:#8a8a8a;font-size:11.5px;" title="Lệnh chưa ghi Cắt / Kho nhập và chưa khai dòng vải Chính nên chưa có màu vải để nối">lệnh chưa có màu vải</span>')) + '</td>'
           + '<td style="text-align:center;">'
           + '<button type="button" class="btn small secondary tm-bo" data-ms="' + x.MauSacID + '" title="Gỡ màu khỏi lệnh">✕</button>'
           + '</td></tr>').join('')
@@ -1381,17 +1398,22 @@
             + 'hoặc bấm <b>⤓ Chép màu từ vải của lệnh xuống</b>.</td></tr>')
         + '</tbody></table>';
       oDs.querySelectorAll('.tm-bo').forEach(b => b.addEventListener('click', () => boMau(b.dataset.ms)));
-      oDs.querySelectorAll('.tm-vai').forEach(s => s.addEventListener('change', () => noiVai(s.dataset.ms, s.value, s)));
+      oDs.querySelectorAll('.tm-vai-tick').forEach(c => c.addEventListener('change', () => {
+        const x = ds.find(y => Number(y.MauSacID) === Number(c.dataset.ms)) || {};
+        const id = Number(c.dataset.vai), da = vaiDaNoi(x);
+        noiVai(c.dataset.ms, c.checked ? da.concat(da.includes(id) ? [] : [id]) : da.filter(v => v !== id), c);
+      }));
     };
-    /* v11.77: ghi mối nối qua PUT …/mau/:ms/mau-vai (rỗng = bỏ nối). Máy chủ gác: cột chưa có / màu vải không thuộc lệnh. */
-    const noiVai = async (msId, vaiId, sel) => {
-      sel.disabled = true;
+    /* v11.77/v11.78: ghi CẢ BỘ màu vải của một màu qua PUT …/mau/:ms/mau-vai { mauVaiIds } (rỗng = bỏ nối hết). Máy chủ gác: bảng chưa có /
+       màu vải không thuộc lệnh / màu vải đã thuộc màu khác. */
+    const noiVai = async (msId, dsVaiMoi, nut) => {
+      if (nut) nut.disabled = true;
       try {
-        const kq = (await apiPut(API + '/ttsp/' + donHangID + '/mau/' + msId + '/mau-vai', { mauVaiId: vaiId || null })).data || {};
+        const kq = (await apiPut(API + '/ttsp/' + donHangID + '/mau/' + msId + '/mau-vai', { mauVaiIds: dsVaiMoi })).data || {};
         ds = kq.mau || ds;
         const x = ds.find(y => Number(y.MauSacID) === Number(msId)) || {};
-        const v = dsVai.find(y => Number(y.MauSacID) === Number(vaiId));
-        toast((x.TenMau || 'Màu') + (v ? ' ↔ màu vải ' + v.TenMau : ': đã bỏ nối màu vải') + '. Phiếu nhập kho sẽ đối chiếu Kho nhập theo màu này.', 'success', 5000);
+        const ten = (kq.mauVaiIds || dsVaiMoi || []).map(id => timVai(id).TenMau);
+        toast((x.TenMau || 'Màu') + (ten.length ? ' ↔ màu vải ' + ten.join(' + ') : ': đã bỏ nối màu vải') + '. Phiếu nhập kho đối chiếu Kho nhập theo nhóm này.', 'success', 5000);
       } catch (e) { toast(e.message, 'error', 9000); }
       ve();
     };
@@ -1412,6 +1434,7 @@
         const d = (await apiGet(API + '/ttsp/' + donHangID + '/mau')).data || {};
         ds = d.mau || [];
         dsVai = d.mauVai || []; coCotMauVai = d.coCotMauVai === undefined ? null : !!d.coCotMauVai;   // v11.77
+        coBangMauVai = d.coBangMauVai === undefined ? null : !!d.coBangMauVai;   // v11.78: máy chủ cũ (không có cờ) ⇒ null ⇒ vẫn vẽ ô
         if (d.coBang === false) {
           oDs.innerHTML = '<div class="empty-hint" style="color:#c0392b;text-align:left;">Chưa chạy <b>database\\migration_v918.sql</b> — chưa khai màu được.</div>';
           khoaVi('Chưa chạy <b>database\\migration_v918.sql</b> (bảng DonHangAnhMau).');

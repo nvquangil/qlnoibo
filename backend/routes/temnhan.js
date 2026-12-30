@@ -137,13 +137,16 @@ router.get('/ttsp/:id/mau', XEM, ah(async (req, res) => {
     coNull: await AM.coChoNullLinkAnh(pool),
     /* v11.77: màu vải của lệnh (sổ Cắt ∪ dòng vải Chính) cho ô chọn "Màu vải" cạnh mỗi màu + cờ cột (chưa chạy v945 thì khoá ô). */
     mauVai: await AM.mauVaiCuaLenh(pool, req.params.id),
-    coCotMauVai: await AM.coCotMauVai(pool)
+    coCotMauVai: await AM.coCotMauVai(pool),
+    coBangMauVai: await AM.coBangMauVai(pool)   // v11.78: bảng DonHangMauVai (migration_v946) — chưa có thì khoá ô nối
   } });
 }));
-/* v11.77 (Nguyen 31/12): nối MỘT màu thành phẩm với MỘT màu vải (mauVaiId rỗng = bỏ nối). Luật + gác ở utils/anhMauLenh.datMauVaiChoMau. */
+/* v11.77 (Nguyen 31/12): nối màu thành phẩm với màu vải. v11.78: NHIỀU màu vải — body { mauVaiIds: [...] } (rỗng = bỏ nối hết);
+   vẫn nhận { mauVaiId } đơn của bản cũ. Luật + gác (mỗi màu vải một màu thành phẩm) ở utils/anhMauLenh.datMauVaiChoMau. */
 router.put('/ttsp/:id/mau/:mauSacID/mau-vai', SUA, ah(async (req, res) => {
   const pool = await getPool();
-  const kq = await AM.datMauVaiChoMau(pool, req.params.id, req.params.mauSacID, (req.body || {}).mauVaiId);
+  const b = req.body || {};
+  const kq = await AM.datMauVaiChoMau(pool, req.params.id, req.params.mauSacID, b.mauVaiIds !== undefined ? b.mauVaiIds : b.mauVaiId);
   res.json({ success: true, data: Object.assign(kq, { mau: await AM.anhMauCuaLenh(pool, req.params.id) }) });
 }));
 router.post('/ttsp/:id/mau', SUA, ah(async (req, res) => {

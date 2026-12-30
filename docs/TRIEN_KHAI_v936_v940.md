@@ -11320,4 +11320,47 @@ NK260368 (Xem) / Lập phiếu chọn DH2611145.
 **Giả định để anh bác**: (1) mối nối theo **lệnh** (cùng tên màu thành phẩm ở lệnh khác phải nối lại — vì màu vải mỗi lệnh khác); (2) một màu thành
 phẩm nối **một** màu vải; nhiều màu thành phẩm cùng một màu vải thì gộp khi so; (3) không tự gợi ý theo tên.
 
-Bản v11.77: **chưa đẩy GitHub** (quy ước 30/12).
+Bản v11.77: **chưa đẩy GitHub** (quy ước 30/12). **Giả định (2) bị bác ngay (§154)**: một màu thành phẩm nối được 2–3 màu vải.
+
+## §154. v11.78 — **Một màu thành phẩm nối NHIỀU màu vải** (tích chọn), mỗi màu vải thuộc **một** màu; bảng `DonHangMauVai` (migration_v946); đối chiếu theo **nhóm**
+
+> Nguyen 31/12/2026 (ảnh 🎨 Màu DH2612249: Đen = Đen + Đen 02): *"1 mầu có thể nối được 2 hoặc 3 mầu vải cắt"*; (ảnh DH2612241, ô chọn mờ) *"sao lại mờ
+> không nối được"*; rồi chốt cách làm: *"1 mầu nối được nhiều mầu vải cắt: chọn mầu rồi tích vào các mầu nối vào, mầu vải tích nối màu này rồi thì không
+> nối vào mầu khác nữa"*.
+
+**Phân tích.** (a) Quan hệ 1–N ⇒ cột đơn `DonHangAnhMau.MauVaiID` (v945) không đủ, cần **bảng nối** `DonHangMauVai (DonHangID, MauSacID, MauVaiID)`;
+v945 vừa chạy sáng nay ⇒ v946 **chép** mối nối đã khai từ cột sang bảng, **không xoá cột** (mã không ghi cột nữa, đọc lùi khi chưa có bảng).
+(b) "Mờ không nối được": ô chọn của v11.77 bị khoá khi lệnh **không ra màu vải nào** — DH2612241 sổ Cắt không đọc ra màu và không khai dòng vải Chính.
+Thêm nguồn thứ ba: **màu mà công đoạn Kho nhập đã ghi** (cùng hàm `slKhoNhapTheoMauCuaLenh` của phiếu) — đó mới là thứ cần nối tới. (c) Mỗi màu vải
+thuộc tối đa **một** màu thành phẩm: màn hình làm mờ + ghi tên màu đang giữ, máy chủ chặn (kể cả nối ngầm). (d) Đơn vị so sánh = **nhóm** liên thông
+(`anhMauLenh.nhomHoa`, union-find thuần): Kho nhập của nhóm = Σ màu vải trong nhóm ("Đen" nối Đen + Đen 02 ⇒ KN = KN(Đen) + KN(Đen 02)).
+
+**Sản phẩm.**
+- `database/migration_v946.sql`: tạo bảng (UNIQUE lệnh+màu+vải, cascade theo lệnh, FK MauSac ×2), chép từ cột v945 (chạy lại không nhân đôi).
+- `utils/anhMauLenh.js`: `coBangMauVai`, `lienKetMauVai` (bảng › lùi cột v945), `anhMauCuaLenh` trả `MauVaiIDs` (mảng) + `MauVaiID` (tương thích),
+  `mauVaiCuaLenh` += màu Kho nhập đã ghi, `datMauVaiChoMau(pool, lệnh, màu, mảng)` thay cả bộ trong transaction + **chặn màu vải đã thuộc màu khác**,
+  `nhomHoa` (thuần, bộ kiểm chạy thật), `noiMauVai` trả `nhomDs / nhomTP / nhomVai`.
+- `routes/temnhan.js`: GET kèm `coBangMauVai`; PUT nhận `{ mauVaiIds: [...] }` (vẫn nhận `mauVaiId` đơn).
+- `module.temnhan.js?v=11.78` 🎨 Màu: ô "Màu vải (Cắt)" = **dãy ô tích** các màu vải của lệnh; tích/bỏ tích là ghi ngay; màu vải đã thuộc màu khác
+  **mờ** + ghi "(tên màu đang giữ)"; màu chép từ vải tích sẵn "(chính nó)". Lệnh không có màu vải ⇒ ghi "lệnh chưa có màu vải" (không còn ô mờ khó hiểu).
+  Chưa chạy v946 ⇒ "chưa có bảng — chạy migration_v946".
+- `routes/nhapkho.js` + `module.nhapkho.js?v=11.78`: `doiChieu` theo nhóm (`nhomDs` = { id, ten "Đen + Đen 02", knTong }); dòng phiếu so với Kho nhập của
+  nhóm; tóm tắt liệt kê theo nhóm; màu Kho nhập chưa ai nối vẫn liệt kê riêng. Máy chủ cũ (không `nhomDs`) ⇒ màn hình lùi về từng màu như v11.76.
+- Bộ kiểm `kiem_vi_tri_kho.js` mục 8c (+ chạy thật `nhomHoa`; lật các phép v11.77 đổi hành vi — §5). `kiem_cot_migration` +1 dòng v946.
+
+**Nguyen làm**: (1) `.bat`; (2) `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\migration_v946.sql` (chép luôn mối nối đã khai bằng v945);
+(3) `pm2 restart qlnoibo`; (4) Ctrl+F5 → 🎨 Màu DH2612249: dòng Đen tích "Đen" và "Đen 02"; DH2612241: giờ có ô tích (màu Kho nhập đã ghi).
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| 🎨 Màu DH2612249, dòng Đen tích Đen rồi Đen 02 | toast *"Đen ↔ màu vải Đen + Đen 02"*; ở các dòng khác, Đen / Đen 02 **mờ** và ghi "(Đen)"; mở lại vẫn giữ |
+| Bỏ tích Đen 02 ở dòng Đen | dòng khác lại tích được Đen 02 |
+| DH2612241 (hôm qua mờ) | có ô tích theo các màu Kho nhập đã ghi của lệnh |
+| Phiếu nhập kho lệnh DH2612249 | dòng Đen: KN = KN(Đen) + KN(Đen 02), ghi "(Đen + Đen 02)"; tóm tắt *"Đen + Đen 02 N (phiếu … ⇒ …)"* |
+| Mối nối đã khai bằng v945 (DH2611145) | sau v946 vẫn còn (đã chép sang bảng) |
+| Chưa chạy v946 | 🎨 Màu ghi "chưa có bảng"; phiếu vẫn dùng mối nối cũ ở cột v945 (đọc lùi) |
+
+**Giả định để anh bác**: (1) lệnh **không cắt ở nhà** (Kho nhập ghi theo màu thành phẩm) thì không cần nối — hai hệ màu trùng nhau, phiếu tự so theo dòng;
+(2) cột v945 để nguyên, không còn ghi; (3) không gợi ý theo tên.
+
+Bản v11.78: **chưa đẩy GitHub**.
