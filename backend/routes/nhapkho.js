@@ -49,6 +49,10 @@ const { slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon } = require('../utils/slNha
    form Ghi tiến độ); (b) phiếu nhập kho sinh thẻ kho xong thì chép vị trí kho ghi ở công đoạn Kho nhập của lệnh sang.
    Cả hai CÓ GÁC: thiếu util / lỗi đọc ⇒ bỏ qua, phiếu vẫn xem / lưu như cũ (§0.1-4). */
 const viTriKho = (() => { try { return require('../utils/viTriKho'); } catch (e) { console.error('[nhapkho] thieu utils/viTriKho.js: ' + e.message); return null; } })();
+/* v11.75 (Nguyen 30/12: "sao lại lệch như này… giờ chạy lại các phiếu nhập đã nhập để đồng bộ lại cả phần tem nhãn"): phiếu từ SX
+   lưu xong ⇒ lệnh chưa khai Mã sản phẩm mà phiếu dùng đúng một mã thì GẮN NGƯỢC về lệnh (tem nhãn / thẻ kho / vị trí kho đều tra
+   theo MaSanPham). Luật + đường ghi ở utils/maSanPhamTuPhieu.js (→ thongTinSanPham.ghiThongTinSP). Phiếu cũ: CLI dong_bo_ma_sp_tu_phieu_nhap.js. */
+const maSanPhamTuPhieu = (() => { try { return require('../utils/maSanPhamTuPhieu'); } catch (e) { console.error('[nhapkho] thieu utils/maSanPhamTuPhieu.js: ' + e.message); return null; } })();
 async function slKhoNhapTheoMau(pool, donHangId) {
   if (!donHangId) return {};
   try { return await require('./qlsx').slKhoNhapTheoMauCuaLenh(pool, donHangId); }
@@ -805,6 +809,14 @@ router.post('/phieu', requireAuth, requirePermission('KHOHANG', 'create'), requi
         try {
           gvMsg = loiNhanGiaVon(await napGiaVonTuLenhSX(pool, b.donHangId, null, req.session.user.userId));
         } catch (e) { console.error('[nhapkho POST /phieu] loi nap gia von tu lenh SX (khong anh huong phieu da luu): ', e); }
+        /* v11.75: gắn Mã sản phẩm cho lệnh chưa khai (một mã trên phiếu) — tem nhãn dùng mã này. Lệch thì chỉ nhắc, không đụng. */
+        if (maSanPhamTuPhieu) {
+          try {
+            const g = await maSanPhamTuPhieu.ganMaSanPhamTuPhieu(pool, b.donHangId, { ghi: true });
+            if (g.ketLuan === 'gan') gvMsg += ` Đã gắn Mã sản phẩm ${g.maMoi} cho lệnh ${g.MaDH} (tem nhãn dùng mã này).` + (g.canhBao ? ' ' + g.canhBao : '');
+            else if (g.ketLuan === 'lech') gvMsg += ` ⚠️ Lệnh ${g.MaDH} khai Mã sản phẩm ${g.maCu} nhưng phiếu dùng mã ${g.dsMa.join(', ')} — xem lại ở Tem nhãn › Thông tin sản phẩm.`;
+          } catch (e) { console.error('[nhapkho POST /phieu] gan ma san pham tu phieu: ' + e.message); }
+        }
         /* v11.74: lệnh đã ghi vị trí ở công đoạn Kho nhập mà thẻ kho (vừa sinh / chưa có vị trí) còn trống ⇒ chép sang. */
         if (viTriKho) {
           try { const vt = await viTriKho.dongBoTuLenh(pool, b.donHangId); if (vt) gvMsg += ` Vị trí kho của ${vt.MaHang}: ${vt.viTri} (lấy từ công đoạn Kho nhập).`; }
@@ -905,6 +917,14 @@ router.put('/phieu/:id', requireAuth, requirePermission('KHOHANG', 'edit'), requ
         try {
           gvMsg2 = loiNhanGiaVon(await napGiaVonTuLenhSX(pool, b.donHangId, null, req.session.user.userId));
         } catch (e) { console.error('[nhapkho PUT /phieu/:id] loi nap gia von tu lenh SX (khong anh huong phieu da sua): ', e); }
+        /* v11.75: như POST — gắn Mã sản phẩm cho lệnh chưa khai. */
+        if (maSanPhamTuPhieu) {
+          try {
+            const g = await maSanPhamTuPhieu.ganMaSanPhamTuPhieu(pool, b.donHangId, { ghi: true });
+            if (g.ketLuan === 'gan') gvMsg2 += ` Đã gắn Mã sản phẩm ${g.maMoi} cho lệnh ${g.MaDH} (tem nhãn dùng mã này).` + (g.canhBao ? ' ' + g.canhBao : '');
+            else if (g.ketLuan === 'lech') gvMsg2 += ` ⚠️ Lệnh ${g.MaDH} khai Mã sản phẩm ${g.maCu} nhưng phiếu dùng mã ${g.dsMa.join(', ')} — xem lại ở Tem nhãn › Thông tin sản phẩm.`;
+          } catch (e) { console.error('[nhapkho PUT /phieu/:id] gan ma san pham tu phieu: ' + e.message); }
+        }
         /* v11.74: như POST — chép vị trí kho từ lệnh sang thẻ kho chưa có vị trí. */
         if (viTriKho) {
           try { const vt = await viTriKho.dongBoTuLenh(pool, b.donHangId); if (vt) gvMsg2 += ` Vị trí kho của ${vt.MaHang}: ${vt.viTri} (lấy từ công đoạn Kho nhập).`; }

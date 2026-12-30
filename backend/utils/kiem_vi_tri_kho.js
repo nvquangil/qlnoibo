@@ -141,6 +141,30 @@ ok((rN.match(/await viTriKho\.dongBoTuLenh\(pool, b\.donHangId\)/g) || []).lengt
 ok(/const the = await require\('\.\/viTriKho'\)\.timTheKhoCuaLenh\(pool, id, cotThe, maSP\);/.test(uA) && !/SELECT TOP 1 \$\{cotThe\} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC/.test(uA),
   '🔴 anhMauLenh.goiYTheKhoTuLenh dùng timTheKhoCuaLenh của util — luật "thẻ kho của lệnh" chỉ còn MỘT chỗ (§0.2)');
 
+console.log('\n=== 5b. v11.75: thẻ kho của lệnh có NGUỒN THỨ BA (mã trên phiếu nhập); gắn Mã sản phẩm từ phiếu (một đường ghi) ===');
+ok(/SELECT \$\{cotThe\} FROM TheKhoHangHoa WHERE MaHangID = \(/.test(hTim) && /WHERE p\.DonHangID = @id AND p\.TrangThai <> N'Đã hủy' AND ct\.MaHangID IS NOT NULL/.test(hTim) && /ORDER BY p\.NgayNhap DESC, p\.PhieuNKID DESC, ct\.ID\)/.test(hTim),
+  '🔴 timTheKhoCuaLenh: MaSanPham → DonHangID → mã trên phiếu nhập gần nhất (ca DH2611145 / BC27CT05D) — goiYTheKhoTuLenh + vị trí kho cùng hưởng');
+const iMaSP = hTim.indexOf('WHERE MaHang = @m'), iDonHang = hTim.indexOf('WHERE DonHangID = @id ORDER BY MaHangID DESC'), iPhieu = hTim.indexOf('FROM PhieuNhapKhoHang p');
+ok(iMaSP > 0 && iDonHang > iMaSP && iPhieu > iDonHang, 'thứ tự ưu tiên giữ nguyên: MaSanPham trước, DonHangID sau, phiếu nhập cuối');
+const uM = doc('backend', 'utils', 'maSanPhamTuPhieu.js'), cli = doc('backend', 'utils', 'dong_bo_ma_sp_tu_phieu_nhap.js');
+ok(uM.length > 1500 && /module\.exports = \{ coCotMaSanPham, maTrenPhieuCuaLenh, ganMaSanPhamTuPhieu, moTa \};/.test(uM), 'có utils/maSanPhamTuPhieu.js (4 hàm)');
+/* Bỏ chú thích TRƯỚC khi dò phủ định (§2: chú thích hay trích lại chính câu bị cấm — util có ghi "KHÔNG viết câu UPDATE … thứ hai"). */
+const boCmt = (s) => String(s).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/mg, '');
+ok(/require\('\.\/thongTinSanPham'\)\.ghiThongTinSP\(pool, id, \{ maSanPham: kq\.maMoi \}\)/.test(uM) && !/UPDATE DonHangSanXuat/.test(boCmt(uM)) && !/UPDATE DonHangSanXuat/.test(boCmt(cli)),
+  '🔴 MaSanPham chỉ ghi qua ghiThongTinSP (đường ghi duy nhất) — util và CLI không có câu UPDATE thứ hai trong MÃ (§0.2)');
+const hGan = catHam(uM, 'ganMaSanPhamTuPhieu');
+ok(/kq\.ketLuan = khop \? 'khop' : 'lech';/.test(hGan) && /if \(kq\.dsMa\.length > 1\) \{ kq\.ketLuan = 'nhieu_ma';/.test(hGan) && /kq\.ketLuan = 'gan';\s*\n\s*if \(!o\.ghi\) return kq;/.test(hGan),
+  'luật: đã khai khác phiếu ⇒ lech (không đụng); ≥ 2 mã ⇒ nhieu_ma (không đoán); gan chỉ ghi khi tuyChon.ghi');
+ok(/p\.TrangThai <> N'Đã hủy' AND p\.LoaiNhap = N'SanXuat'/.test(catHam(uM, 'maTrenPhieuCuaLenh')), 'chỉ xét phiếu TỪ SẢN XUẤT chưa huỷ');
+ok(/const maSanPhamTuPhieu = \(\(\) => \{ try \{ return require\('\.\.\/utils\/maSanPhamTuPhieu'\); \} catch \(e\) \{[^}]*return null; \} \}\)\(\);/.test(rN) && (rN.match(/ganMaSanPhamTuPhieu\(pool, b\.donHangId, \{ ghi: true \}\)/g) || []).length === 2,
+  'nhapkho.js POST + PUT (SanXuat): sau commit gắn MaSanPham (require có gác, lỗi không chặn phiếu)');
+ok(/Đã gắn Mã sản phẩm \$\{g\.maMoi\} cho lệnh \$\{g\.MaDH\} \(tem nhãn dùng mã này\)/.test(rN) && /⚠️ Lệnh \$\{g\.MaDH\} khai Mã sản phẩm \$\{g\.maCu\} nhưng phiếu dùng mã/.test(rN), 'message nói đã gắn / lệch');
+const iGanP = rN.indexOf("ganMaSanPhamTuPhieu(pool, b.donHangId, { ghi: true })"), iVtP = rN.indexOf('await viTriKho.dongBoTuLenh(pool, b.donHangId)');
+ok(iGanP > 0 && iVtP > iGanP, 'gắn MaSanPham TRƯỚC khi chép vị trí (thẻ kho của lệnh tìm chắc hơn)');
+ok(cli.length > 1000 && /process\.argv\.includes\('--ghi'\)/.test(cli) && /--lenh=/.test(cli) && /M\.ganMaSanPhamTuPhieu\(pool, d\.DonHangID, \{ ghi: GHI \}\)/.test(cli) && /process\.exit\(2\)/.test(cli) && /dotenv'\)\.config\(\{ path: path\.join\(__dirname, '\.\.', '\.env'\) \}\)/.test(cli),
+  'CLI dong_bo_ma_sp_tu_phieu_nhap.js: xem trước mặc định, --ghi mới ghi, --lenh= lọc, .env theo đường dẫn tuyệt đối, thoát 2 khi script hỏng');
+ok(/script này không tạo tiến độ/.test(cli), 'CLI nói rõ KHÔNG tạo công đoạn Kho nhập từ phiếu (không bịa tiến độ)');
+
 console.log('\n=== 6. frontend/js/module.khohang.js: cột + sửa tại dòng + lọc + form (v11.73) ===');
 ok(/let coCotViTriKho = null, dsViTriKhoDaDung = \[\];/.test(fK), 'cờ coCotViTriKho (null = chưa hỏi, false = chưa có cột, true = có) + danh sách vị trí đã dùng');
 const hRender = (fK.match(/  async function renderItems\(perm\) \{[\s\S]*?\n  \}/) || [''])[0];
@@ -190,6 +214,7 @@ for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'
   ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }
 for (const f of ['database\\migration_v944.sql', 'backend\\utils\\viTriKho.js', 'backend\\utils\\anhMauLenh.js', 'backend\\utils\\slNhapKhoChungTu.js', 'backend\\routes\\khohang.js', 'backend\\routes\\qlsx.js', 'backend\\routes\\nhapkho.js',
+  'backend\\utils\\maSanPhamTuPhieu.js', 'backend\\utils\\dong_bo_ma_sp_tu_phieu_nhap.js',
   'backend\\utils\\kiem_cot_migration.js', 'backend\\utils\\kiem_vi_tri_kho.js', 'frontend\\js\\module.khohang.js', 'frontend\\js\\module.qlsx.js', 'frontend\\js\\module.nhapkho.js', 'frontend\\index.html', 'frontend\\m.html', 'docs\\TRIEN_KHAI_v936_v940.md']) {
   ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat có ' + f);
 }

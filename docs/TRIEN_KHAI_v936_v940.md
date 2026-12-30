@@ -11196,3 +11196,52 @@ bản sáng thì **chạy lại** — chỉ thêm cột lệnh); (3) `pm2 restar
 **Giả định để anh bác**: (1) để trống ô vị trí lúc ghi Kho nhập = **giữ nguyên** (xoá vị trí thì xoá ở Thẻ kho); (2) ghi đợt sau với vị trí khác =
 **đổi** sang chỗ mới (mã nằm một chỗ); (3) sửa một đợt KN đã ghi (nút Sửa trong "Kho nhập đã ghi") **không** có ô vị trí — ghi vị trí qua Gửi
 đợt mới hoặc ở Thẻ kho; (4) "dòng này ≈" quy CÁI theo ĐVT đang chọn (chọn Ri ⇒ × tỷ lệ) — khớp cách máy chủ quy khi lưu.
+
+## §151. v11.75 — Lệnh nhập kho mà chưa khai Mã sản phẩm: gắn ngược từ phiếu (tự động từ nay + script chạy một lượt cho phiếu cũ)
+
+> Nguyen 30/12/2026 (ảnh phiếu NK260368 / form phiếu mới / Tem nhãn của lệnh DH2611145): *"sao lại lệch như này. có thể mã này đã nhập kho trước khi
+> có tem nhãn và số kho nhập đối chiếu. giờ chạy lại các phiếu nhập đã nhập để đồng bộ lại cả phần tem nhãn"*.
+
+**Phân tích — ba thứ "lệch" trong ảnh có MỘT gốc.** Lệnh DH2611145 **không có `MaSanPham`**. Phiếu NK260368 (từ SX, 14/12) đã sinh mã
+**BC27CT05D** (`timHoacTaoMaHang`) nhưng không ai ghi ngược mã về lệnh. Mà *mọi* chỗ đều tra thẻ kho bằng `MaHang = MaSanPham` (luật v10.44):
+Tem nhãn báo "chưa khai Mã sản phẩm / mã vạch chưa có / chưa có giá" dù thẻ kho có; form phiếu nhập lần 2 gợi ý "mã mới" + tên lệnh "Bộ bé trai
+Rolado 2-7Y" thay vì "Bộ cộc tay bé trai Ronaldo size 2-7" / ĐVT Bộ của thẻ kho; vị trí kho (v11.74) không tìm ra thẻ kho. Cột "SL kho nhập"
+ghi "— chưa ghi KN —" là **chuyện khác**: lệnh này chưa từng ghi công đoạn Kho nhập ở Ghi tiến độ (hàng vào thẳng phiếu), nên không có số để
+đối chiếu — đúng sự thật, không phải lỗi.
+
+**Sản phẩm.**
+- `utils/viTriKho.timTheKhoCuaLenh` (luật "thẻ kho của lệnh", dùng bởi `goiYTheKhoTuLenh` + vị trí kho): thêm **nguồn thứ ba** = mã hàng trên
+  phiếu nhập (từ SX, chưa huỷ) gần nhất của lệnh — cùng mối nối cột "Nguồn hàng" ở Thẻ kho đang dùng. Hệ quả tức thì (không cần sửa dữ liệu):
+  form phiếu nhập lần 2 của DH2611145 gợi ý đúng BC27CT05D + tên/ĐVT/tỷ lệ của thẻ kho; vị trí kho ghi đúng thẻ kho.
+- **Mới `utils/maSanPhamTuPhieu.js`**: lệnh chưa khai `MaSanPham` + các phiếu từ SX của lệnh dùng **đúng một** mã ⇒ gắn mã đó, ghi qua
+  `thongTinSanPham.ghiThongTinSP` (đường ghi duy nhất; vẫn nhắc "mã trùng lệnh khác" như khi khai tay). Đã khai mã **khác** phiếu ⇒ `lech`, không
+  đụng, nhắc người xem; ≥ 2 mã ⇒ `nhieu_ma`, không đoán. Trả thêm thẻ kho có giá / mã vạch chưa — để biết tem còn thiếu gì.
+- `nhapkho.js` POST/PUT (từ SX): sau commit gọi gắn mã (trước bước chép vị trí), message *"Đã gắn Mã sản phẩm BC27CT05D cho lệnh DH… (tem nhãn
+  dùng mã này)"* hoặc *"⚠️ Lệnh … khai Mã sản phẩm X nhưng phiếu dùng mã Y"*. require có gác, lỗi không chặn phiếu.
+- **Script chạy một lượt** `backend/utils/dong_bo_ma_sp_tu_phieu_nhap.js`: đi qua mọi lệnh có phiếu từ SX; mặc định **xem trước**, `--ghi` mới ghi;
+  `--lenh=DH2611145` để thử một lệnh. In từng dòng: gắn / khớp / LỆCH / nhiều mã + "tem: thẻ kho chưa có giá bán / mã vạch". Thoát 1 khi có LỆCH.
+  **Không tạo công đoạn Kho nhập từ phiếu** — tiến độ là dữ liệu sản xuất, bịa từ phiếu là so phiếu với chính nó.
+- Bộ kiểm `kiem_vi_tri_kho.js` + mục 5b. Không đổi frontend ⇒ không bump `?v=`.
+
+**Nguyen làm**: (1) `.bat`; (2) `pm2 restart qlnoibo`; (3) trên máy chủ:
+```
+cd /d D:\QLSX\backend
+node utils\dong_bo_ma_sp_tu_phieu_nhap.js --lenh=DH2611145          (xem thử một lệnh)
+node utils\dong_bo_ma_sp_tu_phieu_nhap.js                           (xem toàn bộ — chưa ghi)
+node utils\dong_bo_ma_sp_tu_phieu_nhap.js --ghi                     (ghi)
+```
+(4) Tem nhãn › In tem theo lệnh › DH2611145: Mã sản phẩm = BC27CT05D; giá / mã vạch lấy từ thẻ kho — thẻ kho chưa có mã vạch thì cấp ở Dải mã vạch GS1
+hoặc ✎ cột Mã vạch; chưa có giá thì khai Giá bán ở Thẻ kho (hoặc Giá bán lẻ ở Thông tin sản phẩm). Thành phần vải vẫn khai tay (phiếu không có).
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| `--lenh=DH2611145` (xem) | dòng *"DH2611145: gắn Mã sản phẩm BC27CT05D · tem: …"* |
+| `--ghi` rồi mở Tem nhãn DH2611145 | hết cảnh báo "chưa khai Mã sản phẩm"; Mã vạch / Giá theo thẻ kho BC27CT05D |
+| Lập phiếu nhập › chọn DH2611145 | dòng điền mã BC27CT05D, tên "Bộ cộc tay bé trai Ronaldo size 2-7", ĐVT Bộ (thẻ kho đã có) |
+| Phiếu mới từ SX cho lệnh chưa khai mã | message "Đã gắn Mã sản phẩm …" |
+| Lệnh khai mã A, phiếu dùng mã B | không đổi gì; script in LỆCH, phiếu lưu vẫn báo ⚠️ |
+
+**Giả định để anh bác**: (1) tên trên tem **không** tự chép từ tên thẻ kho (tem đang lấy `TenSanPhamTem`, trống thì tên lệnh) — muốn tem in
+"Bộ cộc tay bé trai Ronaldo size 2-7" thì khai Tên sản phẩm trên tem, hoặc anh nói "lấy tên thẻ kho khi trống" tôi thêm một dòng; (2) không tạo
+tiến độ Kho nhập cho lệnh cũ — nếu anh vẫn muốn có số đối chiếu cho phiếu cũ, nói rõ, tôi viết script riêng tạo **một đợt KN = tổng phiếu** (nhưng
+khi đó cột đối chiếu luôn "đủ", không còn ý nghĩa kiểm tra).

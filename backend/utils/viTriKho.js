@@ -54,6 +54,16 @@ async function timTheKhoCuaLenh(pool, donHangId, cot, maSP) {
     .query(`SELECT ${cotThe} FROM TheKhoHangHoa WHERE MaHang = @m`)).recordset[0] || null;
   if (!the) the = (await pool.request().input('id', sql.Int, id)
     .query(`SELECT TOP 1 ${cotThe} FROM TheKhoHangHoa WHERE DonHangID = @id ORDER BY MaHangID DESC`)).recordset[0] || null;
+  /* v11.75 (Nguyen 30/12: "sao lại lệch như này" — lệnh DH2611145 không có MaSanPham, mã BC27CT05D sinh từ phiếu NK260368):
+     NGUỒN THỨ BA = mã hàng trên phiếu nhập kho (từ SX, chưa huỷ) gần nhất của lệnh. Mã sinh từ phiếu mà không được ghi
+     ngược về lệnh vẫn tìm ra thẻ kho — cùng mối nối mà cột "Nguồn hàng" ở Thẻ kho đang dùng (layNguonHangTheoMaHang).
+     Nhờ vậy form phiếu nhập lần 2 gợi ý đúng mã cũ (goiYTheKhoTuLenh gọi hàm này), vị trí kho ghi đúng thẻ kho. */
+  if (!the) the = (await pool.request().input('id', sql.Int, id)
+    .query(`SELECT ${cotThe} FROM TheKhoHangHoa WHERE MaHangID = (
+              SELECT TOP 1 ct.MaHangID FROM PhieuNhapKhoHang p
+              JOIN PhieuNhapKhoHangChiTiet ct ON ct.PhieuNKID = p.PhieuNKID
+              WHERE p.DonHangID = @id AND p.TrangThai <> N'Đã hủy' AND ct.MaHangID IS NOT NULL
+              ORDER BY p.NgayNhap DESC, p.PhieuNKID DESC, ct.ID)`)).recordset[0] || null;
   return the;
 }
 
