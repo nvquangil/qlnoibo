@@ -11283,3 +11283,41 @@ Thông tin sản phẩm cạnh mỗi màu) — làm được, anh nói thì tôi
 
 **Quy ước mới (anh chốt 30/12)**: tôi **không tự đẩy GitHub**; mỗi bản vẫn commit cục bộ, chỉ `git push` khi anh báo "commit github / đưa lên".
 Bản v11.76 này: **chưa đẩy**.
+
+## §153. v11.77 — Mối nối **màu thành phẩm ↔ màu vải** của lệnh (`DonHangAnhMau.MauVaiID`, migration_v945) ⇒ phiếu nhập đối chiếu Kho nhập **từng màu**
+
+> Nguyen 31/12/2026: *"cần một mối nối "màu vải ↔ màu thành phẩm" khai ở Tem nhãn › Thông tin sản phẩm (một ô chọn cạnh mỗi màu"*.
+
+**Phân tích.** Kho nhập ghi theo màu VẢI của sổ Cắt (`getCatMauList`: Chì 109, Đỏ 40…), phiếu / tem theo màu THÀNH PHẨM khai tay (`DonHangAnhMau`:
+Kem Chì, Kem đỏ…). Mối nối là dữ liệu **người quyết định** (§5: không đoán theo tên) ⇒ một cột trên chính bảng màu thành phẩm của lệnh:
+`DonHangAnhMau.MauVaiID` (FK MauSac). Màu thành phẩm **chính là** một màu vải (chép từ vải, cùng `MauSacID`) thì nối **ngầm**, không cần khai.
+Hai màu thành phẩm có thể cùng một màu vải (cắt chung vải, in khác) ⇒ khi so thì **gộp** các dòng cùng màu vải rồi so với Kho nhập của màu vải đó.
+
+**Sản phẩm.**
+- `database/migration_v945.sql`: `ALTER TABLE DonHangAnhMau ADD MauVaiID INT NULL` + FK (gác v918, COL_LENGTH, chạy lại an toàn). `kiem_cot_migration` +1.
+- `utils/anhMauLenh.js`: `coCotMauVai` (cache khi đã có), `anhMauCuaLenh` trả `MauVaiID`, `mauVaiCuaLenh` (sổ Cắt ∪ dòng vải Chính), `datMauVaiChoMau`
+  (gác cột nêu file; màu vải phải thuộc lệnh; rỗng = bỏ nối), `noiMauVai` (bản đồ cho phiếu: khai tay > nối ngầm).
+- `routes/temnhan.js`: `GET /ttsp/:id/mau` kèm `mauVai` + `coCotMauVai`; **`PUT /ttsp/:id/mau/:mauSacID/mau-vai`** (quyền SUA).
+- `module.temnhan.js?v=11.77` — 🎨 Màu: cột **"Màu vải (Cắt)"** với ô chọn cạnh mỗi màu (*— chưa nối —* / Chì 109 / Đỏ 40 /… ; màu chỉ có ở dòng vải
+  ghi "(dòng vải)"); đổi là ghi ngay; chưa chạy v945 ⇒ ghi "chưa có cột — chạy migration_v945".
+- `routes/nhapkho.js` + `module.nhapkho.js?v=11.77`: `doiChieu` kèm bản đồ `mauVai` / `tenMauVai` và phiếu gộp theo màu vải; dòng phiếu so với Kho nhập
+  của **màu vải đã nối** (ghi tên màu vải cạnh số khi khác tên), gộp "N dòng cùng màu vải"; tóm tắt ghi *"Chì 109 198 (phiếu 198 ⇒ đủ)"* từng màu; dòng
+  chưa nối ghi *"— chưa nối màu vải, xem tóm tắt —"* và chỉ đúng chỗ nối. Thiếu cột / thiếu util ⇒ bản đồ rỗng ⇒ hành vi v11.76.
+- Bộ kiểm `kiem_vi_tri_kho.js` mục 8b (+ lật 3 phép v11.76 theo §5); `kiem_tem_in_truc_tiep.js` đổi `?v=` temnhan.
+
+**Nguyen làm**: (1) `.bat` (13 file); (2) `sqlcmd -S . -E -d QLNoiBo -i D:\QLSX\database\migration_v945.sql`; (3) `pm2 restart qlnoibo`; (4) Ctrl+F5 →
+Tem nhãn › Thông tin sản phẩm › DH2611145 › 🎨 Màu: nối Kem Chì → Chì 109, Kem đỏ → Đỏ 40, Thiên thanh → Tím than 78, Xanh → Xanh 133 → mở phiếu
+NK260368 (Xem) / Lập phiếu chọn DH2611145.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| 🎨 Màu của DH2611145 | mỗi màu có ô chọn màu vải; chọn xong toast *"Kem Chì ↔ màu vải Chì 109…"*; mở lại vẫn giữ |
+| Xem NK260368 sau khi nối | cột SL KHO NHẬP: Kem đỏ 200 (Đỏ 40), Thiên thanh 191 (Tím than 78), Xanh 192 (Xanh 133), Kem Chì 198 (Chì 109); tóm tắt từng màu *"(phiếu … ⇒ còn/đủ)"* |
+| Lập phiếu › DH2611145 › gõ số | từng dòng ra *còn / đủ / THỪA* theo màu vải; dòng chưa nối ghi "chưa nối màu vải" |
+| Lệnh có màu chép từ vải | không cần nối, ô chọn đã sẵn chọn chính màu đó (nối ngầm) |
+| Chưa chạy v945 | ô chọn thay bằng chữ "chưa có cột — chạy migration_v945"; phiếu vẫn đối chiếu theo tổng |
+
+**Giả định để anh bác**: (1) mối nối theo **lệnh** (cùng tên màu thành phẩm ở lệnh khác phải nối lại — vì màu vải mỗi lệnh khác); (2) một màu thành
+phẩm nối **một** màu vải; nhiều màu thành phẩm cùng một màu vải thì gộp khi so; (3) không tự gợi ý theo tên.
+
+Bản v11.77: **chưa đẩy GitHub** (quy ước 30/12).

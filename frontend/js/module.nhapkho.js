@@ -216,19 +216,34 @@
       const sl = Number(d.soLuong) || 0;
       return d.donViQuyDoi && c(d.donVi) === c(d.donViQuyDoi) ? sl * (Number(d.loaiRi) || 1) : sl;
     }
+    /* v11.77 (Nguyen 31/12): màu VẢI của một dòng = mối nối khai ở Tem nhãn › Thông tin sản phẩm › 🎨 Màu (doiChieu.mauVai), hoặc chính
+       màu đó khi nó là màu vải (chép từ vải). Không đoán theo tên (§5). */
+    function vaiCua(mauSacId) {
+      if (!doiChieu || !mauSacId) return null;
+      const m = doiChieu.mauVai || {};
+      if (m[mauSacId] != null) return Number(m[mauSacId]);
+      return doiChieu.khoNhap && doiChieu.khoNhap[mauSacId] != null ? Number(mauSacId) : null;
+    }
     function oDoiChieuHtml(d) {
       if (!doiChieu || !d.mauSacId) return '<span style="color:#bbb;">—</span>';
-      const kn = doiChieu.khoNhap && doiChieu.khoNhap[d.mauSacId];
-      /* v11.76: Kho nhập ghi theo màu VẢI (Cắt), phiếu dùng màu THÀNH PHẨM — không cùng MauSacID thì KHÔNG đoán theo tên (§5),
-         chỉ nói đúng tình trạng và chỉ xuống dòng tóm tắt (so theo tổng cả lệnh). Chữ "chưa ghi KN" chỉ khi lệnh thật sự chưa ghi. */
+      const vai = vaiCua(d.mauSacId);
+      const kn = vai != null && doiChieu.khoNhap ? doiChieu.khoNhap[vai] : null;
+      /* v11.76: Kho nhập ghi theo màu VẢI (Cắt), phiếu dùng màu THÀNH PHẨM — chỉ nói đúng tình trạng, chỉ xuống dòng tóm tắt.
+         Chữ "chưa ghi Kho nhập" chỉ khi lệnh thật sự chưa ghi. v11.77: chưa nối thì chỉ chỗ nối. */
       if (kn == null) return (doiChieu.khoNhapDs && doiChieu.khoNhapDs.length)
-        ? '<span style="color:#8a6d3b;" title="Kho nhập ghi theo màu VẢI ở công đoạn Cắt; phiếu dùng màu THÀNH PHẨM — hai hệ màu khác nhau, so theo dòng tóm tắt dưới bảng">— khác hệ màu, xem tóm tắt —</span>'
+        ? (vai == null
+          ? '<span style="color:#8a6d3b;" title="Kho nhập ghi theo màu VẢI ở công đoạn Cắt; phiếu dùng màu THÀNH PHẨM. Nối hai màu ở Tem nhãn › Thông tin sản phẩm › 🎨 Màu (ô Màu vải) là so được theo dòng">— chưa nối màu vải, xem tóm tắt —</span>'
+          : '<span style="color:#8a6d3b;" title="Đã nối màu vải nhưng Kho nhập chưa ghi màu vải đó">— Kho nhập chưa ghi màu vải này —</span>')
         : '<span style="color:#bbb;" title="Lệnh chưa ghi công đoạn Kho nhập ở Ghi tiến độ">— lệnh chưa ghi Kho nhập —</span>';
-      const khac = Number(((doiChieu.phieuKhac || {})[d.mauSacId] || {}).SLCai) || 0;
-      const dongNay = caiCuaDong(d);
+      /* Gộp MỌI dòng cùng màu vải (hai màu thành phẩm cắt từ một màu vải) rồi so với Kho nhập của màu vải đó. */
+      const khac = Number((doiChieu.phieuKhacTheoVai || {})[vai]) || 0;
+      const cungVai = dongForm.filter(x => x.mauSacId && vaiCua(x.mauSacId) === vai);
+      const dongNay = cungVai.reduce((s, x) => s + caiCuaDong(x), 0);
       const con = kn - khac - dongNay;
       const mau = con < 0 ? '#c0392b' : (con > 0 ? '#e37400' : '#137333');
-      return `<b>${fmtNumber(kn)}</b> cái<div style="color:#5f6368;">phiếu khác ${fmtNumber(khac)} · dòng này ≈ ${fmtNumber(dongNay)}</div>`
+      const tenVai = (doiChieu.tenMauVai || {})[vai];
+      return `<b>${fmtNumber(kn)}</b> cái${tenVai && Number(vai) !== Number(d.mauSacId) ? ` <span style="color:#5f6368;">(${escapeHtml(tenVai)})</span>` : ''}`
+        + `<div style="color:#5f6368;">phiếu khác ${fmtNumber(khac)} · ${cungVai.length > 1 ? cungVai.length + ' dòng cùng màu vải' : 'dòng này'} ≈ ${fmtNumber(dongNay)}</div>`
         + `<div style="color:${mau};font-weight:600;">${con < 0 ? 'THỪA ' + fmtNumber(-con) : (con > 0 ? 'còn ' + fmtNumber(con) : 'đủ')}</div>`;
     }
 
@@ -622,7 +637,10 @@
     function capNhatTomTat() {
       const o = $('#nkfDoiChieu');
       if (!o) return;
-      o.innerHTML = tomTatDoiChieuHtml(doiChieu, dongForm.reduce((s, d) => s + caiCuaDong(d), 0), dongForm.some(d => d.mauSacId && doiChieu && doiChieu.khoNhap && doiChieu.khoNhap[d.mauSacId] == null));
+      /* v11.77: + theo từng màu vải (các dòng đã nối) để tóm tắt so được từng màu. */
+      const theoVai = {};
+      dongForm.forEach(d => { const v = vaiCua(d.mauSacId); if (v != null) theoVai[v] = (theoVai[v] || 0) + caiCuaDong(d); });
+      o.innerHTML = tomTatDoiChieuHtml(doiChieu, dongForm.reduce((s, d) => s + caiCuaDong(d), 0), dongForm.some(d => d.mauSacId && vaiCua(d.mauSacId) == null), theoVai);
     }
 
     function dongHtml(d, i, sx) {
@@ -1068,15 +1086,21 @@
      form Lập/Sửa và màn Xem. Kho nhập ghi theo màu VẢI ở Cắt (Chì 109, Đỏ 40…), phiếu dùng màu THÀNH PHẨM (Kem Chì, Kem đỏ…) —
      không đoán khớp theo tên (§5), nên so theo TỔNG: KN (từng màu vải + tổng) · phiếu khác · phiếu này ⇒ còn / đủ / THỪA.
      `khacHe` = có dòng phiếu không cùng MauSacID với Kho nhập ⇒ nói rõ vì sao cột từng dòng không so được. */
-  function tomTatDoiChieuHtml(dc, phieuNayCai, khacHe) {
+  function tomTatDoiChieuHtml(dc, phieuNayCai, khacHe, theoVaiNay) {
     if (!dc || !dc.khoNhapDs || !dc.khoNhapDs.length) return '';
     const kn = Number(dc.khoNhapTong) || 0, khac = Number(dc.phieuKhacTong) || 0, nay = Number(phieuNayCai) || 0, con = kn - khac - nay;
     const mau = con < 0 ? '#c0392b' : (con > 0 ? '#e37400' : '#137333');
+    const nhan = (c) => `<b style="color:${c < 0 ? '#c0392b' : (c > 0 ? '#e37400' : '#137333')};">${c < 0 ? 'THỪA ' + fmtNumber(-c) : (c > 0 ? 'còn ' + fmtNumber(c) : 'đủ')}</b>`;
+    /* v11.77: từng màu vải đã có dòng phiếu nối tới ⇒ ghi luôn "phiếu N ⇒ còn/đủ/THỪA" cạnh số Kho nhập của màu đó. */
+    const dongMau = dc.khoNhapDs.map(x => {
+      const p = (Number((dc.phieuKhacTheoVai || {})[x.MauSacID]) || 0) + (Number((theoVaiNay || {})[x.MauSacID]) || 0);
+      return escapeHtml(x.TenMau) + ' <b>' + fmtNumber(x.cai) + '</b>' + (p > 0 ? ' (phiếu ' + fmtNumber(p) + ' ⇒ ' + nhan(x.cai - p) + ')' : '');
+    }).join(' · ');
     return `<div class="empty-hint" style="text-align:left;margin:6px 0 0;line-height:1.6;">
-      <b>Kho nhập đã ghi</b> (lũy kế, theo màu ở công đoạn Cắt): ${dc.khoNhapDs.map(x => escapeHtml(x.TenMau) + ' <b>' + fmtNumber(x.cai) + '</b>').join(' · ')}
+      <b>Kho nhập đã ghi</b> (lũy kế, theo màu ở công đoạn Cắt): ${dongMau}
       = <b>${fmtNumber(kn)} cái</b> · phiếu khác đã lập <b>${fmtNumber(khac)}</b> · phiếu này <b>${fmtNumber(nay)}</b>
       ⇒ <b style="color:${mau};">${con < 0 ? 'THỪA ' + fmtNumber(-con) : (con > 0 ? 'còn ' + fmtNumber(con) : 'đủ')}</b>.
-      ${khacHe ? '<br>Màu trên phiếu là màu <b>thành phẩm</b>, Kho nhập ghi theo màu <b>vải</b> — cột từng dòng chỉ so được khi màu được chép từ vải; so theo tổng ở đây.' : ''}
+      ${khacHe ? '<br>Có màu trên phiếu <b>chưa nối</b> với màu vải — nối ở <b>Tem nhãn › Thông tin sản phẩm › 🎨 Màu</b> (ô Màu vải) để so được từng màu; chưa nối thì so theo tổng ở đây.' : ''}
     </div>`;
   }
   function bangChiTietHtml(ct, h, choIn, doiChieuXem) {
@@ -1101,7 +1125,7 @@
           <td>${escapeHtml(r.TenHang || '')}</td>
           <td>${escapeHtml(r.TenMau || '')}</td>
           <td style="${P}">${fmtNumber(r.SoLuong)}</td>
-          ${coKN ? `<td style="${P}">${r.SLKhoNhapCai == null ? '<span style="color:#bbb;">—</span>' : fmtNumber(r.SLKhoNhapCai)}${r.SLPhieuKhacCai ? `<div style="font-size:10px;color:#5f6368;">phiếu khác ${fmtNumber(r.SLPhieuKhacCai)}</div>` : ''}</td>` : ''}
+          ${coKN ? `<td style="${P}">${r.SLKhoNhapCai == null ? '<span style="color:#bbb;">—</span>' : fmtNumber(r.SLKhoNhapCai)}${r.TenMauVai && Number(r.MauVaiID) !== Number(r.MauSacID) ? `<div style="font-size:10px;color:#5f6368;">${escapeHtml(r.TenMauVai)}</div>` : ''}${r.SLPhieuKhacCai ? `<div style="font-size:10px;color:#5f6368;">phiếu khác ${fmtNumber(r.SLPhieuKhacCai)}</div>` : ''}</td>` : ''}
           <td style="${G}">${escapeHtml(r.DonVi || '')}</td>
           ${sx ? '' : `<td style="${P}">${fmtTien(r.DonGia)}</td><td style="${P}"><b>${fmtTien(r.ThanhTien)}</b></td>`}
           <td>${escapeHtml(r.GhiChu || '')}</td></tr>`).join('')}
@@ -1117,7 +1141,7 @@
           <td style="${P}">${fmtTien(tongTien)}</td><td></td></tr>`}
       </tbody></table>
       ${sx ? '' : `<p style="margin-top:6px;"><i>Bằng chữ: ${escapeHtml(docSoTienBangChu(tongTien))}</i></p>`}
-      ${sx && !choIn && doiChieuXem ? tomTatDoiChieuHtml(doiChieuXem, doiChieuXem.phieuNayTong, ct.some(r => r.SLKhoNhapCai == null)) : ''}`;
+      ${sx && !choIn && doiChieuXem ? tomTatDoiChieuHtml(doiChieuXem, doiChieuXem.phieuNayTong, ct.some(r => r.SLKhoNhapCai == null), doiChieuXem.phieuNayTheoVai) : ''}`;
   }
 
   async function xemPhieu(id) {

@@ -63,7 +63,7 @@ async function slKhoNhapTheoMau(pool, donHangId) {
    — hai hệ màu, KHÔNG có mối nối trong CSDL và KHÔNG được đoán theo tên (§5 "tên vật liệu ≠ tên thành phẩm"). Dòng nào cùng
    MauSacID (màu chép từ vải) thì so theo dòng; còn lại so theo TỔNG cả lệnh. Gói đối chiếu: KN theo màu kèm TÊN + tổng, phiếu
    khác + tổng, phiếu này (tổng, quy CÁI cùng QUY_VE_CAI) — màn hình vẽ dòng tóm tắt dưới bảng. */
-async function dungDoiChieu(pool, kn, phieuKhac, phieuNay) {
+async function dungDoiChieu(pool, donHangId, kn, phieuKhac, phieuNay) {
   const ids = Object.keys(kn || {}).map(x => parseInt(x, 10)).filter(Number.isInteger);
   let ten = new Map();
   if (ids.length) {
@@ -72,7 +72,24 @@ async function dungDoiChieu(pool, kn, phieuKhac, phieuNay) {
   }
   const khoNhapDs = ids.map(id => ({ MauSacID: id, TenMau: ten.get(id) || ('#' + id), cai: Number(kn[id]) || 0 })).sort((a, b) => a.TenMau.localeCompare(b.TenMau, 'vi'));
   const tong = (m) => Object.values(m || {}).reduce((s, x) => s + (Number(x && typeof x === 'object' ? x.SLCai : x) || 0), 0);
-  return { khoNhap: kn || {}, khoNhapDs, khoNhapTong: khoNhapDs.reduce((s, x) => s + x.cai, 0), phieuKhac: phieuKhac || {}, phieuKhacTong: tong(phieuKhac), phieuNayTong: tong(phieuNay) };
+  /* v11.77 (Nguyen 31/12): MỐI NỐI màu thành phẩm → màu vải (DonHangAnhMau.MauVaiID, khai ở Tem nhãn › 🎨 Màu; màu chép từ vải nối
+     ngầm). Có nối là so được TỪNG màu: gộp mọi màu thành phẩm cùng một màu vải rồi so với Kho nhập của màu vải đó. Thiếu util /
+     thiếu cột ⇒ bản đồ rỗng ⇒ vẫn đối chiếu theo tổng như v11.76. */
+  let noi = { coCot: false, mauVai: {}, tenMauVai: {} };
+  try { const AM = require('../utils/anhMauLenh'); if (typeof AM.noiMauVai === 'function') noi = await AM.noiMauVai(pool, donHangId); }
+  catch (e) { console.error('[nhapkho dungDoiChieu] noi mau vai: ' + e.message); }
+  const vaiCua = (ms) => noi.mauVai[ms] != null ? Number(noi.mauVai[ms]) : ((kn || {})[ms] != null ? Number(ms) : null);
+  const theoVai = (m) => { const ra = {}; Object.keys(m || {}).forEach(ms => { const v = vaiCua(ms); if (v == null) return; ra[v] = (ra[v] || 0) + (Number(m[ms] && m[ms].SLCai) || 0); }); return ra; };
+  const tenMauVai = Object.assign({}, noi.tenMauVai);
+  ten.forEach((t, id) => { if (!tenMauVai[id]) tenMauVai[id] = t; });
+  return { khoNhap: kn || {}, khoNhapDs, khoNhapTong: khoNhapDs.reduce((s, x) => s + x.cai, 0), phieuKhac: phieuKhac || {}, phieuKhacTong: tong(phieuKhac), phieuNayTong: tong(phieuNay),
+    coCotMauVai: !!noi.coCot, mauVai: noi.mauVai, tenMauVai, phieuKhacTheoVai: theoVai(phieuKhac), phieuNayTheoVai: theoVai(phieuNay) };
+}
+/* Màu vải của một dòng phiếu theo bản đồ đối chiếu (cùng luật với màn hình: nối khai tay > nối ngầm khi chính nó là màu vải). */
+function vaiCuaMau(dc, mauSacId) {
+  const m = (dc && dc.mauVai) || {};
+  if (m[mauSacId] != null) return Number(m[mauSacId]);
+  return dc && dc.khoNhap && dc.khoNhap[mauSacId] != null ? Number(mauSacId) : null;
 }
 
 const router = express.Router();
@@ -132,7 +149,7 @@ router.get('/donhang/:id/goiy', requireAuth, requirePermission('KHOHANG', 'view'
     const kq = await require('../utils/anhMauLenh').goiYTheKhoTuLenh(pool, req.params.id);
     if (!kq) return res.status(404).json({ success: false, message: 'Không tìm thấy lệnh sản xuất.' });
     /* v11.74: form Lập phiếu vừa chọn lệnh ⇒ kèm số đối chiếu theo màu (KN lũy kế + mọi phiếu đã lập của lệnh). */
-    kq.doiChieu = await dungDoiChieu(pool, await slKhoNhapTheoMau(pool, req.params.id), await slPhieuNhapTheoMauCuaDon(pool, req.params.id, {}).catch(() => ({})), {});   // v11.76
+    kq.doiChieu = await dungDoiChieu(pool, req.params.id, await slKhoNhapTheoMau(pool, req.params.id), await slPhieuNhapTheoMauCuaDon(pool, req.params.id, {}).catch(() => ({})), {});   // v11.76; v11.77 + mối nối
     res.json({ success: true, data: kq });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: 'Không lấy được gợi ý theo lệnh: ' + err.message }); }
 });
@@ -496,11 +513,15 @@ async function docPhieu(pool, id) {
       phieuKhac = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { truPhieuNKID: h.PhieuNKID });
       phieuNay = await slPhieuNhapTheoMauCuaDon(pool, h.DonHangID, { chiPhieuNKID: h.PhieuNKID });   // v11.76: tổng phiếu này quy CÁI (cùng công thức)
     } catch (e) { console.error('[nhapkho docPhieu] SL phieu theo mau: ' + e.message); }
+    doiChieu = await dungDoiChieu(pool, h.DonHangID, kn, phieuKhac, phieuNay);   // v11.76: + tên màu KN, tổng ba bên; v11.77: + mối nối màu vải
     ct.forEach(r => {
-      r.SLKhoNhapCai = kn[r.MauSacID] != null ? Number(kn[r.MauSacID]) : null;
-      r.SLPhieuKhacCai = Number((phieuKhac[r.MauSacID] || {}).SLCai) || 0;
+      /* v11.77: dòng so với Kho nhập của MÀU VẢI đã nối (gộp các màu thành phẩm cùng màu vải); chưa nối ⇒ null ⇒ so theo tổng. */
+      const vai = vaiCuaMau(doiChieu, r.MauSacID);
+      r.MauVaiID = vai;
+      r.TenMauVai = vai != null ? (doiChieu.tenMauVai[vai] || null) : null;
+      r.SLKhoNhapCai = vai != null && kn[vai] != null ? Number(kn[vai]) : null;
+      r.SLPhieuKhacCai = vai != null ? (Number(doiChieu.phieuKhacTheoVai[vai]) || 0) : 0;
     });
-    doiChieu = await dungDoiChieu(pool, kn, phieuKhac, phieuNay);   // v11.76: + tên màu KN, tổng ba bên
   }
   return { h, ct, doiChieu };
 }

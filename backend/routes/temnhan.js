@@ -134,8 +134,17 @@ router.get('/ttsp/:id/mau', XEM, ah(async (req, res) => {
   res.json({ success: true, data: {
     mau: await AM.anhMauCuaLenh(pool, req.params.id),
     coBang: await AM.coBang(pool),
-    coNull: await AM.coChoNullLinkAnh(pool)
+    coNull: await AM.coChoNullLinkAnh(pool),
+    /* v11.77: màu vải của lệnh (sổ Cắt ∪ dòng vải Chính) cho ô chọn "Màu vải" cạnh mỗi màu + cờ cột (chưa chạy v945 thì khoá ô). */
+    mauVai: await AM.mauVaiCuaLenh(pool, req.params.id),
+    coCotMauVai: await AM.coCotMauVai(pool)
   } });
+}));
+/* v11.77 (Nguyen 31/12): nối MỘT màu thành phẩm với MỘT màu vải (mauVaiId rỗng = bỏ nối). Luật + gác ở utils/anhMauLenh.datMauVaiChoMau. */
+router.put('/ttsp/:id/mau/:mauSacID/mau-vai', SUA, ah(async (req, res) => {
+  const pool = await getPool();
+  const kq = await AM.datMauVaiChoMau(pool, req.params.id, req.params.mauSacID, (req.body || {}).mauVaiId);
+  res.json({ success: true, data: Object.assign(kq, { mau: await AM.anhMauCuaLenh(pool, req.params.id) }) });
 }));
 router.post('/ttsp/:id/mau', SUA, ah(async (req, res) => {
   const pool = await getPool();

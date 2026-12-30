@@ -1346,13 +1346,19 @@
       + '<div id="tmDs"><div class="empty-hint">Đang tải...</div></div>'
       + '<div class="modal-actions"><button type="button" class="btn secondary" id="tmDong">Đóng</button></div>');
     const oDs = m.querySelector('#tmDs'), oTen = m.querySelector('#tmTen');
-    let ds = [];
+    let ds = [], dsVai = [], coCotMauVai = null;   // v11.77: màu vải của lệnh + cờ cột MauVaiID
 
+    /* v11.77: màu vải đang nối của một màu thành phẩm — đã khai thì lấy, chưa khai mà chính nó là màu vải (chép từ vải) thì nối ngầm. */
+    const vaiChon = (x) => x.MauVaiID != null ? x.MauVaiID : (dsVai.some(v => Number(v.MauSacID) === Number(x.MauSacID)) ? x.MauSacID : '');
     const ve = () => {
       /* 🔴 v10.75: MỌI dòng ở đây đều là màu khai tay ⇒ gỡ được hết, không còn ổ khoá nào.
-         Cột cuối giờ nói ẢNH lấy từ đâu (ảnh cây vải vẫn dùng làm ảnh gợi ý), không phải MÀU từ đâu. */
+         Cột cuối giờ nói ẢNH lấy từ đâu (ảnh cây vải vẫn dùng làm ảnh gợi ý), không phải MÀU từ đâu.
+         v11.77 (Nguyen 31/12): + cột "Màu vải (Cắt)" — ô chọn cạnh mỗi màu, nối màu thành phẩm với màu vải mà Kho nhập ghi theo,
+         để phiếu nhập kho đối chiếu được TỪNG màu. Người dùng cố ý chọn, không tự đoán theo tên (§5). */
       oDs.innerHTML = '<table style="font-size:13px;"><thead><tr><th style="width:52px;">STT</th><th>Tên màu</th>'
-        + '<th style="width:70px;">Ảnh</th><th style="width:160px;">Ảnh lấy từ</th><th style="width:60px;"></th></tr></thead><tbody>'
+        + '<th style="width:70px;">Ảnh</th><th style="width:150px;">Ảnh lấy từ</th>'
+        + '<th style="width:190px;">Màu vải (Cắt)<div style="font-weight:400;font-size:11px;">để phiếu nhập kho đối chiếu Kho nhập</div></th>'
+        + '<th style="width:60px;"></th></tr></thead><tbody>'
         + (ds.length ? ds.map((x, i) => '<tr>'
           + '<td style="text-align:center;font-weight:600;">' + (i + 1) + '</td>'
           + '<td>' + esc(x.TenMau) + '</td>'
@@ -1362,13 +1368,32 @@
           + '<td style="font-size:11.5px;color:#5f6368;">' + (x.Nguon === 'lenh' ? 'ảnh của màu (Ghi sản lượng)'
             : (x.Nguon === 'vai' ? 'ảnh cây vải (gợi ý)' : 'chưa có ảnh'))
           + (x.CoDongVai ? ' · trùng dòng vải' : '') + '</td>'
+          + '<td>' + (coCotMauVai === false
+            ? '<span style="color:#b06000;font-size:11.5px;" title="Chạy database\\migration_v945.sql trên máy chủ">chưa có cột — chạy migration_v945</span>'
+            : '<select class="tm-vai" data-ms="' + x.MauSacID + '" style="width:100%;font-size:12px;"' + (dsVai.length ? '' : ' disabled title="Lệnh chưa có màu vải nào (chưa ghi Cắt, chưa khai dòng vải Chính)"') + '>'
+              + '<option value="">— chưa nối —</option>'
+              + dsVai.map(v => '<option value="' + v.MauSacID + '"' + (String(vaiChon(x)) === String(v.MauSacID) ? ' selected' : '') + '>' + esc(v.TenMau) + (v.tuCat ? '' : ' (dòng vải)') + '</option>').join('')
+              + '</select>') + '</td>'
           + '<td style="text-align:center;">'
           + '<button type="button" class="btn small secondary tm-bo" data-ms="' + x.MauSacID + '" title="Gỡ màu khỏi lệnh">✕</button>'
           + '</td></tr>').join('')
-          : '<tr><td colspan="5" class="empty-hint">Lệnh chưa có màu nào — gõ tên màu rồi bấm ＋ Thêm màu, '
+          : '<tr><td colspan="6" class="empty-hint">Lệnh chưa có màu nào — gõ tên màu rồi bấm ＋ Thêm màu, '
             + 'hoặc bấm <b>⤓ Chép màu từ vải của lệnh xuống</b>.</td></tr>')
         + '</tbody></table>';
       oDs.querySelectorAll('.tm-bo').forEach(b => b.addEventListener('click', () => boMau(b.dataset.ms)));
+      oDs.querySelectorAll('.tm-vai').forEach(s => s.addEventListener('change', () => noiVai(s.dataset.ms, s.value, s)));
+    };
+    /* v11.77: ghi mối nối qua PUT …/mau/:ms/mau-vai (rỗng = bỏ nối). Máy chủ gác: cột chưa có / màu vải không thuộc lệnh. */
+    const noiVai = async (msId, vaiId, sel) => {
+      sel.disabled = true;
+      try {
+        const kq = (await apiPut(API + '/ttsp/' + donHangID + '/mau/' + msId + '/mau-vai', { mauVaiId: vaiId || null })).data || {};
+        ds = kq.mau || ds;
+        const x = ds.find(y => Number(y.MauSacID) === Number(msId)) || {};
+        const v = dsVai.find(y => Number(y.MauSacID) === Number(vaiId));
+        toast((x.TenMau || 'Màu') + (v ? ' ↔ màu vải ' + v.TenMau : ': đã bỏ nối màu vải') + '. Phiếu nhập kho sẽ đối chiếu Kho nhập theo màu này.', 'success', 5000);
+      } catch (e) { toast(e.message, 'error', 9000); }
+      ve();
     };
 
     /* 🔴 v10.55 — CHƯA CHẠY MIGRATION thì KHOÁ ô thêm màu và nói rõ phải chạy file nào. Nguyen gặp
@@ -1386,6 +1411,7 @@
       try {
         const d = (await apiGet(API + '/ttsp/' + donHangID + '/mau')).data || {};
         ds = d.mau || [];
+        dsVai = d.mauVai || []; coCotMauVai = d.coCotMauVai === undefined ? null : !!d.coCotMauVai;   // v11.77
         if (d.coBang === false) {
           oDs.innerHTML = '<div class="empty-hint" style="color:#c0392b;text-align:left;">Chưa chạy <b>database\\migration_v918.sql</b> — chưa khai màu được.</div>';
           khoaVi('Chưa chạy <b>database\\migration_v918.sql</b> (bảng DonHangAnhMau).');

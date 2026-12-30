@@ -131,12 +131,12 @@ ok(/const \{ sql \} = require\('\.\.\/db'\);/.test(uS) && /async function slPhie
 ok(/const \{ slPhieuNhapTheoDon, slPhieuNhapTheoMauCuaDon \} = require\('\.\.\/utils\/slNhapKhoChungTu'\);/.test(rN), 'nhapkho.js nhập hàm mới từ util');
 const hDoc = catHam(rN, 'docPhieu');
 ok(/if \(h\.DonHangID\)/.test(hDoc) && /const kn = await slKhoNhapTheoMau\(pool, h\.DonHangID\);/.test(hDoc) && /slPhieuNhapTheoMauCuaDon\(pool, h\.DonHangID, \{ truPhieuNKID: h\.PhieuNKID \}\)/.test(hDoc)
-  && /r\.SLKhoNhapCai = kn\[r\.MauSacID\] != null \? Number\(kn\[r\.MauSacID\]\) : null;/.test(hDoc) && /r\.SLPhieuKhacCai = /.test(hDoc) && /return \{ h, ct, doiChieu \};/.test(hDoc),
-  'docPhieu: phiếu gắn lệnh ⇒ mỗi dòng màu kèm SLKhoNhapCai (KN lũy kế, CÁI) + SLPhieuKhacCai (phiếu khác chưa huỷ); trả doiChieu');
+  && /r\.SLKhoNhapCai = vai != null && kn\[vai\] != null \? Number\(kn\[vai\]\) : null;/.test(hDoc) && !/r\.SLKhoNhapCai = kn\[r\.MauSacID\]/.test(hDoc) && /r\.SLPhieuKhacCai = /.test(hDoc) && /return \{ h, ct, doiChieu \};/.test(hDoc),
+  'docPhieu: phiếu gắn lệnh ⇒ mỗi dòng màu kèm SLKhoNhapCai của MÀU VẢI đã nối (v11.77 — §5 lật v11.74) + SLPhieuKhacCai; trả doiChieu');
 ok(/res\.json\(\{ success: true, data: \{ header: h, chiTiet: ct, doiChieu \} \}\);/.test(rN), 'GET /phieu/:id trả doiChieu (form Sửa dùng)');
 const hGoiY = (rN.match(/router\.get\('\/donhang\/:id\/goiy'[\s\S]*?\n\}\);/) || [''])[0];
 /* v11.76 (§5 lật phép v11.74): goiy đóng gói qua dungDoiChieu (kèm tên màu + tổng), phiếu này = {} vì chưa có phiếu. */
-ok(/kq\.doiChieu = await dungDoiChieu\(pool, await slKhoNhapTheoMau\(pool, req\.params\.id\), await slPhieuNhapTheoMauCuaDon\(pool, req\.params\.id, \{\}\)\.catch\(\(\) => \(\{\}\)\), \{\}\);/.test(hGoiY) && !/kq\.doiChieu = \{ khoNhap:/.test(hGoiY),
+ok(/kq\.doiChieu = await dungDoiChieu\(pool, req\.params\.id, await slKhoNhapTheoMau\(pool, req\.params\.id\), await slPhieuNhapTheoMauCuaDon\(pool, req\.params\.id, \{\}\)\.catch\(\(\) => \(\{\}\)\), \{\}\);/.test(hGoiY) && !/kq\.doiChieu = \{ khoNhap:/.test(hGoiY),
   'GET /donhang/:id/goiy kèm doiChieu qua dungDoiChieu (form Lập mới dùng khi chọn lệnh) — v11.76');
 ok((rN.match(/await viTriKho\.dongBoTuLenh\(pool, b\.donHangId\)/g) || []).length === 2 && /gvMsg \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN) && /gvMsg2 \+= ` Vị trí kho của \$\{vt\.MaHang\}: \$\{vt\.viTri\} \(lấy từ công đoạn Kho nhập\)\.`/.test(rN),
   'POST + PUT /phieu (SanXuat): sau commit, chép vị trí từ lệnh sang thẻ kho chưa có vị trí — báo trong message, lỗi không chặn phiếu');
@@ -203,12 +203,46 @@ ok(/let doiChieu = \(sua && sua\.doiChieu\) \? sua\.doiChieu : null;/.test(hOpen
 ok(/function caiCuaDong\(d\)/.test(hOpen) && /return d\.donViQuyDoi && c\(d\.donVi\) === c\(d\.donViQuyDoi\) \? sl \* \(Number\(d\.loaiRi\) \|\| 1\) : sl;/.test(hOpen), 'dòng này quy CÁI: chọn ĐVT quy đổi ⇒ × tỷ lệ (cùng nghĩa QUY_VE_CAI)');
 ok(/function oDoiChieuHtml\(d\)/.test(hOpen) && /const con = kn - khac - dongNay;/.test(hOpen) && /'THỪA ' \+ fmtNumber\(-con\)/.test(hOpen), 'ô đối chiếu: KN · phiếu khác · dòng này ⇒ còn / thừa / đủ');
 /* v11.76 (§5 lật phép v11.74): không còn chữ "chưa ghi KN" cho màu không khớp — Kho nhập theo màu VẢI, phiếu theo màu THÀNH PHẨM. */
-ok(/— khác hệ màu, xem tóm tắt —/.test(hOpen) && /— lệnh chưa ghi Kho nhập —/.test(hOpen) && !/— chưa ghi KN —/.test(hOpen) && /\(doiChieu\.khoNhapDs && doiChieu\.khoNhapDs\.length\)\s*\n?\s*\?/.test(hOpen),
-  '🔴 v11.76: màu không cùng MauSacID ⇒ "khác hệ màu, xem tóm tắt" (không đoán theo tên — §5); chỉ nói "chưa ghi Kho nhập" khi lệnh thật sự chưa ghi');
+ok(/— chưa nối màu vải, xem tóm tắt —/.test(hOpen) && /— Kho nhập chưa ghi màu vải này —/.test(hOpen) && /— lệnh chưa ghi Kho nhập —/.test(hOpen) && !/— chưa ghi KN —/.test(hOpen) && !/— khác hệ màu, xem tóm tắt —/.test(hOpen) && /\(doiChieu\.khoNhapDs && doiChieu\.khoNhapDs\.length\)\s*\n?\s*\?/.test(hOpen),
+  '🔴 v11.77 (§5 lật v11.76): màu chưa nối ⇒ "chưa nối màu vải, xem tóm tắt" (chỉ chỗ nối, không đoán theo tên); chỉ nói "chưa ghi Kho nhập" khi lệnh thật sự chưa ghi');
+
+console.log('\n=== 8b. v11.77: mối nối màu thành phẩm ↔ màu vải (migration_v945) ===');
+const sqlM5 = doc('database', 'migration_v945.sql'), rT = doc('backend', 'routes', 'temnhan.js'), fT = doc('frontend', 'js', 'module.temnhan.js');
+ok(/IF COL_LENGTH\('dbo\.DonHangAnhMau', 'MauVaiID'\) IS NULL/.test(sqlM5) && /ALTER TABLE dbo\.DonHangAnhMau ADD MauVaiID INT NULL;/.test(sqlM5) && /FK_DonHangAnhMau_MauVai/.test(sqlM5) && /IF OBJECT_ID\('dbo\.DonHangAnhMau', 'U'\) IS NULL/.test(sqlM5) && !/\/\*/.test(sqlM5) && /-d QLNoiBo -i database\\migration_v945\.sql/.test(sqlM5),
+  'migration_v945: gác bảng v918, COL_LENGTH, ALTER + FK MauSac, chỉ chú thích "--", câu sqlcmd -d QLNoiBo');
+ok(/migration_v945 \(v11\.77\)', 'DonHangAnhMau', 'MauVaiID'/.test(kCot), 'kiem_cot_migration có dòng v945');
+ok(/if \(_coMV\) return true;/.test(catHam(uA, 'coCotMauVai')) && /COL_LENGTH\('dbo\.DonHangAnhMau', 'MauVaiID'\)/.test(uA), 'anhMauLenh.coCotMauVai chỉ cache khi ĐÃ có cột');
+ok(/\$\{coMV \? 'a\.MauVaiID' : 'CAST\(NULL AS INT\) AS MauVaiID'\},/.test(uA) && /MauVaiID: x\.MauVaiID == null \? null : Number\(x\.MauVaiID\)/.test(uA), 'anhMauCuaLenh trả MauVaiID (NULL khi chưa có cột)');
+const hVai = catHam(uA, 'mauVaiCuaLenh');
+ok(/rs\.getCatStageId\(pool\)/.test(hVai) && /rs\.getCatMauList\(pool, id, st\)/.test(hVai) && /ct\.Kieu = N'Chính' AND ct\.MauSacID IS NOT NULL/.test(hVai) && /tuCat: true/.test(hVai) && /tuCat: false/.test(hVai),
+  'mauVaiCuaLenh = màu ở sổ Cắt (chính MauSacID Kho nhập ghi theo, qua qlsx.__raSoat) ∪ màu dòng vải Chính');
+const hDat = catHam(uA, 'datMauVaiChoMau');
+ok(/migration_v945\.sql/.test(hDat) && /\.some\(x => x\.MauSacID === v\)/.test(hDat) && /UPDATE DonHangAnhMau SET MauVaiID = @v, UpdatedAt = SYSDATETIME\(\) WHERE DonHangID = @d AND MauSacID = @m/.test(hDat) && /mauVaiId == null \|\| mauVaiId === '' \? null/.test(hDat),
+  'datMauVaiChoMau: gác cột (nêu file), màu vải phải thuộc lệnh, rỗng = bỏ nối, UPDATE đúng một dòng màu của lệnh');
+const hNoi = catHam(uA, 'noiMauVai');
+ok(/if \(r\.MauVaiID != null\) ra\.mauVai\[ms\] = Number\(r\.MauVaiID\);/.test(hNoi) && /else if \(vaiIds\.has\(ms\)\) ra\.mauVai\[ms\] = ms;/.test(hNoi), 'noiMauVai: nối khai tay > nối ngầm khi màu thành phẩm chính là màu vải (chép từ vải)');
+ok(/coCotMauVai, mauVaiCuaLenh, datMauVaiChoMau, noiMauVai/.test(uA), 'anhMauLenh export 4 hàm mới');
+ok(/router\.put\('\/ttsp\/:id\/mau\/:mauSacID\/mau-vai', SUA, ah\(/.test(rT) && /AM\.datMauVaiChoMau\(pool, req\.params\.id, req\.params\.mauSacID, \(req\.body \|\| \{\}\)\.mauVaiId\)/.test(rT) && /mauVai: await AM\.mauVaiCuaLenh\(pool, req\.params\.id\),\s*\n\s*coCotMauVai: await AM\.coCotMauVai\(pool\)/.test(rT),
+  'temnhan.js: GET …/mau kèm mauVai + coCotMauVai; PUT …/mau/:ms/mau-vai (quyền SUA) ghi qua util');
+const hHop = (fT.match(/  async function moHopMau\(donHangID, maLenh\) \{[\s\S]*?\n  \}/) || [''])[0];
+ok(hHop.length > 3000 && /let ds = \[\], dsVai = \[\], coCotMauVai = null;/.test(hHop) && /dsVai = d\.mauVai \|\| \[\]; coCotMauVai = d\.coCotMauVai === undefined \? null : !!d\.coCotMauVai;/.test(hHop), '🎨 Màu: nạp màu vải + cờ cột');
+ok(/Màu vải \(Cắt\)<div style="font-weight:400;font-size:11px;">để phiếu nhập kho đối chiếu Kho nhập<\/div><\/th>/.test(hHop) && /<select class="tm-vai" data-ms="' \+ x\.MauSacID \+ '"/.test(hHop) && /<option value="">— chưa nối —<\/option>/.test(hHop) && /colspan="6"/.test(hHop) && !/colspan="5"/.test(hHop),
+  '🎨 Màu: cột "Màu vải (Cắt)" với ô chọn cạnh mỗi màu (— chưa nối — / danh sách màu vải), colspan 5 → 6');
+ok(/const vaiChon = \(x\) => x\.MauVaiID != null \? x\.MauVaiID : \(dsVai\.some\(v => Number\(v\.MauSacID\) === Number\(x\.MauSacID\)\) \? x\.MauSacID : ''\);/.test(hHop) && /chưa có cột — chạy migration_v945/.test(hHop),
+  'ô chọn: đã khai thì lấy, chép từ vải thì nối ngầm; chưa chạy v945 ⇒ nói rõ file');
+ok(/apiPut\(API \+ '\/ttsp\/' \+ donHangID \+ '\/mau\/' \+ msId \+ '\/mau-vai', \{ mauVaiId: vaiId \|\| null \}\)/.test(hHop) && /\.tm-vai'\)\.forEach\(s => s\.addEventListener\('change'/.test(hHop), 'đổi ô chọn là ghi ngay qua PUT …/mau-vai (rỗng = bỏ nối)');
+ok(/let noi = \{ coCot: false, mauVai: \{\}, tenMauVai: \{\} \};/.test(rN) && /noi = await AM\.noiMauVai\(pool, donHangId\);/.test(rN) && /phieuKhacTheoVai: theoVai\(phieuKhac\), phieuNayTheoVai: theoVai\(phieuNay\)/.test(rN) && /function vaiCuaMau\(dc, mauSacId\)/.test(rN)
+  && /const vai = vaiCuaMau\(doiChieu, r\.MauSacID\);/.test(rN) && /r\.SLKhoNhapCai = vai != null && kn\[vai\] != null \? Number\(kn\[vai\]\) : null;/.test(rN) && /r\.SLPhieuKhacCai = vai != null \? \(Number\(doiChieu\.phieuKhacTheoVai\[vai\]\) \|\| 0\) : 0;/.test(rN),
+  'nhapkho.js: doiChieu kèm bản đồ mauVai/tenMauVai + phiếu gộp theo màu vải; dòng phiếu so với Kho nhập của màu vải đã nối (thiếu util/cột ⇒ bản đồ rỗng ⇒ như v11.76)');
+ok(/function vaiCua\(mauSacId\)/.test(hOpen) && /const cungVai = dongForm\.filter\(x => x\.mauSacId && vaiCua\(x\.mauSacId\) === vai\);/.test(hOpen) && /const khac = Number\(\(doiChieu\.phieuKhacTheoVai \|\| \{\}\)\[vai\]\) \|\| 0;/.test(hOpen) && /dòng cùng màu vải/.test(hOpen),
+  'form phiếu: gộp mọi dòng cùng màu vải rồi so với Kho nhập của màu vải đó (hai màu thành phẩm cắt từ một màu vải)');
+ok(/function tomTatDoiChieuHtml\(dc, phieuNayCai, khacHe, theoVaiNay\)/.test(fN) && /\(phiếu ' \+ fmtNumber\(p\) \+ ' ⇒ ' \+ nhan\(x\.cai - p\) \+ '\)'/.test(fN) && /theoVai\[v\] = \(theoVai\[v\] \|\| 0\) \+ caiCuaDong\(d\);/.test(hOpen) && /doiChieuXem\.phieuNayTheoVai\)/.test(fN),
+  'tóm tắt: từng màu vải có dòng nối tới ghi "phiếu N ⇒ còn/đủ/THỪA" (form + xem)');
+ok(/r\.TenMauVai && Number\(r\.MauVaiID\) !== Number\(r\.MauSacID\)/.test(fN), 'màn xem: ô SL kho nhập ghi tên màu vải khi khác tên màu thành phẩm');
 ok(/function tomTatDoiChieuHtml\(dc, phieuNayCai, khacHe\)/.test(fN) && /Kho nhập đã ghi<\/b> \(lũy kế, theo màu ở công đoạn Cắt\)/.test(fN) && /, con = kn - khac - nay;/.test(catHam(fN, 'tomTatDoiChieuHtml', '  '))
-  && /<div id="nkfDoiChieu"><\/div>/.test(hOpen) && /function capNhatTomTat\(\)/.test(hOpen) && (hOpen.match(/capNhatTomTat\(\);/g) || []).length >= 2 && /bangChiTietHtml\(ct, h, false, kq\.data\.doiChieu\)/.test(fN) && /tomTatDoiChieuHtml\(doiChieuXem, doiChieuXem\.phieuNayTong, ct\.some\(r => r\.SLKhoNhapCai == null\)\)/.test(fN),
+  && /<div id="nkfDoiChieu"><\/div>/.test(hOpen) && /function capNhatTomTat\(\)/.test(hOpen) && (hOpen.match(/capNhatTomTat\(\);/g) || []).length >= 2 && /bangChiTietHtml\(ct, h, false, kq\.data\.doiChieu\)/.test(fN) && /tomTatDoiChieuHtml\(doiChieuXem, doiChieuXem\.phieuNayTong, ct\.some\(r => r\.SLKhoNhapCai == null\), doiChieuXem\.phieuNayTheoVai\)/.test(fN),
   'tóm tắt đối chiếu CẢ LỆNH (KN từng màu vải + tổng · phiếu khác · phiếu này ⇒ còn/thừa) ở form (tính lại khi gõ) và màn xem (không in)');
-ok(/async function dungDoiChieu\(pool, kn, phieuKhac, phieuNay\)/.test(rN) && /SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN/.test(rN) && /khoNhapDs, khoNhapTong:/.test(rN) && /phieuKhacTong: tong\(phieuKhac\), phieuNayTong: tong\(phieuNay\)/.test(rN)
+ok(/async function dungDoiChieu\(pool, donHangId, kn, phieuKhac, phieuNay\)/.test(rN) && /SELECT MauSacID, TenMau FROM MauSac WHERE MauSacID IN/.test(rN) && /khoNhapDs, khoNhapTong:/.test(rN) && /phieuKhacTong: tong\(phieuKhac\), phieuNayTong: tong\(phieuNay\)/.test(rN)
   && /chiPhieuNKID: h\.PhieuNKID/.test(rN) && /AND \(@c IS NULL OR p\.PhieuNKID = @c\)/.test(uS), 'máy chủ: doiChieu kèm TÊN màu KN + 3 tổng; "phiếu này" quy CÁI bằng CÙNG QUY_VE_CAI (chiPhieuNKID)');
 ok(/\$\{sx && doiChieu \? '<th style="width:11%;" title="Lũy kế công đoạn Kho nhập của lệnh \(CÁI\), cùng số với form Ghi tiến độ">SL kho nhập/.test(hOpen) && /\$\{sx && doiChieu \? `<td class="nk-kn" style="font-size:12px;">\$\{oDoiChieuHtml\(d\)\}<\/td>` : ''\}/.test(hOpen),
   'cột "SL kho nhập (CÁI, đối chiếu)" chỉ khi phiếu TỪ SẢN XUẤT và có số đối chiếu');
@@ -219,12 +253,13 @@ ok(/const coKN = sx && !choIn && ct\.some\(r => r\.SLKhoNhapCai != null\);/.test
   'màn xem phiếu: cột SL KHO NHẬP (+ phiếu khác) chỉ trên màn hình (choIn ⇒ bản in giữ nguyên), dòng tổng cộng theo');
 
 console.log('\n=== 9. ?v= hai trang + .bat ===');
-for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.76']]) {
+for (const [f, v] of [['module.khohang.js', '11.73'], ['module.qlsx.js', '11.74'], ['module.nhapkho.js', '11.77'], ['module.temnhan.js', '11.77']]) {
   const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
   ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
 }
 for (const f of ['database\\migration_v944.sql', 'backend\\utils\\viTriKho.js', 'backend\\utils\\anhMauLenh.js', 'backend\\utils\\slNhapKhoChungTu.js', 'backend\\routes\\khohang.js', 'backend\\routes\\qlsx.js', 'backend\\routes\\nhapkho.js',
   'backend\\utils\\maSanPhamTuPhieu.js', 'backend\\utils\\dong_bo_ma_sp_tu_phieu_nhap.js',
+  'database\\migration_v945.sql', 'backend\\routes\\temnhan.js', 'frontend\\js\\module.temnhan.js', 'backend\\utils\\kiem_tem_in_truc_tiep.js',
   'backend\\utils\\kiem_cot_migration.js', 'backend\\utils\\kiem_vi_tri_kho.js', 'frontend\\js\\module.khohang.js', 'frontend\\js\\module.qlsx.js', 'frontend\\js\\module.nhapkho.js', 'frontend\\index.html', 'frontend\\m.html', 'docs\\TRIEN_KHAI_v936_v940.md']) {
   ok(fBat.indexOf('set DS=!DS! ' + f) >= 0, '.bat có ' + f);
 }
