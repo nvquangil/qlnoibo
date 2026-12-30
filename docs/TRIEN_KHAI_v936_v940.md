@@ -11056,3 +11056,15 @@ cho vạch 16 mm nhưng số 13 chữ ở cỡ 2,8 mm rộng tới 20 mm ⇒ JsB
 (bề rộng vạch − 4) / (số ký tự × 0,6)), tối thiểu 10 chấm ⇒ số luôn nằm gọn dưới vạch. In xong còn nhắc *"nới khối lên X mm là vạch dài
 thêm một bậc"* khi khối chỉ thiếu < 1,5 mm tới bậc kế (ví dụ 24 → 24,2 mm ở 300 dpi cho vạch 3 chấm = 24 mm). Bộ kiểm +2 (khối 13 mm ⇒ cỡ
 số 11; khối 30 mm giữ 22). `module.temnhan.js?v=11.70`. **Nguyen làm**: `.bat` → Ctrl+F5; muốn vạch dài 24 mm thì khối mã vạch **≥ 24,2 mm**.
+
+## §147. v11.71 — In trực tiếp **luôn mỗi hàng một trang**; ô Hàng/trang chỉ còn cho in qua trình duyệt
+
+> Nguyen 30/12/2026, ảnh cuộn 3 cột in trực tiếp với Hàng/trang 3: *"vẫn bị mất năm sx, cái thứ 3 mất 1 nửa thành phần"* — hàng 1 đúng, hàng
+> 2 thấp hơn chút, hàng 3 mất đáy: ba hàng gộp một trang nên sai số khe (K.cách dọc khác khe thật) cộng dồn xuống hàng 3.
+
+Với máy in nhiệt, một trang = một lần kéo giấy; cuộn có khe thì máy **dò khe canh lại từng trang**, nên trang nhiều hàng là tự bỏ mốc canh
+của hàng 2, 3. v11.71: `inTrucTiep` tính khổ với **Hàng/trang = 1** bất kể ô khai (cuộn liền cũng kéo đúng một bước tem mỗi lần — cùng kết
+quả, không phụ thuộc K.cách dọc). Dòng "Khổ trang in" ghi *"mỗi HÀNG một trang (Hàng/trang N chỉ dùng cho in qua trình duyệt)"* + SIZE của một
+hàng. In qua trình duyệt giữ nguyên (driver cần trang như BarTender). Bộ kiểm +2. `module.temnhan.js?v=11.71`.
+
+**Nguyen làm**: `.bat` → Ctrl+F5 → in lại 3 hàng: cả ba hàng cùng vị trí, đủ "Năm sx". Chữ sát mép trên thì ⚙️ Dịch dọc +1,5.

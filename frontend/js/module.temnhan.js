@@ -1115,7 +1115,10 @@
     const cfg = await docCauHinhMayIn();
     if (!cfg.enabled || !(cfg.ip || cfg.duongChiaSe)) { toast('Chưa cấu hình máy in tem — bấm ⚙️ Máy in tem (IP hoặc máy in chia sẻ, DPI, tích Bật).', 'error', 8000); return; }
     if (typeof window.napHtml2Canvas !== 'function') { toast('common.js chưa có napHtml2Canvas — copy common.js bản ?v=11.63 rồi Ctrl+F5.', 'error', 8000); return; }
-    const kho = khoTrangIn(mau);
+    /* v11.71 (Nguyen 30/12: "vẫn bị mất năm sx, cái thứ 3 mất 1 nửa thành phần" — in Hàng/trang 3): in trực tiếp LUÔN mỗi HÀNG một
+       trang. Cuộn có khe: máy dò khe canh lại từng hàng, không cộng dồn sai số khe; cuộn liền: kéo đúng một bước tem mỗi lần — cùng
+       kết quả với trang 3 hàng mà không phụ thuộc K.cách dọc. Ô Hàng/trang chỉ còn cho in qua trình duyệt (driver). */
+    const kho = khoTrangIn(Object.assign({}, mau, { SoHangMotTrang: 1 }));
     const dpi = Number(cfg.dpi) === 300 ? 300 : 203, tyLe = dpi / 96;
     const Wd = Math.ceil(Math.round(kho.rongDoc * dpi / 25.4) / 8) * 8, Hd = Math.round(kho.caoDoc * dpi / 25.4);
     const nhom = chiaHang(ds, kho.moiTrang);
@@ -2005,7 +2008,9 @@
             : ' — in NGANG' + (k.huong === 'ngang180' ? ' 180' : '') + ': máy in nhận trang ' + k.rong + ' × ' + k.cao + ' mm (như BarTender: Page ' + k.rongDoc + ' × ' + k.caoDoc + ', Landscape, Rows ' + k.R + ' × Columns ' + k.N + ').');
       /* v11.65 (Nguyen 30/12: "khi chọn dọc, ngang thì tem cũng phải thay đổi theo"): in trực tiếp cũng xoay theo Hướng —
          SIZE là khổ ĐÃ xoay, và vẽ thêm hình tem như lúc ra khỏi máy in. */
-      o.textContent += ' · In trực tiếp máy in tem: SIZE ' + k.rong + ' × ' + k.cao + ' mm' + moTaCuon(k) + (k.huong !== 'doc' ? ', xoay ' + (k.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
+      /* v11.71: in trực tiếp mỗi hàng một trang ⇒ khổ gửi máy in tính với Hàng/trang = 1. */
+      const kT = khoTrangIn(Object.assign({}, mauSua, { SoHangMotTrang: 1 }));
+      o.textContent += ' · In trực tiếp máy in tem: mỗi HÀNG một trang' + (k.R > 1 ? ' (Hàng/trang ' + k.R + ' chỉ dùng cho in qua trình duyệt)' : '') + ', SIZE ' + kT.rong + ' × ' + kT.cao + ' mm' + moTaCuon(kT) + (kT.huong !== 'doc' ? ', xoay ' + (kT.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
       veXemHuong(k);
     };
     capNhatKhoTrang();

@@ -236,7 +236,9 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/const c = layDanhSachTemDeIn\(\); if \(c\) inTrucTiep\(c\.mau, c\.ds\)/.test(fT) && /function xemTruoc\(inLuon\) \{\s*\n\s*const c = layDanhSachTemDeIn\(\);/.test(fT) && /inHangLoat\(mau, ds\);/.test(fT), 'xem trước / in trình duyệt / in trực tiếp cùng layDanhSachTemDeIn (giới hạn 300 tem)');
   ok(/name="duongChiaSe"/.test(fT) && /name="xoay180"/.test(fT) && /apiPut\(API \+ '\/may-in', docForm\(\)\)/.test(fT) && /apiPost\(API \+ '\/may-in\/thu', docForm\(\)\)/.test(fT), 'hộp ⚙️: IP / cổng / máy in chia sẻ / loại lệnh / DPI / xoay 180 / bật — lưu PUT /may-in, thử POST /may-in/thu');
   ok(/300 dpi \(HPRT HT330/.test(fT) && /DPI sai là tem in co nhỏ/.test(fT), 'v11.66: ô DPI ghi tên máy (HT330 = 300 dpi) + nhắc DPI sai là tem co 68 % (đo thật 30/12)');
-  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm' \+ moTaCuon\(k\)/.test(fT) && !/SIZE ' \+ k\.rongDoc/.test(fT) && /function moTaCuon\(k\)/.test(fT) && /tem LIỀN không khe/.test(fT), 'màn Thiết kế: dòng khổ trang ghi SIZE ĐÃ XOAY + mô tả loại cuộn (v11.67: moTaCuon — §5)');
+  ok(/const kT = khoTrangIn\(Object\.assign\(\{\}, mauSua, \{ SoHangMotTrang: 1 \}\)\);/.test(fT) && /mỗi HÀNG một trang' \+ \(k\.R > 1 \? ' \(Hàng\/trang ' \+ k\.R \+ ' chỉ dùng cho in qua trình duyệt\)' : ''\) \+ ', SIZE ' \+ kT\.rong \+ ' × ' \+ kT\.cao \+ ' mm' \+ moTaCuon\(kT\)/.test(fT) && !/SIZE ' \+ k\.rongDoc/.test(fT) && /function moTaCuon\(k\)/.test(fT) && /tem LIỀN không khe/.test(fT),
+    'màn Thiết kế: dòng khổ trang ghi "mỗi HÀNG một trang", SIZE tính với Hàng/trang 1 + mô tả loại cuộn (v11.71 — §5)');
+  ok(/const kho = khoTrangIn\(Object\.assign\(\{\}, mau, \{ SoHangMotTrang: 1 \}\)\);/.test(hTruc) && !/const kho = khoTrangIn\(mau\);/.test(hTruc), '🔴 v11.71: in trực tiếp LUÔN mỗi hàng một trang (Hàng/trang chỉ cho in trình duyệt) — máy dò khe canh lại từng hàng, không cộng dồn');
   ok(/__kiem: \{ khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep \}/.test(fT), 'export __kiem cho trang thử');
 
   ok(/const kieuCuon = mau\.KieuCuon === 'lien' \|\| mau\.KieuCuon === 'vach' \? mau\.KieuCuon : 'khe';/.test(fT) && /huong, kieuCuon, donLe, moiTrang/.test(fT), 'v11.67: khoTrangIn trả kieuCuon');
@@ -270,7 +272,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
 
   console.log('\n=== 7. ?v= hai trang + .bat ===');
   /* v11.64: module.temnhan.js bump riêng (nhắc điều kiện in qua trình duyệt); common.js / module.zalo.js vẫn 11.63. */
-  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.70'], ['module.zalo.js', '11.63']]) {
+  for (const [f, v] of [['common.js', '11.63'], ['module.temnhan.js', '11.71'], ['module.zalo.js', '11.63']]) {
     const a = (idx.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1], b = (mob.match(new RegExp('/js/' + f.replace('.', '\\.') + '\\?v=([\\d.]+)')) || [])[1];
     ok(a === v && b === v, f + ' ?v=' + v + ' ở cả index.html và m.html', a + ' / ' + b);
   }

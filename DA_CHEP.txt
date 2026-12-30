@@ -245,3 +245,12 @@ set DS=!DS! frontend\index.html
 set DS=!DS! frontend\m.html
 set DS=!DS! backend\utils\kiem_tem_in_truc_tiep.js
 set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
+rem ===== 30/12/2026 17:43:21.88 - SERVER - keo tu may LAM VIEC ve MAY CHAY THAT - dich D:\QLSX =====
+set DS=!DS! backend\utils\mayInTem.js
+set DS=!DS! backend\utils\temTruc.js
+set DS=!DS! backend\routes\temnhan.js
+set DS=!DS! frontend\js\module.temnhan.js
+set DS=!DS! frontend\index.html
+set DS=!DS! frontend\m.html
+set DS=!DS! backend\utils\kiem_tem_in_truc_tiep.js
+set DS=!DS! docs\TRIEN_KHAI_v936_v940.md
