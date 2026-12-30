@@ -918,9 +918,32 @@
   }
   /* v11.67: chữ mô tả loại cuộn cho dòng "Khổ trang in" — khớp với lệnh temTruc sinh ra. */
   function moTaCuon(k) {
+    const g = (k.gapGiay != null ? k.gapGiay : k.gD) || 2;   // v11.72: khe theo chiều giấy chạy (in ngang = K.cách ngang)
     if (k.kieuCuon === 'lien') return ', tem LIỀN không khe: máy kéo đúng ' + k.cao + ' mm mỗi trang — Cao phải là bước tem đo thật (đo 10 tem chia 10)' + (k.R > 1 ? '; ' + k.R + ' hàng cách nhau đúng ' + k.H + ' mm, K.cách dọc không áp dụng' : '');
-    if (k.kieuCuon === 'vach') return ', vạch đen ' + (k.gD || 2) + ' mm mặt sau (máy dò vạch)';
-    return ', GAP ' + (k.gD || 2) + ' mm (máy dò khe)';
+    if (k.kieuCuon === 'vach') return ', vạch đen ' + g + ' mm mặt sau (máy dò vạch)';
+    return ', GAP ' + g + ' mm (máy dò khe)';
+  }
+  /* v11.72 (Nguyen 30/12: "tối thiểu tôi in 3 tem. 3 ô 1 hàng cần có chữ. nếu in 1 tem thì 1 ô có chữ"; "sao bạn ko tìm hiểu cấu hình của
+     bartender" — BarTender của anh: Page 40 × 90, Rows 3 × Columns 1, Landscape; cuộn thật rộng ≈ 94 mm = 3 tem 30 mm nằm CẠNH NHAU, mỗi tem
+     40 mm theo chiều giấy chạy, chữ chạy dọc theo giấy ⇒ Hướng Ngang):
+     KHỔ MỘT LẦN KÉO GIẤY của in trực tiếp = đúng MỘT tem theo chiều giấy chạy × số tem CẠNH NHAU trên cuộn.
+       · Dọc: cạnh nhau = Tem/hàng (N); ép Hàng/trang = 1 (v11.71 — hàng nằm theo chiều giấy, gộp nhiều hàng là cộng dồn sai số khe).
+       · Ngang / Ngang 180: lưới xoay 90° ⇒ HÀNG của lưới nằm cạnh nhau trên cuộn ⇒ cạnh nhau = Hàng/trang (R); ép Tem/hàng = 1.
+         Hàng/trang = 1 mà Tem/hàng > 1 thì lấy Tem/hàng — khi mỗi lần kéo đúng một tem, số đó không còn nghĩa nào khác (khỏi bắt đổi ô).
+     v11.71 ép Hàng/trang = 1 cả khi in Ngang ⇒ gửi khổ 30 × 40 (một tem) ⇒ máy HPRT căn giữa đầu in ⇒ CHỈ Ô GIỮA cuộn có chữ, hai ô hai
+     bên trống ("3 tem 3 hàng, 2 ô bên cạnh không có nội dung", "in thử 6 tem vẫn ra 1 hàng 1 ô giữa có nội dung").
+     MỘT hàm cho cả inTrucTiep lẫn dòng "Khổ trang in" ở màn Thiết kế (§0.2) — số ghi trên màn là số máy in nhận. */
+  function khoTrucTiep(mau) {
+    const m = mau || {};
+    const huong = m.HuongTrang === 'ngang' || m.HuongTrang === 'ngang180' ? m.HuongTrang : 'doc';
+    const N = Math.max(1, parseInt(m.SoTemMotHang, 10) || 1), R = Math.max(1, parseInt(m.SoHangMotTrang, 10) || 1);
+    const k = huong === 'doc'
+      ? khoTrangIn(Object.assign({}, m, { SoHangMotTrang: 1 }))
+      : khoTrangIn(Object.assign({}, m, { SoTemMotHang: 1, SoHangMotTrang: R > 1 ? R : N }));
+    k.canhNhau = huong === 'doc' ? k.N : k.R;                       // số tem cạnh nhau trên cuộn (= moiTrang vì chiều kia luôn 1)
+    k.oCanhNhau = huong === 'doc' || R === 1 ? 'Tem/hàng' : 'Hàng/trang';   // ô khai số đó — để dòng "Khổ trang in" nói rõ
+    k.gapGiay = huong === 'doc' ? k.gD : k.gN;                      // khe giữa hai tem THEO CHIỀU GIẤY CHẠY (TSPL GAP / mô tả cuộn)
+    return k;
   }
   function chiaHang(ds, N) {
     const n = Math.max(1, parseInt(N, 10) || 1), h = [];
@@ -1115,10 +1138,9 @@
     const cfg = await docCauHinhMayIn();
     if (!cfg.enabled || !(cfg.ip || cfg.duongChiaSe)) { toast('Chưa cấu hình máy in tem — bấm ⚙️ Máy in tem (IP hoặc máy in chia sẻ, DPI, tích Bật).', 'error', 8000); return; }
     if (typeof window.napHtml2Canvas !== 'function') { toast('common.js chưa có napHtml2Canvas — copy common.js bản ?v=11.63 rồi Ctrl+F5.', 'error', 8000); return; }
-    /* v11.71 (Nguyen 30/12: "vẫn bị mất năm sx, cái thứ 3 mất 1 nửa thành phần" — in Hàng/trang 3): in trực tiếp LUÔN mỗi HÀNG một
-       trang. Cuộn có khe: máy dò khe canh lại từng hàng, không cộng dồn sai số khe; cuộn liền: kéo đúng một bước tem mỗi lần — cùng
-       kết quả với trang 3 hàng mà không phụ thuộc K.cách dọc. Ô Hàng/trang chỉ còn cho in qua trình duyệt (driver). */
-    const kho = khoTrangIn(Object.assign({}, mau, { SoHangMotTrang: 1 }));
+    /* v11.72: khổ MỘT LẦN KÉO GIẤY = khoTrucTiep (một tem theo chiều giấy chạy × số tem cạnh nhau trên cuộn) — cùng hàm với dòng
+       "Khổ trang in" ở màn Thiết kế. v11.71 từng ép Hàng/trang = 1 cả khi in Ngang ⇒ chỉ ô giữa cuộn có chữ. */
+    const kho = khoTrucTiep(mau);
     const dpi = Number(cfg.dpi) === 300 ? 300 : 203, tyLe = dpi / 96;
     const Wd = Math.ceil(Math.round(kho.rongDoc * dpi / 25.4) / 8) * 8, Hd = Math.round(kho.caoDoc * dpi / 25.4);
     const nhom = chiaHang(ds, kho.moiTrang);
@@ -1137,8 +1159,8 @@
       const guiLo = async () => {
         if (!lo.length) return;
         tienDo('Đang gửi trang ' + (daGui + 1) + '–' + (daGui + lo.length) + ' / ' + nhom.length + ' tới máy in…');
-        /* v11.65: khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao của khoTrangIn — in ngang thì hoán chiều). */
-        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rong, caoMm: kho.cao, gapMm: kho.gD, kieuCuon: kho.kieuCuon }, soBan: 1, trang: lo })).data || {};
+        /* v11.65: khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao của khoTrangIn — in ngang thì hoán chiều); v11.72: khe = khe theo chiều giấy chạy. */
+        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rong, caoMm: kho.cao, gapMm: kho.gapGiay, kieuCuon: kho.kieuCuon }, soBan: 1, trang: lo })).data || {};
         daGui += Number(kq.soTrang) || lo.length;
         lo = [];
       };
@@ -1159,7 +1181,7 @@
       }
       await guiLo();
       closeModal();
-      toast('Đã gửi ' + daGui + ' trang (' + ds.length + ' tem) tới máy in ' + (cfg.moTa || '') + (kho.huong !== 'doc' ? ' — in NGANG (xoay ' + (kho.huong === 'ngang' ? '−' : '+') + '90°), khổ ' + kho.rong + ' × ' + kho.cao + ' mm' : '') + '.', 'success', 8000);
+      toast('Đã gửi ' + daGui + ' trang (' + ds.length + ' tem' + (kho.canhNhau > 1 ? ', ' + kho.canhNhau + ' tem cạnh nhau mỗi trang' : '') + ') tới máy in ' + (cfg.moTa || '') + (kho.huong !== 'doc' ? ' — in NGANG (xoay ' + (kho.huong === 'ngang' ? '−' : '+') + '90°), khổ ' + kho.rong + ' × ' + kho.cao + ' mm' : '') + '.', 'success', 8000);
       if (canhBaoHep.length) toast('⚠️ ' + canhBaoHep.join(' ') + ' Vạch 1 chấm (0,125 mm) máy quét dễ đọc sai — nới khối mã vạch ≥ 24 mm (vạch 2 chấm) hoặc ≥ 36 mm (3 chấm).', 'info', 15000);
       /* Lệnh đã đi thẳng ra máy in — không có nút Huỷ như hộp thoại in của trình duyệt ⇒ đánh dấu luôn. */
       if (lenhDL && lenhDL.lenh && lenhDL.lenh.DonHangID) danhDauDaIn();
@@ -2008,9 +2030,10 @@
             : ' — in NGANG' + (k.huong === 'ngang180' ? ' 180' : '') + ': máy in nhận trang ' + k.rong + ' × ' + k.cao + ' mm (như BarTender: Page ' + k.rongDoc + ' × ' + k.caoDoc + ', Landscape, Rows ' + k.R + ' × Columns ' + k.N + ').');
       /* v11.65 (Nguyen 30/12: "khi chọn dọc, ngang thì tem cũng phải thay đổi theo"): in trực tiếp cũng xoay theo Hướng —
          SIZE là khổ ĐÃ xoay, và vẽ thêm hình tem như lúc ra khỏi máy in. */
-      /* v11.71: in trực tiếp mỗi hàng một trang ⇒ khổ gửi máy in tính với Hàng/trang = 1. */
-      const kT = khoTrangIn(Object.assign({}, mauSua, { SoHangMotTrang: 1 }));
-      o.textContent += ' · In trực tiếp máy in tem: mỗi HÀNG một trang' + (k.R > 1 ? ' (Hàng/trang ' + k.R + ' chỉ dùng cho in qua trình duyệt)' : '') + ', SIZE ' + kT.rong + ' × ' + kT.cao + ' mm' + moTaCuon(kT) + (kT.huong !== 'doc' ? ', xoay ' + (kT.huong === 'ngang' ? '−' : '+') + '90°' : '') + ' — không phụ thuộc driver.';
+      /* v11.72: khổ một lần kéo giấy = khoTrucTiep — CÙNG hàm inTrucTiep dùng, nên số ghi ở đây đúng là số máy in nhận. */
+      const kT = khoTrucTiep(mauSua);
+      o.textContent += ' · In trực tiếp máy in tem: mỗi lần kéo giấy ' + (kT.canhNhau > 1 ? kT.canhNhau + ' tem CẠNH NHAU trên cuộn (ô ' + kT.oCanhNhau + ')' : 'MỘT tem') + ', SIZE ' + kT.rong + ' × ' + kT.cao + ' mm' + moTaCuon(kT)
+        + (kT.huong !== 'doc' ? ', xoay ' + (kT.huong === 'ngang' ? '−' : '+') + '90° — in ngang: số tem cạnh nhau = Hàng/trang (Hàng/trang 1 thì lấy Tem/hàng), K.cách dọc = khe giữa hai tem cạnh nhau' : '') + ' — không phụ thuộc driver.';
       veXemHuong(k);
     };
     capNhatKhoTrang();
@@ -2367,5 +2390,5 @@
 
   window.ModuleTemNhan = { render, veTemHtml, giaTriKhoi,
     /* v11.63: cho bộ kiểm / trang thử — không phải API cho màn khác. */
-    __kiem: { khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep } };
+    __kiem: { khoTrangIn, khoTrucTiep, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, veMaVachCanvas, veMaVachLenTrang, xoayTrangCanvas, noiDungMaVach, inTrucTiep } };
 })();

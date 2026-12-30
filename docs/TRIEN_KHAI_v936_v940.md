@@ -11068,3 +11068,44 @@ quả, không phụ thuộc K.cách dọc). Dòng "Khổ trang in" ghi *"mỗi H
 hàng. In qua trình duyệt giữ nguyên (driver cần trang như BarTender). Bộ kiểm +2. `module.temnhan.js?v=11.71`.
 
 **Nguyen làm**: `.bat` → Ctrl+F5 → in lại 3 hàng: cả ba hàng cùng vị trí, đủ "Năm sx". Chữ sát mép trên thì ⚙️ Dịch dọc +1,5.
+
+## §148. v11.72 — In trực tiếp: số tem CẠNH NHAU trên cuộn theo Hướng; in Ngang lấy Hàng/trang (v11.71 ép về 1 ⇒ chỉ ô giữa có chữ)
+
+> Nguyen 30/12/2026: *"tôi cần in tem rộng 40mm x 30mm. cuộn giấy 1 hàng 3 tem như ảnh. mỗi lần in tối thiểu 3 tem"*, *"3 tem 3 hàng 2 ô bên cạnh ko có
+> nội dung"*, *"in thử 6 tem vẫn ra 1 hàng 1 ô giữa có nội dung"*, *"tối thiểu tôi in 3 tem. 3 ô 1 hàng cần có chữ. nếu in 1 tem thì 1 ô có chữ"*, *"sao
+> bạn ko tìm hiểu cấu hình của bartender"* — BarTender của anh: **Page 40 × 90, Rows 3 × Columns 1, Landscape** (anh đã nói từ đầu: *"cả 3 tem khổ rộng
+> 40 cao 90 chia 3 hàng thành 40 x30"*, *"đúng của tôi là in ngang"*).
+
+**Cuộn thật** (ảnh chụp rộng, giấy chạy ngang từ máy ra): cuộn rộng ≈ 94 mm = **3 tem nằm CẠNH NHAU, mỗi tem 30 mm ngang cuộn × 40 mm theo chiều giấy
+chạy**; tem thiết kế 40 × 30 nên chữ phải chạy dọc theo chiều giấy ⇒ **Hướng Ngang**. Máy HPRT **căn giữa** khổ nhận được trong đầu in: phần mềm gửi
+30 × 40 (một tem) thì chỉ ô giữa có chữ, hai ô hai bên trống — đúng ảnh "3 tem 3 hàng, 2 ô bên cạnh không có nội dung" (3 lần kéo giấy, mỗi lần một ô giữa).
+
+**Lỗi do tôi**: v11.71 ép **Hàng/trang = 1** cho mọi lần in trực tiếp. Đúng với in Dọc (hàng nằm theo chiều giấy chạy), nhưng in Ngang thì lưới xoay 90°
+⇒ **hàng của lưới chính là các tem cạnh nhau trên cuộn** ⇒ ép về 1 là còn một ô. Trước v11.71, Tem/hàng 1 × Hàng/trang 3 × Ngang in "3 tem 1 hàng" đúng
+(anh: *"đang 3 tem 1 hàng giờ thành 1 tem"*, *"tự nhiên sửa thành 3 tem 3 hàng"*). Tôi còn chốt sai trong tài liệu / bộ nhớ rằng cuộn là "3 cột 120 mm,
+Hướng Dọc" và "Hướng Ngang là nguyên nhân" — bỏ cả hai; cấu hình Tem/hàng 3 × Dọc gửi khổ 124 × 30 lên cuộn 94 mm là ảnh "bị cắt" anh gửi.
+
+**v11.72** — một hàm `khoTrucTiep(mau)` cho cả `inTrucTiep` lẫn dòng "Khổ trang in" (§0.2 — số ghi trên màn là số máy in nhận): khổ MỘT lần kéo giấy =
+**đúng một tem theo chiều giấy chạy × số tem cạnh nhau trên cuộn**. Dọc: cạnh nhau = Tem/hàng, ép Hàng/trang 1 (như v11.71). Ngang / Ngang 180: ép
+Tem/hàng 1, cạnh nhau = **Hàng/trang**; Hàng/trang = 1 mà Tem/hàng > 1 thì lấy Tem/hàng (khi mỗi lần kéo đúng một tem, số đó không còn nghĩa nào khác —
+khỏi bắt đổi ô). Khe gửi máy in (TSPL `GAP`, dòng mô tả cuộn) = khe **theo chiều giấy chạy** (`gapGiay`: Dọc = K.cách dọc, Ngang = K.cách ngang); K.cách dọc
+khi in Ngang = khe giữa hai tem cạnh nhau (viTriTemMm xếp hàng trong lưới dọc rồi xoay — không đổi). Dòng "Khổ trang in" ghi *"mỗi lần kéo giấy 3 tem CẠNH
+NHAU trên cuộn (ô Hàng/trang), SIZE 94 × 40 mm, GAP 3 mm, xoay −90° — in ngang: số tem cạnh nhau = Hàng/trang…"*; toast sau in ghi số tem cạnh nhau. In
+qua trình duyệt không đổi. Bộ kiểm: 2 phép v11.71 lật ngược (§5), +7 phép chạy thật `khoTrucTiep`. `module.temnhan.js?v=11.72`.
+
+**Cấu hình cho cuộn của anh** (mẫu "không địa chỉ, không CR"): Rộng **40**, Cao **30**, Tem/hàng **1**, Hàng/trang **3**, Hướng **Ngang**, Cuộn **Có khe**,
+**K.cách dọc = khe giữa hai tem cạnh nhau** (đo: bề rộng cả cuộn trừ 90, chia 2 — thường 2 hoặc 3), **K.cách ngang = khe giữa hai tem theo chiều giấy**
+(2–3), Lề 0. Dòng "Khổ trang in" phải ghi *SIZE 94 (hoặc 96) × 40*. Để Tem/hàng 3 × Hàng/trang 1 cũng ra cùng kết quả. ⚙️ giữ nguyên: 192.168.1.7, ZPL, 300 dpi.
+
+**Nguyen làm**: `.bat` → Ctrl+F5 → Thiết kế mẫu: đặt như trên, nhìn dòng "Khổ trang in" ghi *"3 tem CẠNH NHAU… SIZE 94 × 40"* → Lưu → in 3 tem.
+
+| Nghiệm thu | Mong đợi |
+|---|---|
+| In 3 tem (Tem/hàng 1 × Hàng/trang 3 × Ngang) | **một** lần kéo giấy, **cả 3 ô cùng hàng có chữ**, chữ chạy theo chiều giấy như ảnh BarTender |
+| In 1 tem | 1 ô có chữ, 2 ô kia trống (không tránh được) |
+| In 6 tem | 2 lần kéo, đủ 6 ô |
+| Tem/hàng 3 × Hàng/trang 1 × Ngang | như dòng 1 |
+| Tem 2, 3 lệch ngang so với ô | sửa K.cách dọc ±1 (khe thật giữa hai tem cạnh nhau) |
+
+**Giả định để anh bác**: (1) máy căn giữa khổ `^PW` trong đầu in — ảnh "chỉ ô giữa" chứng minh; (2) khe giữa hai tem cạnh nhau ≈ 2 mm; (3) thứ tự tem trái →
+phải trên cuộn = thứ tự danh sách (xoay −90°) — chỉ thấy khác khi in nhiều màu một lần; (4) đầu in HT330 phủ đủ 94 mm (BarTender đã in 3 ô đầy).
