@@ -229,7 +229,7 @@ const catHam = (src, ten) => { const m = src.match(new RegExp('  function ' + te
   ok(/kho: \{ rongMm: kho\.rong, caoMm: kho\.cao, gapMm: kho\.gD, kieuCuon: kho\.kieuCuon \}/.test(hTruc) && !/rongMm: kho\.rongDoc/.test(hTruc), 'khổ gửi máy in = khổ ĐÃ xoay (kho.rong × kho.cao) + loại cuộn (v11.67)');
   ok(/canhBaoHep/.test(hTruc) && /nới khối mã vạch ≥ 24 mm/.test(hTruc), 'khối mã vạch hẹp (vạch 1 chấm) ⇒ nói ra sau khi in');
   ok(/function veXemHuong\(k\)/.test(fT) && /id="tnXemHuong"/.test(fT) && /veXemHuong\(k\);/.test(fT) && /transform:rotate\(-90deg\);transform-origin:0 0;/.test(catHam(fT, 'veXemHuong')), 'màn Thiết kế: hình tem như lúc ra khỏi máy in theo Hướng (xoay −90 / +90), cập nhật khi đổi Hướng');
-  ok(/In trực tiếp máy in tem: SIZE ' \+ k\.rong \+ ' × ' \+ k\.cao \+ ' mm/.test(fT), 'dòng khổ trang ghi SIZE đã xoay');
+  ok(/, SIZE ' \+ kT\.rong \+ ' × ' \+ kT\.cao \+ ' mm/.test(fT) && !/SIZE ' \+ k\.rong \+ /.test(fT), 'dòng khổ trang ghi SIZE đã xoay — v11.71 tính với Hàng/trang 1 (kT), §5');
   ok(/position:fixed;left:0;top:0;z-index:-1;background:#fff/.test(hTruc) && /finally \{ hop\.remove\(\); \}/.test(hTruc), 'hộp dựng ở (0,0) z-index âm (html2canvas chụp ngoài khung nhìn ra trắng), luôn dọn');
   ok(/if \(lenhDL && lenhDL\.lenh && lenhDL\.lenh\.DonHangID\) danhDauDaIn\(\);/.test(hTruc) && /Đã gửi ' \+ daGui \+ ' \/ ' \+ nhom\.length \+ ' trang rồi mới lỗi/.test(hTruc), 'gửi xong đánh dấu đã in (không có nút Huỷ như hộp thoại in); lỗi giữa chừng nói đã in tới đâu');
   ok(/id="tnInTruc"/.test(fT) && /id="tnMayIn"/.test(fT) && /id="tnMayInTT"/.test(fT) && /🖨️ In qua trình duyệt/.test(fT), 'nút 🏷️ In trực tiếp + ⚙️ Máy in tem + dòng trạng thái; nút cũ đổi tên "In qua trình duyệt" (vẫn còn cho iPad)');
