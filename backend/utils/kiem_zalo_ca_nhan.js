@@ -46,6 +46,7 @@ function boCommentJs(s) {
 const uZ = doc('backend', 'utils', 'zaloCaNhan.js');
 const rZ = doc('backend', 'routes', 'zalocanhan.js');
 const fZ = doc('frontend', 'js', 'module.zalo.js');
+const fCom = doc('frontend', 'js', 'common.js');   // v11.63: napHtml2Canvas chuyển sang common.js
 const fChat = doc('frontend', 'js', 'chat.js');
 const fKho = doc('frontend', 'js', 'module.khohang.js');
 const rKho = doc('backend', 'routes', 'khohang.js');
@@ -461,7 +462,8 @@ kiem('module.khohang.js: tab zalo + uy quyen ModuleZalo + export moPhieuTuDon/mo
 /* #MaDon = SO PHIEU BH (Nguyen 27/11). Anh phieu dung tu DUNG HTML ban in — khong co ban HTML thu hai. */
 kiem('🔴 #SoPhieu (PX/PBH + so) bam duoc -> tra /phieubh/tim -> xem / gui anh', /\(\?:PX\|PBH\)\\d\{3,\}/.test(fZ) && /function moPhieuTheoSo/.test(fZS) && /\/phieubh\/tim\?so=/.test(fZS));
 kiem('🔴 anh phieu dung tu htmlPhieuBanHangDayDu cua module.khohang — KHONG co HTML phieu thu hai trong module.zalo', /mk\.htmlPhieuBanHangDayDu\(h, ct\)/.test(fZS) && !/PHIẾU XUẤT KHO/.test(fZ));
-kiem('html2canvas nap luoi tu cdnjs (cung CDN html5-qrcode), khong unpkg/jsdelivr', /cdnjs\.cloudflare\.com\/ajax\/libs\/html2canvas\/1\.4\.1/.test(fZ) && !/unpkg|jsdelivr/.test(fZ));
+/* v11.63: bo nap html2canvas chuyen sang common.js (dung chung voi Tem nhan in truc tiep) — module.zalo chi uy quyen. Phep kiem doi theo (§5). */
+kiem('html2canvas nap luoi tu cdnjs o common.js (napHtml2Canvas), module.zalo uy quyen, khong unpkg/jsdelivr', /cdnjs\.cloudflare\.com\/ajax\/libs\/html2canvas\/1\.4\.1/.test(fCom) && !/unpkg|jsdelivr/.test(fZ) && /window\.napHtml2Canvas\(\)/.test(fZ) && !/html2canvas\.min\.js/.test(fZ));
 kiem('module.khohang.js: ban in goi htmlPhieuBanHang (mot HTML cho ca in lan anh)', /function htmlPhieuBanHang\(h, ct\)/.test(fKhoS) && /htmlPhieuBanHang\(h, ct\), \{ extraStyle: STYLE_IN_PHIEU_BH, logo: true \}/.test(fKhoS));
 kiem('routes: /phieubh/tim them quyen chuc nang banhang + kiem dang so phieu', /router\.get\('\/phieubh\/tim', BAO_VE, requireChucNang\('KHOHANG', 'banhang'\)/.test(rZS) && /\^\(PX\|PBH\)\\d\{3,\}\$/.test(rZ));
 /* ---- v10.37 frontend ---- */

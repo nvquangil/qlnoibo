@@ -188,6 +188,18 @@
   }
 
   /* 🔴 MOT HAM DUNG TEM — xem truoc va ban in cung goi. `dl` = du lieu mot con tem. */
+  /* v11.63 — MỘT chỗ quyết định mã vạch MÃ HOÁ gì / IN CHỮ gì (trước nằm trong veTemHtml). In trực tiếp
+     cần đúng luật này cho lệnh BARCODE của máy in. Chuỗi ĐEM MÃ HOÁ và chuỗi ĐEM IN RA CHỮ là hai thứ
+     khác nhau khi tick "ghép số màu": EAN-13 chỉ mã hoá 13 số gốc, "/số màu" chỉ là chữ dưới vạch. */
+  function noiDungMaVach(k, dl) {
+    const goc = String(giaTriKhoi(k, dl) || (dl || {}).MaVach || '');
+    const stt = String((dl || {}).SttMau || '');
+    const ghep = (k.ghepMau && goc && stt) ? (goc + '/' + stt) : goc;
+    const laC128 = k.kieuMa === 'code128';
+    const maHoa = laC128 ? ghep : goc;
+    const hopLe = laC128 ? !!String(ghep).trim() : goc.replace(/\D/g, '').length === 13;
+    return { maHoa, chuHien: ghep, hopLe, laC128 };
+  }
   function veTemHtml(mau, dl, tuyChon) {
     const o = tuyChon || {};
     const px = o.px || PX_MM;                 // ban in dung PX_MM that; xem truoc nhan ty le
@@ -203,12 +215,16 @@
       const keo = o.keoTha ? 'cursor:move;' : '';
       const moc = o.keoTha ? ' data-khoi="' + esc(k.id) + '"' : '';
       if (k.loai === 'barcode') {
-        /* Chuỗi ĐEM MÃ HOÁ và chuỗi ĐEM IN RA CHỮ là hai thứ khác nhau khi tick "ghép số màu". */
-        const goc = String(giaTriKhoi(k, dl) || (dl || {}).MaVach || '');
-        const stt = String((dl || {}).SttMau || '');
-        const ghep = (k.ghepMau && goc && stt) ? (goc + '/' + stt) : goc;
-        const maHoa = k.kieuMa === 'code128' ? ghep : goc;
-        return '<div style="' + chung + chon + keo + '"' + moc + '>' + svgMaVach(maHoa, k, ghep) + '</div>';
+        const mv = noiDungMaVach(k, dl);
+        /* v11.63 — in trực tiếp (o.maVachTrong): máy in tự vẽ vạch bằng lệnh BARCODE nên trong ẢNH khối này
+           để trống; chữ ghép "/số màu" (khác chuỗi mã hoá) máy in không in được dưới vạch ⇒ vẽ chữ đó vào ảnh.
+           Khối xoay hoặc mã không hợp lệ vẫn vẽ SVG như thường. */
+        if (o.maVachTrong && !k.xoay && mv.hopLe) {
+          const chuRieng = k.hienSo !== 0 && mv.chuHien !== mv.maHoa;
+          return '<div style="' + chung + '">' + (chuRieng ? '<div style="position:absolute;left:0;right:0;bottom:0;height:' + Math.round(h * 0.28)
+            + 'px;display:flex;align-items:flex-end;justify-content:center;font-family:Arial,Helvetica,sans-serif;font-size:' + (so(k.cuChuPt) * (px / PX_MM)) + 'pt;">' + esc(mv.chuHien) + '</div>' : '') + '</div>';
+        }
+        return '<div style="' + chung + chon + keo + '"' + moc + '>' + svgMaVach(mv.maHoa, k, mv.chuHien) + '</div>';
       }
       if (k.loai === 'hopquy') {
         /* v10.48 (Nguyen 3/12: *"ảnh dấu hợp quy tải ảnh lên"*): có ảnh thì DÙNG ẢNH, không thì vẫn
@@ -586,7 +602,11 @@
       + (ds.length ? bangSoTem(ds, dsSize) : '<div class="empty-hint">Lệnh này chưa có màu nào.</div>')
       + '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">'
       + '<button type="button" class="btn" id="tnXemTruoc">👁️ Xem trước</button>'
-      + '<button type="button" class="btn secondary" id="tnIn"' + (thieuMaVach ? ' title="Chưa có mã vạch — tem sẽ in ô trống"' : '') + '>🖨️ In</button>'
+      + '<button type="button" class="btn secondary" id="tnIn"' + (thieuMaVach ? ' title="Chưa có mã vạch — tem sẽ in ô trống"' : ' title="In qua hộp thoại in của trình duyệt / AirPrint — khổ giấy do driver quyết"') + '>🖨️ In qua trình duyệt</button>'
+      /* v11.63 — in trực tiếp máy in tem (TSPL/ZPL), không qua driver. */
+      + '<button type="button" class="btn" id="tnInTruc" title="Dựng ảnh đúng DPI rồi máy chủ gửi thẳng lệnh TSPL/ZPL tới máy in tem — không qua driver / hộp thoại in">🏷️ In trực tiếp máy in tem</button>'
+      + '<button type="button" class="btn small secondary" id="tnMayIn" title="Cấu hình máy in tem: IP hoặc máy in chia sẻ, DPI, loại lệnh, xoay 180°">⚙️ Máy in tem</button>'
+      + '<span id="tnMayInTT" style="font-size:12px;color:#5f6368;align-self:center;"></span>'
       + '</div><div id="tnXem" style="margin-top:12px;"></div>';
 
     kq.querySelectorAll('.tn-sl').forEach(o => o.addEventListener('input', () => {
@@ -624,6 +644,9 @@
     if (bThe) bThe.addEventListener('click', () => moHopTaoTheKho(L));
     document.getElementById('tnXemTruoc').addEventListener('click', () => xemTruoc(false));
     document.getElementById('tnIn').addEventListener('click', () => xemTruoc(true));
+    document.getElementById('tnInTruc').addEventListener('click', () => { const c = layDanhSachTemDeIn(); if (c) inTrucTiep(c.mau, c.ds).catch(e => toast(e.message, 'error', 10000)); });
+    document.getElementById('tnMayIn').addEventListener('click', () => moCauHinhMayIn());
+    hienMayIn();
   }
 
   /* Bang nhap so tem. Khoa cua moi o la "mau" hoac "mau||size" — dung luon lam khoa cua `soTem`
@@ -802,14 +825,21 @@
     return !!(m && (m.khoi || []).some(k => k.nguon === 'Size'));
   }
 
-  function xemTruoc(inLuon) {
+  /* v11.63: mẫu + danh sách tem cần in — dùng chung cho Xem trước / In qua trình duyệt / In trực tiếp. */
+  function layDanhSachTemDeIn() {
     const mau = mauDangChon();
-    if (!mau) { toast('Chưa có mẫu tem nào.', 'error'); return; }
+    if (!mau) { toast('Chưa có mẫu tem nào.', 'error'); return null; }
     const ds = dungDanhSachTem();
-    if (!ds.length) { toast('Chưa nhập số tem cho màu nào.', 'error'); return; }
+    if (!ds.length) { toast('Chưa nhập số tem cho màu nào.', 'error'); return null; }
     /* Mỗi con tem là một khối HTML + một SVG mã vạch. 300 tem đã là vài MB đổ vào khung in —
        iPad treo ở mức cao hơn. In nhiều thì chia làm vài lần (rà chéo 2/12). */
-    if (ds.length > 300) { toast('Tối đa 300 tem một lần in (đang ' + ds.length + ') — chia nhỏ ra.', 'error', 6000); return; }
+    if (ds.length > 300) { toast('Tối đa 300 tem một lần in (đang ' + ds.length + ') — chia nhỏ ra.', 'error', 6000); return null; }
+    return { mau, ds };
+  }
+  function xemTruoc(inLuon) {
+    const c = layDanhSachTemDeIn();
+    if (!c) return;
+    const mau = c.mau, ds = c.ds;
     const o = document.getElementById('tnXem');
     o.innerHTML = '<div style="font-size:13px;color:#5f6368;margin-bottom:6px;">Xem trước <b>' + ds.length
       + '</b> tem — khổ ' + mau.RongMm + ' × ' + mau.CaoMm + ' mm (hiện đúng tỷ lệ thật).'
@@ -905,8 +935,8 @@
       const xoay = kho.huong === 'ngang' ? 'left:0;top:' + kho.rongDoc + 'mm;transform:rotate(-90deg);transform-origin:0 0;'
         : kho.huong === 'ngang180' ? 'left:' + kho.caoDoc + 'mm;top:0;transform:rotate(90deg);transform-origin:0 0;' : 'left:0;top:0;';
       than = chiaHang(ds, kho.moiTrang).map(nhom => '<div class="tn-trang-in"><div class="tn-luoi">'
-        + nhom.map((d, k) => '<div class="tn-trang" style="left:' + (kho.lL + (k % kho.N) * (W + kho.gN)) + 'mm;top:' + (kho.lT + Math.floor(k / kho.N) * (H + kho.gD)) + 'mm;">'
-          + veTemHtml(mau, d, { px: PX_MM }) + '</div>').join('')
+        + nhom.map((d, k) => { const vt = viTriTemMm(kho, k); return '<div class="tn-trang" style="left:' + vt.left + 'mm;top:' + vt.top + 'mm;">'
+          + veTemHtml(mau, d, { px: PX_MM }) + '</div>'; }).join('')
         + '</div></div>').join('');
       css = '@page{size:' + kho.rong + 'mm ' + kho.cao + 'mm;margin:0;}'
         + 'html,body{margin:0;padding:0;background:#fff;}'
@@ -922,6 +952,168 @@
        module.hrm.js IN_VAN_BAN và module.khovai.js khi in tem cây vải. */
     printHtml('Tem ' + (lenhDL && lenhDL.lenh ? lenhDL.lenh.MaLenh : ''), than,
       { noLetterhead: true, khongSoTrang: true, extraStyle: css });
+  }
+
+  /* ================================================================================================
+     3c. IN TRỰC TIẾP MÁY IN TEM (v11.63) — không qua driver / hộp thoại in của trình duyệt.
+     Nguyen 30/12/2026: *"Mẫu tem vẫn đang lỗi. bạn tham khảo phần thiết kế tem như này"* (ảnh phần mềm
+     thiết kế tem: khổ 1 tem, cột, hàng, lề, khoảng cách, DPI, nút IN TRỰC TIẾP, "TSC sắc nét").
+     v11.33 / v11.37 chỉnh @page cho khớp khổ giấy của driver mà tem vẫn tí hon / lệch nửa tem / xoay
+     ngang: trình duyệt đưa trang cho driver, driver tự co - xoay theo khổ nó đang nhớ — phần mềm không
+     với tới được. Nay làm như phần mềm tham khảo: DỰNG ẢNH 1 bit đúng DPI máy in (mm × dpi / 25,4 =
+     chấm) rồi máy chủ gửi thẳng lệnh TSPL / ZPL (SIZE / GAP / BITMAP / BARCODE / PRINT) tới máy in —
+     cùng đường cấu hình MAY_IN_TEM của tem cây vải (Kho vải, v5.45; utils/mayInTem.js).
+       · Ảnh dựng từ CHÍNH veTemHtml (luật 1 của file) bằng html2canvas (napHtml2Canvas của common.js —
+         đường ảnh phiếu Zalo bán hàng), tỷ lệ = dpi / 96.
+       · Mã vạch KHÔNG đi qua ảnh (vạch vẽ rồi co giãn ⇒ nét không đều, máy quét đọc kém): trong ảnh
+         khối mã vạch để TRỐNG, máy in tự vẽ bằng lệnh BARCODE với vạch hẹp = số chấm nguyên (utils/
+         temTruc.js). Khối xoay 90/180/270 hiếm ⇒ vẫn qua ảnh.
+       · Lưới trang = khoTrangIn (cột × hàng, lề, khe) — MỘT luật cho cả in trình duyệt lẫn in trực
+         tiếp. HuongTrang (chuyện của driver) không dùng ở đây; tem ra ngược thì tích "Xoay 180°" ở ⚙️.
+       · Gửi theo LÔ 10 trang mỗi yêu cầu: dưới giới hạn 5 MB của express.json, có tiến độ, lỗi giữa
+         chừng thì biết đã in tới trang nào.
+     ============================================================================================== */
+  const LO_TRANG = 10;
+  /* Vị trí (mm) của tem thứ k trong lưới trang — dùng chung cho inHangLoat (trình duyệt) và htmlTrangRaster. */
+  function viTriTemMm(kho, k) {
+    return { left: kho.lL + (k % kho.N) * (kho.W + kho.gN), top: kho.lT + Math.floor(k / kho.N) * (kho.H + kho.gD) };
+  }
+  /* Ảnh RGBA → 1 bit / chấm, 1 = đen; trong suốt = trắng. W phải chia hết cho 8.
+     Ngưỡng mực = độ sáng < NGUONG_MUC (160/255, KHÔNG phải 128): nét SVG mảnh (khung dấu hợp quy) và rìa chữ
+     khử răng cưa chỉ phủ ~45 % một chấm ⇒ độ sáng ~140; ngưỡng 128 bỏ mất ⇒ đường thành chấm chấm (đo thật
+     30/12). Máy in nhiệt in đậm một chút là đúng ý (BarTender cũng in #000 đặc). */
+  const NGUONG_MUC = 160;
+  function gopBit(data, W, H) {
+    const rongByte = W / 8, bits = new Uint8Array(rongByte * H);
+    for (let y = 0; y < H; y++) {
+      const off = y * rongByte;
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        if (data[i + 3] > 127 && (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000 < NGUONG_MUC) bits[off + (x >> 3)] |= (0x80 >> (x & 7));
+      }
+    }
+    return { rongByte, bits };
+  }
+  function base64Bytes(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192));
+    return btoa(s);
+  }
+  /* HTML một trang để chụp ảnh: lưới như inHangLoat nhưng bằng px (96 dpi) và khối mã vạch để trống. */
+  function htmlTrangRaster(mau, nhom, kho) {
+    return '<div style="position:relative;width:' + (kho.rongDoc * PX_MM) + 'px;height:' + (kho.caoDoc * PX_MM) + 'px;background:#fff;overflow:hidden;">'
+      + nhom.map((d, k) => {
+        const vt = viTriTemMm(kho, k);
+        return '<div style="position:absolute;left:' + (vt.left * PX_MM) + 'px;top:' + (vt.top * PX_MM) + 'px;width:' + (kho.W * PX_MM) + 'px;height:' + (kho.H * PX_MM) + 'px;overflow:hidden;">'
+          + veTemHtml(mau, d, { px: PX_MM, maVachTrong: true }) + '</div>';
+      }).join('') + '</div>';
+  }
+  /* Các khối mã vạch của một trang, toạ độ mm trong trang — máy in tự vẽ (lệnh BARCODE). */
+  function maVachTrucTiep(mau, nhom, kho) {
+    const ra = [];
+    nhom.forEach((d, k) => {
+      const vt = viTriTemMm(kho, k);
+      (mau.khoi || []).forEach(kh => {
+        if (kh.loai !== 'barcode' || kh.xoay) return;
+        const mv = noiDungMaVach(kh, d);
+        if (!mv.hopLe) return;
+        ra.push({ x: vt.left + so(kh.x), y: vt.top + so(kh.y), rong: so(kh.rong), cao: so(kh.cao),
+          kieu: mv.laC128 ? '128' : 'EAN13', noiDung: mv.laC128 ? mv.maHoa : mv.maHoa.replace(/\D/g, ''),
+          /* máy in chỉ in được CHÍNH chuỗi mã hoá dưới vạch; chữ ghép "/số màu" đã vẽ vào ảnh (veTemHtml) */
+          hienSo: (kh.hienSo !== 0 && mv.chuHien === mv.maHoa) ? 1 : 0 });
+      });
+    });
+    return ra;
+  }
+  async function docCauHinhMayIn() { return (await apiGet(API + '/may-in')).data || {}; }
+  async function hienMayIn() {
+    const o = document.getElementById('tnMayInTT');
+    if (!o) return;
+    try {
+      const c = await docCauHinhMayIn();
+      o.innerHTML = c.enabled && (c.ip || c.duongChiaSe)
+        ? 'Máy in tem: <b>' + esc(c.moTa || '') + '</b>' + (c.xoay180 ? ' · xoay 180°' : '')
+        : '<span style="color:#b06000;">Chưa bật in trực tiếp — bấm ⚙️ Máy in tem.</span>';
+    } catch (e) { o.textContent = ''; }
+  }
+  async function inTrucTiep(mau, ds) {
+    const cfg = await docCauHinhMayIn();
+    if (!cfg.enabled || !(cfg.ip || cfg.duongChiaSe)) { toast('Chưa cấu hình máy in tem — bấm ⚙️ Máy in tem (IP hoặc máy in chia sẻ, DPI, tích Bật).', 'error', 8000); return; }
+    if (typeof window.napHtml2Canvas !== 'function') { toast('common.js chưa có napHtml2Canvas — copy common.js bản ?v=11.63 rồi Ctrl+F5.', 'error', 8000); return; }
+    const kho = khoTrangIn(mau);
+    const dpi = Number(cfg.dpi) === 300 ? 300 : 203, tyLe = dpi / 96;
+    const Wd = Math.ceil(Math.round(kho.rongDoc * dpi / 25.4) / 8) * 8, Hd = Math.round(kho.caoDoc * dpi / 25.4);
+    const nhom = chiaHang(ds, kho.moiTrang);
+    const m = openModal('<h3 style="margin:0 0 6px;">🏷️ In trực tiếp máy in tem</h3><div id="tnTienDo" style="font-size:13px;">Đang nạp thư viện dựng ảnh…</div>');
+    const tienDo = (t) => { const o = m.querySelector('#tnTienDo'); if (o) o.innerHTML = t; };
+    /* Hộp đặt ở (0,0) dưới mọi thứ (z-index âm) chứ KHÔNG đẩy ra ngoài màn hình hay opacity:0 —
+       html2canvas chụp phần tử ngoài khung nhìn hay ra ảnh trắng (kinh nghiệm guiAnhTuHtml, module.zalo). */
+    const hop = document.createElement('div');
+    hop.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;background:#fff;pointer-events:none;';
+    document.body.appendChild(hop);
+    let daGui = 0;
+    try {
+      const h2c = await window.napHtml2Canvas();
+      let lo = [];
+      const guiLo = async () => {
+        if (!lo.length) return;
+        tienDo('Đang gửi trang ' + (daGui + 1) + '–' + (daGui + lo.length) + ' / ' + nhom.length + ' tới máy in…');
+        const kq = (await apiPost(API + '/in-truc-tiep', { kho: { rongMm: kho.rongDoc, caoMm: kho.caoDoc, gapMm: kho.gD }, soBan: 1, trang: lo })).data || {};
+        daGui += Number(kq.soTrang) || lo.length;
+        lo = [];
+      };
+      for (let i = 0; i < nhom.length; i++) {
+        tienDo('Đang dựng ảnh trang ' + (i + 1) + ' / ' + nhom.length + ' (' + Wd + ' × ' + Hd + ' chấm, ' + dpi + ' dpi)…');
+        hop.innerHTML = htmlTrangRaster(mau, nhom[i], kho);
+        await Promise.all(Array.from(hop.querySelectorAll('img')).map(im => im.complete ? null : new Promise(r => { im.onload = im.onerror = r; })));
+        const cv = await h2c(hop.firstChild, { scale: tyLe, backgroundColor: '#ffffff', useCORS: true, logging: false, scrollX: -window.scrollX, scrollY: -window.scrollY });
+        /* Ép về đúng Wd × Hd (html2canvas làm tròn kích thước theo cách của nó; bề rộng phải chia hết cho 8). */
+        const c2 = document.createElement('canvas'); c2.width = Wd; c2.height = Hd;
+        const g = c2.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, Wd, Hd); g.drawImage(cv, 0, 0);
+        const b = gopBit(g.getImageData(0, 0, Wd, Hd).data, Wd, Hd);
+        lo.push({ rongByte: b.rongByte, cao: Hd, bits: base64Bytes(b.bits), maVach: maVachTrucTiep(mau, nhom[i], kho) });
+        if (lo.length >= LO_TRANG) await guiLo();
+      }
+      await guiLo();
+      closeModal();
+      toast('Đã gửi ' + daGui + ' trang (' + ds.length + ' tem) tới máy in ' + (cfg.moTa || '') + '.', 'success', 8000);
+      /* Lệnh đã đi thẳng ra máy in — không có nút Huỷ như hộp thoại in của trình duyệt ⇒ đánh dấu luôn. */
+      if (lenhDL && lenhDL.lenh && lenhDL.lenh.DonHangID) danhDauDaIn();
+    } catch (e) {
+      closeModal();
+      toast((daGui ? 'Đã gửi ' + daGui + ' / ' + nhom.length + ' trang rồi mới lỗi — in lại phần còn thiếu. ' : '') + e.message, 'error', 12000);
+    } finally { hop.remove(); }
+  }
+  /* Cấu hình máy in tem — CÙNG dòng CauHinh MAY_IN_TEM với hộp "Cài đặt máy in mạng" ở Kho vải. */
+  async function moCauHinhMayIn() {
+    let cfg = {};
+    try { cfg = await docCauHinhMayIn(); } catch (e) { toast(e.message, 'error'); return; }
+    const m = openModal('<h3 style="margin:0 0 6px;">⚙️ Máy in tem (in trực tiếp)</h3>'
+      + '<div class="empty-hint" style="text-align:left;margin-bottom:8px;">Lệnh in TSPL/ZPL đi THẲNG từ máy chủ tới máy in — không qua driver hay hộp thoại in. Dùng chung với tem cây vải (Kho vải).</div>'
+      + '<form id="tnMiForm">'
+      + '<div class="form-row"><label>IP máy in (cổng mạng)</label><input name="ip" value="' + esc(cfg.ip || '') + '" placeholder="VD: 192.168.1.50 — để trống nếu dùng máy in chia sẻ"></div>'
+      + '<div class="form-row"><label>Cổng</label><input name="port" type="number" value="' + (Number(cfg.port) || 9100) + '"></div>'
+      + '<div class="form-row"><label>Máy in chia sẻ Windows</label><input name="duongChiaSe" value="' + esc(cfg.duongChiaSe || '') + '" placeholder="\\\\TENMAY\\TSC — máy in cắm USB vào một máy trong mạng, bật Share" style="font-family:monospace;"></div>'
+      + '<div class="form-row"><label>Loại lệnh</label><select name="loaiLenh"><option value="TSPL"' + (cfg.loaiLenh !== 'ZPL' ? ' selected' : '') + '>TSPL (TSC / Xprinter / Godex)</option><option value="ZPL"' + (cfg.loaiLenh === 'ZPL' ? ' selected' : '') + '>ZPL (Zebra)</option></select></div>'
+      + '<div class="form-row"><label>Độ phân giải</label><select name="dpi"><option value="203"' + (String(cfg.dpi) !== '300' ? ' selected' : '') + '>203 dpi (phổ biến)</option><option value="300"' + (String(cfg.dpi) === '300' ? ' selected' : '') + '>300 dpi</option></select></div>'
+      + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="xoay180"' + (cfg.xoay180 ? ' checked' : '') + '> Xoay 180° (tem ra ngược chiều thì tích)</label></div>'
+      + '<div class="form-row"><label style="font-weight:normal;"><input type="checkbox" name="enabled"' + (cfg.enabled ? ' checked' : '') + '> Bật in trực tiếp</label></div>'
+      + '<div class="empty-hint" style="text-align:left;">Khổ trang, số cột / hàng, lề, khe lấy từ <b>Thiết kế mẫu tem › Khổ tem</b> (K.cách dọc = khe giữa hai hàng tem trên cuộn; để 0 thì dùng 2 mm). Bề rộng trang không được quá bề rộng in của máy (TSC 4 inch ≈ 104–108 mm).</div>'
+      + '<div class="modal-actions"><button type="button" class="btn secondary" id="tnMiDong">Đóng</button><button type="button" class="btn secondary" id="tnMiThu">🔌 Thử kết nối</button><button type="submit" class="btn">💾 Lưu</button></div></form>');
+    const docForm = () => {
+      const fd = new FormData(m.querySelector('#tnMiForm'));
+      return { ip: fd.get('ip'), port: fd.get('port'), duongChiaSe: fd.get('duongChiaSe'), loaiLenh: fd.get('loaiLenh'), dpi: fd.get('dpi'), xoay180: fd.get('xoay180') === 'on', enabled: fd.get('enabled') === 'on' };
+    };
+    m.querySelector('#tnMiDong').onclick = () => closeModal();
+    m.querySelector('#tnMiThu').onclick = async () => {
+      try { const r = await apiPost(API + '/may-in/thu', docForm()); toast(r.message || 'Kết nối được máy in.', 'success', 7000); }
+      catch (e) { toast(e.message, 'error', 10000); }
+    };
+    m.querySelector('#tnMiForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await apiPut(API + '/may-in', docForm()); toast('Đã lưu cấu hình máy in tem.', 'success'); closeModal(); hienMayIn(); }
+      catch (e2) { toast(e2.message, 'error', 10000); }
+    });
   }
 
   /* ================================================================================================
@@ -1722,6 +1914,7 @@
         : 'Khổ trang in: ' + k.rongDoc + ' × ' + k.caoDoc + ' mm (' + k.N + ' cột × ' + k.R + ' hàng = ' + k.moiTrang + ' tem / trang)'
           + (k.huong === 'doc' ? ' — đặt khổ giấy của máy in đúng số này.'
             : ' — in NGANG' + (k.huong === 'ngang180' ? ' 180' : '') + ': máy in nhận trang ' + k.rong + ' × ' + k.cao + ' mm (như BarTender: Page ' + k.rongDoc + ' × ' + k.caoDoc + ', Landscape, Rows ' + k.R + ' × Columns ' + k.N + ').');
+      o.textContent += ' · In trực tiếp máy in tem (v11.63): SIZE ' + k.rongDoc + ' × ' + k.caoDoc + ' mm, GAP ' + (k.gD || 2) + ' mm — không phụ thuộc driver.';
     };
     capNhatKhoTrang();
     ganDoi('tnSoTem', nho((e) => { mauSua.SoTemMotHang = Math.max(1, parseInt(e.target.value, 10) || 1); capNhatKhoTrang(); }));
@@ -2074,5 +2267,7 @@
     } catch (e) { toast(e.message, 'error', 9000); }
   }
 
-  window.ModuleTemNhan = { render, veTemHtml, giaTriKhoi };
+  window.ModuleTemNhan = { render, veTemHtml, giaTriKhoi,
+    /* v11.63: cho bộ kiểm / trang thử — không phải API cho màn khác. */
+    __kiem: { khoTrangIn, chiaHang, viTriTemMm, gopBit, base64Bytes, htmlTrangRaster, maVachTrucTiep, noiDungMaVach, inTrucTiep } };
 })();

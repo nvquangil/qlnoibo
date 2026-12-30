@@ -910,20 +910,11 @@ window.ModuleZalo = (function () {
     m.querySelector('#zlPbAnh').onclick = () => { closeModal(); guiAnhPhieu(p.PhieuBHID).catch(e => toast(e.message, 'error')); };
   }
 
-  /* Nạp html2canvas từ CDN đúng một lần (cùng CDN với html5-qrcode đã dùng ở index.html). */
-  let henH2c = null;
-  function napHtml2Canvas() {
-    if (window.html2canvas) return Promise.resolve(window.html2canvas);
-    if (henH2c) return henH2c;
-    henH2c = new Promise((ok, loi) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
-      s.onload = () => ok(window.html2canvas);
-      s.onerror = () => { henH2c = null; loi(new Error('Không tải được thư viện dựng ảnh (html2canvas) từ Internet — máy này có ra được mạng ngoài không?')); };
-      document.head.appendChild(s);
-    });
-    return henH2c;
-  }
+  /* v11.63: bộ nạp html2canvas chuyển sang common.js (napHtml2Canvas) để Tem nhãn (in trực tiếp máy in tem)
+     dùng chung — một đường tải, một CDN. Ở đây chỉ uỷ quyền. */
+  const napHtml2Canvas = () => (typeof window.napHtml2Canvas === 'function'
+    ? window.napHtml2Canvas()
+    : Promise.reject(new Error('common.js chưa có napHtml2Canvas — copy common.js bản ?v=11.63 rồi Ctrl+F5.')));
 
   /* Dựng ẢNH phiếu bán hàng từ ĐÚNG HTML bản in (ModuleKhoHang.htmlPhieuBanHangDayDu) rồi gửi như một
      ảnh thường vào hội thoại đang mở. Dựng ở trình duyệt — không dựng Chrome trên máy chủ. */

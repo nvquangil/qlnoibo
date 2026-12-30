@@ -1615,15 +1615,10 @@ router.post('/kiemke', requireAuth, requirePermission('KHOVAI', 'create'), requi
 // Cấu hình lưu 1 dòng JSON trong bảng CauHinh, khóa 'MAY_IN_TEM'. In = mở socket raw tới IP:cổng (9100),
 // gửi lệnh TSPL (TSC/Godex/Xprinter) hoặc ZPL (Zebra). Chữ tem bỏ dấu tiếng Việt (máy in tem thường
 // không có sẵn font Unicode) để in rõ; mã cây vốn không dấu nên QR/scan không ảnh hưởng.
-const PRINTER_KEY = 'MAY_IN_TEM';
-const PRINTER_DEFAULT = { ip: '', port: 9100, kho: 'doc', loaiLenh: 'TSPL', dpi: 203, enabled: false };
-
-async function getPrinterConfig(pool) {
-  const row = (await pool.request().input('k', sql.NVarChar, PRINTER_KEY).query('SELECT GiaTri FROM CauHinh WHERE Khoa=@k')).recordset[0];
-  let cfg = Object.assign({}, PRINTER_DEFAULT);
-  if (row && row.GiaTri) { try { cfg = Object.assign(cfg, JSON.parse(row.GiaTri)); } catch (e) { /* giữ mặc định */ } }
-  return cfg;
-}
+/* v11.63: cấu hình + gửi + thử kết nối chuyển sang utils/mayInTem.js — dùng chung với Tem nhãn sản phẩm
+   (in trực tiếp, CLAUDE.md §0.2). Tên hàm giữ nguyên để phần dưới không đổi. */
+const MI = require('../utils/mayInTem');
+const getPrinterConfig = MI.getPrinterConfig, sendToPrinter = MI.sendToPrinter, testPrinter = MI.testPrinter;
 
 function stripDiacritics(s) {
   return String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
@@ -1724,34 +1719,7 @@ function buildZpl(rows, kho, dpi) {
   }
   return out;
 }
-function sendToPrinter(ip, port, data) {
-  return new Promise((resolve, reject) => {
-    const socket = new net.Socket();
-    let settled = false;
-    const done = (err) => { if (settled) return; settled = true; socket.removeAllListeners(); try { socket.destroy(); } catch (e) {} err ? reject(err) : resolve(); };
-    socket.setTimeout(8000);
-    socket.once('timeout', () => done(new Error(`Hết thời gian kết nối máy in ${ip}:${port}. Kiểm tra: máy in đã BẬT, đúng IP/cổng (thường 9100), và MÁY CHỦ (nơi chạy phần mềm) cùng mạng LAN với máy in.`)));
-    socket.once('error', (e) => done(new Error(`Không kết nối được máy in ${ip}:${port}: ${e.code || e.message}.`)));
-    socket.connect(port, ip, () => {
-      socket.write(Buffer.from(data, 'binary'), (err) => {
-        if (err) return done(err);
-        setTimeout(() => done(null), 400);   // đã gửi xong lệnh; chờ chút cho máy in nhận rồi mới đóng
-      });
-    });
-  });
-}
-// Chỉ THỬ KẾT NỐI (không in) để chẩn đoán mạng/IP/cổng.
-function testPrinter(ip, port) {
-  return new Promise((resolve, reject) => {
-    const socket = new net.Socket();
-    let settled = false;
-    const done = (err) => { if (settled) return; settled = true; socket.removeAllListeners(); try { socket.destroy(); } catch (e) {} err ? reject(err) : resolve(); };
-    socket.setTimeout(6000);
-    socket.once('timeout', () => done(new Error(`Không phản hồi (timeout) từ ${ip}:${port}. Máy in có thể chưa bật, sai IP/cổng, hoặc khác mạng LAN với máy chủ.`)));
-    socket.once('error', (e) => done(new Error(`Lỗi ${e.code || e.message} khi kết nối ${ip}:${port}.`)));
-    socket.connect(port, ip, () => done(null));   // kết nối được TCP là OK
-  });
-}
+/* v11.63: sendToPrinter / testPrinter nay ở utils/mayInTem.js (xem require phía trên). */
 
 // ============ v5.45.7: RENDER TEM THÀNH ẢNH (QR + chữ TIẾNG VIỆT CÓ DẤU) ============
 // Máy in tem không có font tiếng Việt sẵn -> vẽ cả tem thành ảnh 1bpp rồi gửi máy in in đồ hoạ
@@ -1896,19 +1864,10 @@ router.get('/printer-config', requireAuth, requirePermission('KHOVAI', 'view'), 
 });
 router.post('/printer-config', requireAuth, requirePermission('KHOVAI', 'edit'), async (req, res) => {
   try {
-    const { ip, port, kho, loaiLenh, dpi, enabled } = req.body;
-    const cfg = {
-      ip: (ip || '').trim(), port: Number(port) || 9100,
-      kho: kho === 'ngang' ? 'ngang' : 'doc',
-      loaiLenh: ['TSPL', 'ZPL'].includes(loaiLenh) ? loaiLenh : 'TSPL',
-      dpi: Number(dpi) === 300 ? 300 : 203,
-      enabled: !!enabled
-    };
+    /* v11.63: chuẩn hoá + lưu ở utils/mayInTem.js; trường hộp này không có (xoay180, duongChiaSe) giữ của bản cũ. */
     const pool = await getPool();
-    const val = JSON.stringify(cfg);
-    const exist = (await pool.request().input('k', sql.NVarChar, PRINTER_KEY).query('SELECT 1 AS x FROM CauHinh WHERE Khoa=@k')).recordset[0];
-    if (exist) await pool.request().input('k', sql.NVarChar, PRINTER_KEY).input('v', sql.NVarChar, val).query('UPDATE CauHinh SET GiaTri=@v, UpdatedAt=SYSDATETIME() WHERE Khoa=@k');
-    else await pool.request().input('k', sql.NVarChar, PRINTER_KEY).input('v', sql.NVarChar, val).query('INSERT INTO CauHinh (Khoa, GiaTri, UpdatedAt) VALUES (@k, @v, SYSDATETIME())');
+    const cfg = MI.chuanCauHinh(req.body, await getPrinterConfig(pool));
+    await MI.luuCauHinh(pool, cfg);
     res.json({ success: true, data: cfg });
   } catch (err) { console.error(err); res.status(400).json({ success: false, message: err.message }); }
 });

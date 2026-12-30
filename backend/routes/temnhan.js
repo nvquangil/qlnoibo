@@ -190,4 +190,43 @@ router.delete('/gs1/mavach/:maHangID', CAP_MA, ah(async (req, res) => {
   res.json({ success: true, data: await T.thuHoiMaVach(pool, req.params.maHangID) });
 }));
 
+/* ---------------- v11.63: IN TRỰC TIẾP MÁY IN TEM (TSPL / ZPL, không qua driver) ----------------
+   Nguyen 30/12/2026: "Mẫu tem vẫn đang lỗi. bạn tham khảo phần thiết kế tem như này". Trình duyệt dựng
+   ảnh 1 bit đúng DPI (module.temnhan.js inTrucTiep) + danh sách khối mã vạch; ở đây chỉ: kiểm quyền →
+   đóng gói lệnh (utils/temTruc.js) → gửi (utils/mayInTem.js — cùng cấu hình MAY_IN_TEM với tem cây vải).
+   Mỗi yêu cầu một LÔ ≤ 10 trang (trình duyệt chia), mỗi lô một kết nối tới máy in. */
+const MI = require('../utils/mayInTem');
+const TR = require('../utils/temTruc');
+router.get('/may-in', XEM, ah(async (req, res) => {
+  const cfg = await MI.getPrinterConfig(await getPool());
+  res.json({ success: true, data: Object.assign({}, cfg, { moTa: MI.moTa(cfg) }) });
+}));
+router.put('/may-in', SUA, ah(async (req, res) => {
+  const pool = await getPool();
+  const cfg = MI.chuanCauHinh(req.body, await MI.getPrinterConfig(pool));
+  await MI.luuCauHinh(pool, cfg);
+  res.json({ success: true, data: Object.assign({}, cfg, { moTa: MI.moTa(cfg) }) });
+}));
+router.post('/may-in/thu', SUA, ah(async (req, res) => {
+  const pool = await getPool();
+  const cfg = MI.chuanCauHinh(req.body, await MI.getPrinterConfig(pool));
+  try { await MI.thuKetNoi(cfg); } catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+  res.json({ success: true, message: 'Kết nối được máy in ' + MI.moTa(cfg) + '. Chưa ra tem thì xem Loại lệnh (TSPL/ZPL) và DPI.' });
+}));
+router.post('/in-truc-tiep', SUA, ah(async (req, res) => {
+  const pool = await getPool();
+  const cfg = await MI.getPrinterConfig(pool);
+  if (!cfg.enabled) return res.status(400).json({ success: false, message: 'Chưa bật in trực tiếp — bấm ⚙️ Máy in tem, tích "Bật in trực tiếp".' });
+  if (!cfg.ip && !cfg.duongChiaSe) return res.status(400).json({ success: false, message: 'Chưa khai IP (hoặc máy in chia sẻ) — bấm ⚙️ Máy in tem.' });
+  const b = req.body || {};
+  let trang, kho;
+  try { trang = TR.chuanTrang(b.trang); kho = TR.chuanKho(b.kho); }
+  catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+  if (trang.length > 10) return res.status(400).json({ success: false, message: 'Mỗi yêu cầu tối đa 10 trang (trình duyệt tự chia lô).' });
+  const data = TR.dungLenh({ loaiLenh: cfg.loaiLenh, dpi: cfg.dpi, kho, xoay180: !!cfg.xoay180, soBan: b.soBan, trang });
+  try { await MI.guiTheoCauHinh(cfg, data, { hetGioMs: 30000 }); }
+  catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+  res.json({ success: true, data: { soTrang: trang.length, soByte: data.length, mayIn: MI.moTa(cfg), loaiLenh: cfg.loaiLenh, dpi: cfg.dpi } });
+}));
+
 module.exports = router;

@@ -69,7 +69,10 @@ const hIn = (fT.match(/  function inHangLoat\(mau, ds\) \{[\s\S]*?\n  \}/) || ['
 const hInCode = boComment(hIn);
 ok(hIn.length > 300 && /const kho = khoTrangIn\(mau\)/.test(hIn), 'inHangLoat dùng khoTrangIn');
 ok(/chiaHang\(ds, kho\.moiTrang\)\.map\(nhom => '<div class="tn-trang-in"><div class="tn-luoi">'/.test(hIn), 'mỗi trang một .tn-trang-in chứa lưới .tn-luoi');
-ok(/left:' \+ \(kho\.lL \+ \(k % kho\.N\) \* \(W \+ kho\.gN\)\) \+ 'mm;top:' \+ \(kho\.lT \+ Math\.floor\(k \/ kho\.N\) \* \(H \+ kho\.gD\)\) \+ 'mm;/.test(hIn), 'tem thứ k ở cột k % N, hàng ⌊k / N⌋ (lề + khe)');
+/* v11.63: vị trí tem tách ra viTriTemMm(kho, k) — dùng chung với in trực tiếp (htmlTrangRaster); phép kiểm đổi theo (§5). */
+ok(/const vt = viTriTemMm\(kho, k\); return '<div class="tn-trang" style="left:' \+ vt\.left \+ 'mm;top:' \+ vt\.top \+ 'mm;">'/.test(hIn)
+  && /function viTriTemMm\(kho, k\) \{\s*\n\s*return \{ left: kho\.lL \+ \(k % kho\.N\) \* \(kho\.W \+ kho\.gN\), top: kho\.lT \+ Math\.floor\(k \/ kho\.N\) \* \(kho\.H \+ kho\.gD\) \};/.test(fT),
+   'tem thứ k đặt tuyệt đối tại cột k % N, hàng ⌊k/N⌋ (lề + khe) — v11.63 qua viTriTemMm, một công thức cho in trình duyệt lẫn in trực tiếp');
 ok(/kho\.huong === 'ngang' \? 'left:0;top:' \+ kho\.rongDoc \+ 'mm;transform:rotate\(-90deg\);transform-origin:0 0;'/.test(hIn), "in ngang: xoay lưới −90°, đẩy xuống đúng bề rộng lưới (như BarTender 'Landscape')");
 ok(/kho\.huong === 'ngang180' \? 'left:' \+ kho\.caoDoc \+ 'mm;top:0;transform:rotate\(90deg\);transform-origin:0 0;'/.test(hIn), "in ngang 180: xoay +90°, đẩy sang phải đúng chiều cao lưới ('Landscape 180')");
 ok(/'@page\{size:' \+ kho\.rong \+ 'mm ' \+ kho\.cao \+ 'mm;margin:0;\}'/.test(hIn), '@page = khổ trang ĐÃ hoán chiều khi ngang, lề 0');

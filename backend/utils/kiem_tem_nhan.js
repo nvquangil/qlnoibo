@@ -405,8 +405,9 @@ kiem(/khong phan biet duoc mau|khong phan biet được màu|không phân biệt
 
 kiem(/function svgMaVach\(ma, k, chuHien\)/.test(feKhongCmt) && /function dungSvgMaVach\(ma, k, chuHien\)/.test(feKhongCmt),
   'svgMaVach nhan them CHUOI HIEN DUOI VACH (khac chuoi dem ma hoa)');
-kiem(/const maHoa = k\.kieuMa === 'code128' \? ghep : goc;/.test(feKhongCmt),
-  "🔴 EAN-13 ma hoa MA GOC, phan '/so mau' chi di vao chu hien — EAN-13 dung 13 chu so, khong nhet dau '/' vao vach duoc");
+/* v11.63: luat ghep ma chuyen ra noiDungMaVach() (dung chung voi in truc tiep) — phep kiem doi theo (§5), y nghia giu nguyen. */
+kiem(/function noiDungMaVach\(k, dl\)/.test(feKhongCmt) && /const maHoa = laC128 \? ghep : goc;/.test(feKhongCmt) && /const mv = noiDungMaVach\(k, dl\);/.test(feKhongCmt),
+  "🔴 EAN-13 ma hoa MA GOC, phan '/so mau' chi di vao chu hien — EAN-13 dung 13 chu so, khong nhet dau '/' vao vach duoc (v11.63: trong noiDungMaVach)");
 kiem(/tuyChon\.text = String\(chuHien\);/.test(feKhongCmt),
   "dung tuy chon `text` cua JsBarcode de in '…/1' duoi vach ma khong doi chuoi ma hoa");
 kiem(/\(k\.kieuMa === 'code128' \? 'c' : 'e'\)/.test(feKhongCmt) && /String\(chuHien == null \? '' : chuHien\)/.test(feKhongCmt),

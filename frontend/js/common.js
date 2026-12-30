@@ -3368,3 +3368,23 @@ function ganNhanAnh(vung, xuLy, tuyChon) {
     noiDan.removeEventListener('paste', onPaste);
   };
 }
+
+/* ================================================================================================
+   v11.63 — nạp html2canvas (dựng ảnh từ HTML) từ cdnjs ĐÚNG MỘT LẦN, dùng chung: ảnh phiếu / doanh số /
+   công nợ gửi Zalo (module.zalo.js) và ảnh tem gửi máy in tem (module.temnhan.js in trực tiếp). Trước
+   nằm riêng trong module.zalo.js. Cùng CDN với html5-qrcode / JsBarcode ở index.html; không unpkg /
+   jsdelivr. Trả Promise<html2canvas>; tải hỏng thì lần gọi sau thử lại.
+   ================================================================================================ */
+let _henHtml2Canvas = null;
+function napHtml2Canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  if (_henHtml2Canvas) return _henHtml2Canvas;
+  _henHtml2Canvas = new Promise((ok, loi) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+    s.onload = () => ok(window.html2canvas);
+    s.onerror = () => { _henHtml2Canvas = null; loi(new Error('Không tải được thư viện dựng ảnh (html2canvas) từ Internet — máy này có ra được mạng ngoài không?')); };
+    document.head.appendChild(s);
+  });
+  return _henHtml2Canvas;
+}

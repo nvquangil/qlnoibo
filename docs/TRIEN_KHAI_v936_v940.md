@@ -10847,3 +10847,67 @@ Với Kênh 2: dòng #421 đã bấm Báo giả là đủ — không cần làm 
 
 **Giả định để Nguyen bác**: (a) vẫn **ghi** dòng Tự lọc (gộp theo giờ) chứ không bỏ hẳn — để đếm và sửa khi lọc nhầm; (b) hộp vẽ vùng tay ở tab Camera
 giữ lại; (c) ngưỡng giống 10/64 bit (Kênh báo › Học báo giả) giữ nguyên.
+
+## §139. v11.63 — TEM NHÃN **IN TRỰC TIẾP MÁY IN TEM** (TSPL / ZPL): khổ tem + DPI → lệnh máy in, **không qua driver**
+
+> Nguyen 30/12/2026: *"Mẫu tem vẫn đang lỗi. bạn tham khảo phần thiết kế tem như này"* — ảnh phần mềm thiết kế tem (khổ 1 tem 50 × 30,
+> Cột 2, Hàng 1, lề / khoảng cách, DPI 203, "TSC sắc nét", nút **IN TRỰC TIẾP**) + hai ảnh cuộn tem in ra: cuộn 2 cột có một ô **ba tem tí
+> hon**, cuộn 3 cột tem **lệch nửa ô**, một cột **xoay ngang**.
+
+**Vì sao v11.33 / v11.37 vẫn hỏng**: cả hai bản chỉ chỉnh `@page` cho khớp khổ giấy mà driver đang nhớ. Trình duyệt đưa trang cho driver,
+driver tự co / xoay / dịch theo khổ, lề và chiều của nó — mỗi máy một kiểu, phần mềm không nhìn thấy và không với tới được. Phần mềm anh
+tham khảo không đi đường đó: nó tính **mm × DPI = chấm**, dựng ảnh rồi **gửi thẳng lệnh** cho máy in (SIZE / GAP / BITMAP / BARCODE / PRINT).
+
+**Grep trước khi viết — dự án đã có đường này từ v5.45**: tem cây vải (Kho vải) in qua máy in mạng bằng TSPL/ZPL, cấu hình `CauHinh
+'MAY_IN_TEM'` (IP, cổng 9100, loại lệnh, DPI), gửi bằng socket raw, dựng ảnh 1 bit cho chữ có dấu (v5.45.7). Tem nhãn sản phẩm (v10.47)
+ghi rõ ở §54.6 *"Chưa làm: in qua máy in tem mạng"*. v11.63 làm nốt phần đó, **dùng chung** cấu hình + hàm gửi (§0.2).
+
+**Sản phẩm**
+- `utils/mayInTem.js` (mới) — tách từ `routes/khovai.js`: `getPrinterConfig` / `chuanCauHinh` / `luuCauHinh` (gộp: hộp Kho vải lưu không xoá
+  hai ô mới `xoay180`, `duongChiaSe`), `sendToPrinter` (đóng tử tế `end` → `close`, lệnh dài không mất đuôi), `testPrinter`, **mới**
+  `ghiChiaSe` (máy in cắm USB vào một máy trong mạng, bật Share ⇒ máy chủ `copy /b` vào `\\TENMAY\TenShare`, không thư viện native),
+  `guiTheoCauHinh` (có IP ⇒ TCP, không thì share). `khovai.js` chỉ còn require — tem cây vải in y như cũ.
+- `utils/temTruc.js` (mới, hàm thuần): `tinhMaVach` (vạch hẹp = **số chấm nguyên** lớn nhất vừa khối, căn giữa, chừa chỗ chữ), `chuanKho`
+  (khe 0 ⇒ 2 mm), `chuanTrang`, `dungTspl` (BITMAP **đảo bit**, BARCODE EAN13/128, PRINT 1,n, DIRECTION theo xoay 180), `dungZpl` (^GFA,
+  ^BE 12 số, ^BC, ^PQ, ^POI).
+- `routes/temnhan.js`: `GET/PUT /may-in`, `POST /may-in/thu`, `POST /in-truc-tiep` (≤ 10 trang / yêu cầu, mỗi yêu cầu một kết nối 30 s).
+- `module.temnhan.js`: nút **🏷️ In trực tiếp máy in tem** + **⚙️ Máy in tem** + dòng trạng thái ở màn In; nút cũ đổi tên *In qua trình
+  duyệt* (iPad / AirPrint vẫn dùng). `inTrucTiep`: ảnh dựng từ **chính `veTemHtml`** (luật 1 của file) bằng html2canvas tỷ lệ dpi/96,
+  ép về bề rộng chia hết cho 8, `gopBit` 1 = đen; **khối mã vạch để trống trong ảnh** (chữ ghép "/số màu" thì vẽ chữ vào ảnh), máy in tự
+  vẽ vạch — "sắc nét"; lưới trang = `khoTrangIn` qua `viTriTemMm` (một công thức cho cả in trình duyệt), `HuongTrang` không dùng (chuyện
+  của driver). `noiDungMaVach` = một chỗ cho luật ghép mã. Gửi theo lô 10 trang, hộp tiến độ, lỗi giữa chừng nói đã in tới trang nào;
+  gửi xong tự đánh dấu "đã in" (không có nút Huỷ như hộp thoại in). Dòng "Khổ trang in" ở Thiết kế ghi thêm SIZE / GAP.
+- `common.js`: `napHtml2Canvas()` dùng chung (trước nằm trong `module.zalo.js`, nay zalo chỉ uỷ quyền — một bộ nạp, một CDN).
+
+**Đã đo thật trong trình duyệt** (trang thử dựng từ chính `inTrucTiep`, mẫu 35 × 22, 3 tem / hàng, khe 2, lề trái 1,5, 4 tem): 2 yêu cầu
+`/in-truc-tiep`, khổ 112 × 22 mm GAP 2, mỗi trang **112 byte × 176 hàng = 896 × 176 chấm** (203 dpi), mã vạch tại x = 14,5 / 51,5 / 88,5
+mm (= lề 1,5 + cột + 13), ảnh dựng 0,4 s; ảnh 1 bit đổi ra PNG xem bằng mắt: chữ có dấu, giá, hợp quy đúng chỗ, ô mã vạch trống. Ngưỡng mực
+160/255 (không phải 128): nét SVG mảnh của khung hợp quy ở 128 rụng thành chấm chấm, 160 thì liền.
+**Bộ kiểm** `kiem_tem_in_truc_tiep.js` (87 phép) chạy thật: `temTruc` (EAN-13 trong khối 30 × 10 @203 ⇒ hẹp 2 chấm, 190 chấm, x 41, cao
+52; Code 128 "…/1" 200 mô-đun; BITMAP đảo bit đúng từng byte; ZPL hex không đảo), `mayInTem` (gộp cấu hình, `sendToPrinter` gửi 5 byte
+nhị phân tới máy chủ TCP giả nguyên vẹn + FIN, `testPrinter` cổng đóng ⇒ lỗi có mã), `gopBit` / `base64Bytes` / `noiDungMaVach` /
+`maVachTrucTiep` cắt từ module chạy thật, route, `?v=`, `.bat`. Ba phép cũ đổi theo (§5): `kiem_tem_nhieu_cot` (vị trí tem qua
+`viTriTemMm`), `kiem_tem_nhan` (luật ghép mã ở `noiDungMaVach`), `kiem_zalo_ca_nhan` (bộ nạp html2canvas ở common.js). 22 bộ kiểm 0 lỗi.
+
+**Nguyen làm**
+1. `COPY_LEN_MAY_CHU.bat` (có backend ⇒ restart) → Ctrl+F5. Không migration.
+2. *Tem nhãn › In tem theo lệnh › ⚙️ Máy in tem*: máy in có cổng mạng thì **IP** (cổng 9100); máy in cắm **USB** vào một máy thì trên máy đó
+   Share máy in (Printer properties › Sharing, ví dụ tên `TSC`) rồi điền **`\\TENMAY\TSC`**; Loại lệnh **TSPL** (TSC/Xprinter/Godex),
+   DPI theo máy (TSC TE210/244 = 203), tích **Bật** → 🔌 Thử kết nối → 💾 Lưu.
+3. *Thiết kế mẫu tem › Khổ tem*: đo cuộn thật — Rộng/Cao một tem, Tem/hàng, **K.cách ngang**, **K.cách dọc** (khe giữa hai hàng, thường 2–3),
+   Lề trái. Hướng trang in không ảnh hưởng in trực tiếp.
+4. In thử 3 tem bằng **🏷️ In trực tiếp**. Tem ra ngược chiều ⇒ ⚙️ tích **Xoay 180°**. Lệch ngang ⇒ chỉnh Lề trái / K.cách ngang 0,5 mm; lệch
+   dọc ⇒ K.cách dọc đúng khe thật (máy in đo khe bằng cảm biến — cuộn mới thì bấm calibrate trên máy một lần).
+
+| # | Nghiệm thu | Mong đợi |
+|---|---|---|
+| 1 | ⚙️ Máy in tem › Thử kết nối | "Kết nối được máy in …" |
+| 2 | In trực tiếp 7 tem, mẫu 3 tem / hàng | 3 hàng (3 + 3 + 1), đúng ô, không tí hon, không lệch, không xoay |
+| 3 | Máy quét đọc mã vạch | ra đúng 13 số; vạch đều |
+| 4 | Chữ tiếng Việt, giá, dấu hợp quy | như Xem trước |
+| 5 | Kho vải › in tem cây vải qua máy in mạng | y như trước |
+| 6 | Zalo bán hàng › gửi ảnh phiếu | vẫn dựng ảnh (bộ nạp html2canvas đã chuyển sang common.js) |
+| 7 | 🖨️ In qua trình duyệt (iPad) | như v11.37 |
+
+**Giả định để Nguyen bác**: (a) máy in là loại TSPL (TSC) — Zebra thì chọn ZPL; (b) khối mã vạch **xoay** vẫn đi qua ảnh (hiếm); (c) máy in
+chia sẻ Windows chưa thử được ở đây (không có máy in) — thử xong báo tôi; (d) gửi xong là ghi "đã in" ngay.
